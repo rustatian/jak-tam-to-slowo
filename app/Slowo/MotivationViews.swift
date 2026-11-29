@@ -492,3 +492,125 @@ struct BadgesShelfView: View {
     }
 }
 
+#if DEBUG
+#Preview("Nauka — nowoczesny ekran") {
+    let suite = "slowo.preview.readme"
+    let defaults = UserDefaults(suiteName: suite)!
+    defaults.removePersistentDomain(forName: suite)
+    let today = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+    let todayKey = String(format: "%04d-%02d-%02d", today.year ?? 2026, today.month ?? 11, today.day ?? 29)
+    let seedJSON = """
+    {
+        "totalXP": 320,
+        "dailyGoal": 10,
+        "storedStreak": 5,
+        "bestStreak": 5,
+        "lastActiveDay": "\(todayKey)",
+        "todayDay": "\(todayKey)",
+        "todayCount": 4,
+        "todayCorrect": 4,
+        "todayXP": 45,
+        "totalReviews": 42,
+        "goalsMetCount": 3,
+        "allTimeBestCombo": 6,
+        "rewardedRaceIDs": ["r1"]
+    }
+    """
+    defaults.set(Data(seedJSON.utf8), forKey: "slowo.progress.preview")
+    let progress = LearningProgress(defaults: defaults)
+    progress.bind(userId: "preview")
+    _ = progress.recordReview(grade: .correct)
+    _ = progress.recordReview(grade: .correct)
+    let reward = progress.recordReview(grade: .correct)
+
+    let idiomCard = Components.Schemas.Card(
+        id: "preview-idiom",
+        kind: .idiom,
+        pl: "Prosto z mostu",
+        ru: "Прямо, без обиняков",
+        examplePl: "Powiedział mi to prosto z mostu.",
+        exampleRu: "Он сказал мне это прямо, без обиняков.",
+        meaningRu: "откровенно, без намёков",
+        alternativesPl: ["Bez ogródek"],
+        alternativesRu: []
+    )
+    let studyCard = Components.Schemas.StudyCard(card: idiomCard, progressVersion: 1, correct: 2, incorrect: 0)
+    let next1 = Components.Schemas.StudyCard(
+        card: Components.Schemas.Card(
+            id: "p2", kind: .translation, pl: "Słówko", ru: "Слово",
+            examplePl: "Nowe słówko.", exampleRu: "Новое слово.",
+            meaningRu: "слово", alternativesPl: [], alternativesRu: []
+        ),
+        progressVersion: 0, correct: 0, incorrect: 0
+    )
+    let next2 = Components.Schemas.StudyCard(
+        card: Components.Schemas.Card(
+            id: "p3", kind: .translation, pl: "Wiatr", ru: "Ветер",
+            examplePl: "Silny wiatr.", exampleRu: "Сильный ветер.",
+            meaningRu: "ветер", alternativesPl: [], alternativesRu: []
+        ),
+        progressVersion: 0, correct: 0, incorrect: 1
+    )
+    let strip = QueueStrip(card: studyCard, grade: .correct, queue: [next1, next2, next1, next1, next1], due: 6)
+    let review = Components.Schemas.Review(grade: .correct, correction: "Prosto z mostu", explanation: nil)
+    let fieldShape = RoundedRectangle(cornerRadius: 16)
+
+    return TabView {
+        Tab("Nauka", systemImage: "graduationcap") {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        MotivationHeaderCard(progress: progress)
+                        QueueStripView(strip: strip)
+                        StudyCardView(
+                            card: studyCard,
+                            direction: .ruPl,
+                            review: review,
+                            answer: "prosto z mostu",
+                            edges: 2,
+                            canSwipe: true,
+                            rewardXP: reward.xp,
+                            comboBonus: reward.comboBonus
+                        ) {}
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Odpowiedź po polsku")
+                                .font(.footnote.bold())
+                                .foregroundStyle(.secondary)
+                            Text("prosto z mostu")
+                                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                                .padding(.horizontal, 16)
+                                .background(Theme.surface, in: fieldShape)
+                                .overlay { fieldShape.strokeBorder(Theme.line, lineWidth: 2) }
+                        }
+                        Button("Dalej") {}
+                            .buttonStyle(PrimaryButtonStyle(tint: Theme.good))
+                        Label("Możesz też przesunąć fiszkę", systemImage: "arrow.left.arrow.right")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .padding(16)
+                }
+                .groundBackground()
+                .navigationTitle("Nauka")
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Text("6 w kolejce")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                }
+            }
+        }
+        Tab("Słówka", systemImage: "books.vertical") { Color.clear }
+        Tab("Dodaj", systemImage: "plus.circle") { Color.clear }
+        Tab("Zawody", systemImage: "flag.checkered") { Color.clear }
+        Tab("Grupa", systemImage: "person.3") { Color.clear }
+    }
+    .tint(Theme.accent)
+    .fontDesign(.rounded)
+}
+#endif
+
