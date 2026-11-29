@@ -9,6 +9,7 @@ struct GroupView: View {
     @State private var error: String?
     @State private var confirmLeave = false
     @State private var invites = 0
+    @State private var working = false
 
     var body: some View {
         // The ZStack keeps one identity for all states, so a change of the state does not start the task again.
@@ -95,7 +96,10 @@ struct GroupView: View {
     }
 
     private func change(_ action: @escaping () async throws -> Void) {
+        guard !working else { return }
+        working = true
         Task {
+            defer { working = false }
             do {
                 try await action()
                 error = nil

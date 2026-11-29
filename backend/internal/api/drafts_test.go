@@ -159,14 +159,14 @@ func TestGetDraft(t *testing.T) {
 			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'done', '{"text":"słowo"}', '` + choicesResult + `', NULL, now())`},
 		{name: "a failed job", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusFailed, Error: new(DraftErrorInvalid)},
 			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'failed', '{"text":"słowo"}', NULL, 'invalid', now())`},
-		{name: "a queued job of 121 seconds reads as failed", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusFailed, Error: new(DraftErrorUnavailable)},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now() - interval '121 seconds')`},
-		{name: "a running job of 121 seconds reads as failed", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusFailed, Error: new(DraftErrorUnavailable)},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'running', '{"text":"słowo"}', NULL, NULL, now() - interval '121 seconds')`},
-		{name: "a queued job of 110 seconds is queued", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusQueued},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now() - interval '110 seconds')`},
-		{name: "a done job of 121 seconds stays done", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusDone, Choices: choices},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'done', '{"text":"słowo"}', '` + choicesResult + `', NULL, now() - interval '121 seconds')`},
+		{name: "a queued job of 181 seconds reads as failed", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusFailed, Error: new(DraftErrorUnavailable)},
+			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now() - interval '181 seconds')`},
+		{name: "a running job of 181 seconds reads as failed", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusFailed, Error: new(DraftErrorUnavailable)},
+			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'running', '{"text":"słowo"}', NULL, NULL, now() - interval '181 seconds')`},
+		{name: "a queued job of 170 seconds is queued", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusQueued},
+			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now() - interval '170 seconds')`},
+		{name: "a done job of 181 seconds stays done", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusDone, Choices: choices},
+			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'done', '{"text":"słowo"}', '` + choicesResult + `', NULL, now() - interval '181 seconds')`},
 		{name: "a user without AI consent reads a draft", sub: subAdam, draftID: j2, wantStatus: 200, want: Draft{Status: DraftStatusQueued},
 			setup: addJob + `('sub-adam', '` + j2 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now())`},
 		{name: "the job of another member is not found", sub: subOla, draftID: j2, wantStatus: 404, wantBody: draftNotFound,
@@ -261,6 +261,11 @@ func TestRunJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// reply is the answer and the error of the fake AI for one call.
+	type aiReply struct {
+		resp AIResponse
+		err  error
+	}
 	tests := []struct {
 		name string
 		// setup is the SQL text that adds job rows after groupFixture. When it is empty, j1 of Ola is queued now with
@@ -268,9 +273,10 @@ func TestRunJob(t *testing.T) {
 		setup string
 		input string
 		event JobEvent // the zero event is j1 of Ola
-		// The answer and the error of the fake AI.
+		// The answer and the error of the fake AI. When replies is set, reply i is the answer of call i.
 		answer    AIResponse
 		callErr   error
+		replies   []aiReply
 		wantCalls int
 		wantErr   bool // RunJob returns an error
 		// The job row of the setup after the call.
@@ -291,6 +297,10 @@ func TestRunJob(t *testing.T) {
 		{name: "an ID that is not a UUID is no error", setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', ` + input + `, NULL, NULL, now())`,
 			event: JobEvent{UserID: subOla, JobID: "nope"}, wantStatus: "queued"},
 		{name: "a draft gives a card", answer: draft(draftCard), wantCalls: 1, wantStatus: "done", wantResult: cardResult},
+		{name: "a card with no Polish alternatives passes", answer: draft(cardWith(`["Wyraz"]`, `[]`)), wantCalls: 1, wantStatus: "done",
+			wantResult: `{"card":` + cardWith(`["Wyraz"]`, `[]`) + `}`},
+		{name: "a repeat after an invalid draft", replies: []aiReply{{resp: draft(cardWith(`"pl":"Słowo"`, `"pl":" "`))}, {resp: draft(draftCard)}},
+			wantCalls: 2, wantStatus: "done", wantResult: cardResult},
 		{name: "the texts of a draft are trimmed", answer: draft(cardWith(`"pl":"Słowo"`, `"pl":"  Słowo  "`, `["Wyraz"]`, `[" Wyraz "]`)),
 			wantCalls: 1, wantStatus: "done", wantResult: cardResult},
 		{name: "a draft for an input with a meaning gives a card", input: `{"text":"лук","meaningRu":"Овощ"}`, answer: draft(draftCard),
@@ -300,32 +310,32 @@ func TestRunJob(t *testing.T) {
 		{name: "the kind has another case", answer: reply(`{"kind":"Draft","card":` + draftCard + `}`), wantCalls: 1, wantStatus: "done", wantResult: cardResult},
 		{name: "8 meanings pass", input: `{"text":"лук"}`, answer: choices(`["м1","м2","м3","м4","м5","м6","м7","м8"]`),
 			wantCalls: 1, wantStatus: "done", wantResult: `{"choices":["м1","м2","м3","м4","м5","м6","м7","м8"]}`},
-		{name: "an unknown kind is invalid", answer: reply(`{"kind":"other","card":` + draftCard + `}`), wantCalls: 1, wantStatus: "failed", wantError: "invalid"},
+		{name: "an unknown kind is invalid", answer: reply(`{"kind":"other","card":` + draftCard + `}`), wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
 		{name: "a card with choices is invalid", answer: reply(`{"kind":"draft","card":` + draftCard + `,"choices":["Овощ","Оружие"]}`),
-			wantCalls: 1, wantStatus: "failed", wantError: "invalid"},
-		{name: "a blank term is invalid", answer: draft(cardWith(`"pl":"Słowo"`, `"pl":" "`)), wantCalls: 1, wantStatus: "failed", wantError: "invalid"},
+			wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
+		{name: "a blank term is invalid", answer: draft(cardWith(`"pl":"Słowo"`, `"pl":" "`)), wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
 		{name: "a term of 201 letters is invalid", answer: draft(cardWith(`"pl":"Słowo"`, `"pl":"`+strings.Repeat("ż", 201)+`"`)),
-			wantCalls: 1, wantStatus: "failed", wantError: "invalid"},
+			wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
 		{name: "a line break in an example is invalid", answer: draft(cardWith(`"Nie znam tego słowa."`, string(lineBreak))),
-			wantCalls: 1, wantStatus: "failed", wantError: "invalid"},
+			wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
 		{name: "9 alternatives are invalid", answer: draft(cardWith(`["Wyraz"]`, `["w1","w2","w3","w4","w5","w6","w7","w8","w9"]`)),
-			wantCalls: 1, wantStatus: "failed", wantError: "invalid"},
-		{name: "a missing card field is invalid", answer: draft(cardWith(`,"alternativesRu":[]`, "")), wantCalls: 1, wantStatus: "failed", wantError: "invalid"},
+			wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
+		{name: "a missing card field is invalid", answer: draft(cardWith(`,"alternativesRu":[]`, "")), wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
 		{name: "an unknown member is invalid", answer: draft(cardWith(`"alternativesRu":[]`, `"alternativesRu":[],"note":"x"`)),
-			wantCalls: 1, wantStatus: "failed", wantError: "invalid"},
-		{name: "no choices are invalid", input: `{"text":"лук"}`, answer: choices(`[]`), wantCalls: 1, wantStatus: "failed", wantError: "invalid"},
-		{name: "one choice is invalid", input: `{"text":"лук"}`, answer: choices(`["Овощ"]`), wantCalls: 1, wantStatus: "failed", wantError: "invalid"},
+			wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
+		{name: "no choices are invalid", input: `{"text":"лук"}`, answer: choices(`[]`), wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
+		{name: "one choice is invalid", input: `{"text":"лук"}`, answer: choices(`["Овощ"]`), wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
 		{name: "9 choices are invalid", input: `{"text":"лук"}`, answer: choices(`["м1","м2","м3","м4","м5","м6","м7","м8","м9"]`),
-			wantCalls: 1, wantStatus: "failed", wantError: "invalid"},
-		{name: "a blank choice is invalid", input: `{"text":"лук"}`, answer: choices(`["Овощ"," "]`), wantCalls: 1, wantStatus: "failed", wantError: "invalid"},
-		{name: "two equal choices are invalid", input: `{"text":"лук"}`, answer: choices(`["Овощ"," Овощ "]`), wantCalls: 1, wantStatus: "failed", wantError: "invalid"},
+			wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
+		{name: "a blank choice is invalid", input: `{"text":"лук"}`, answer: choices(`["Овощ"," "]`), wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
+		{name: "two equal choices are invalid", input: `{"text":"лук"}`, answer: choices(`["Овощ"," Овощ "]`), wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
 		{name: "a choice of 201 letters is invalid", input: `{"text":"лук"}`, answer: choices(`["Овощ","` + strings.Repeat("я", 201) + `"]`),
-			wantCalls: 1, wantStatus: "failed", wantError: "invalid"},
-		{name: "a choice that is not a text is invalid", input: `{"text":"лук"}`, answer: choices(`["Овощ",1]`), wantCalls: 1, wantStatus: "failed", wantError: "invalid"},
+			wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
+		{name: "a choice that is not a text is invalid", input: `{"text":"лук"}`, answer: choices(`["Овощ",1]`), wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
 		{name: "choices for an input with a meaning are invalid", input: `{"text":"лук","meaningRu":"Овощ"}`, answer: choices(`["Овощ","Оружие"]`),
-			wantCalls: 1, wantStatus: "failed", wantError: "invalid"},
-		{name: "a text that is not JSON is invalid", answer: AIResponse{StopReason: "end_turn", Text: "Słowo"}, wantCalls: 1, wantStatus: "failed", wantError: "invalid"},
-		{name: "the output limit is invalid", answer: AIResponse{StopReason: "max_tokens", Text: draft(draftCard).Text}, wantCalls: 1, wantStatus: "failed", wantError: "invalid"},
+			wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
+		{name: "a text that is not JSON is invalid", answer: AIResponse{StopReason: "end_turn", Text: "Słowo"}, wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
+		{name: "the output limit is invalid", answer: AIResponse{StopReason: "max_tokens", Text: draft(draftCard).Text}, wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
 		{name: "a refusal", answer: AIResponse{StopReason: "refusal"}, wantCalls: 1, wantStatus: "failed", wantError: "refused"},
 		{name: "status 529 is unavailable", callErr: &AIError{Status: 529}, wantCalls: 1, wantStatus: "failed", wantError: "unavailable"},
 		{name: "status 429 is unavailable", callErr: &AIError{Status: 429}, wantCalls: 1, wantStatus: "failed", wantError: "unavailable"},
@@ -351,6 +361,10 @@ func TestRunJob(t *testing.T) {
 			var calls []AIRequest
 			srv.AI = func(_ context.Context, req AIRequest) (AIResponse, error) {
 				calls = append(calls, req)
+				if len(tt.replies) > 0 {
+					r := tt.replies[min(len(calls)-1, len(tt.replies)-1)]
+					return r.resp, r.err
+				}
 				return tt.answer, tt.callErr
 			}
 
@@ -436,7 +450,7 @@ func TestRunJobRequest(t *testing.T) {
 	// their properties on the wire. The top level is a Go map, so Deterministic writes its keys sorted.
 	const (
 		choicesForm = `{"type":"object","properties":{"kind":{"type":"string","enum":["choices"]},"choices":{"type":"array","items":{"type":"string"}}},"required":["kind","choices"],"additionalProperties":false}`
-		draftForm   = `{"type":"object","properties":{"kind":{"type":"string","enum":["draft"]},"card":{"type":"object","properties":{"pl":{"type":"string"},"ru":{"type":"string"},"examplePl":{"type":"string"},"exampleRu":{"type":"string"},"meaningRu":{"type":"string"},"alternativesPl":{"type":"array","items":{"type":"string"},"minItems":1},"alternativesRu":{"type":"array","items":{"type":"string"}}},"required":["pl","ru","examplePl","exampleRu","meaningRu","alternativesPl","alternativesRu"],"additionalProperties":false}},"required":["kind","card"],"additionalProperties":false}`
+		draftForm   = `{"type":"object","properties":{"kind":{"type":"string","enum":["draft"]},"card":{"type":"object","properties":{"pl":{"type":"string"},"ru":{"type":"string"},"examplePl":{"type":"string"},"exampleRu":{"type":"string"},"meaningRu":{"type":"string"},"alternativesPl":{"type":"array","items":{"type":"string"}},"alternativesRu":{"type":"array","items":{"type":"string"}}},"required":["pl","ru","examplePl","exampleRu","meaningRu","alternativesPl","alternativesRu"],"additionalProperties":false}},"required":["kind","card"],"additionalProperties":false}`
 	)
 	answerSchema := func(result string) string {
 		return `{"additionalProperties":false,"properties":{"result":` + result + `},"required":["result"],"type":"object"}`
@@ -465,7 +479,7 @@ func TestRunJobRequest(t *testing.T) {
 			srv.AI = func(ctx context.Context, req AIRequest) (AIResponse, error) {
 				calls = append(calls, req)
 				deadline, hasDeadline = ctx.Deadline()
-				return AIResponse{}, nil
+				return AIResponse{StopReason: "end_turn", Text: `{"result":{"kind":"draft","card":` + draftCard + `}}`}, nil
 			}
 
 			before := time.Now()

@@ -119,6 +119,9 @@ struct InvitationView: View {
         guard link.token != nil else { return }
         loadError = nil
         error = nil
+        groupName = ""
+        displayName = ""
+        confirmLeave = false
         do {
             try await link.loadPreview()
         } catch {
@@ -131,11 +134,12 @@ struct InvitationView: View {
     private func accept(_ profile: Profile, newGroup: Bool, leaveGroup: Bool = false) async {
         working = true
         defer { working = false }
+        let name = profile.me?.displayName.isEmpty == true ? trimmedName(displayName) : nil
         do {
-            if profile.me?.displayName.isEmpty == true, let name = trimmedName(displayName) {
-                try await profile.update(.init(displayName: name))
-            }
             try await link.accept(profile: profile, groupName: newGroup ? trimmedName(groupName) : nil, leaveGroup: leaveGroup)
+            if let name {
+                try? await profile.update(.init(displayName: name))
+            }
             accepted()
         } catch InvitationError.inAnotherGroup {
             error = nil

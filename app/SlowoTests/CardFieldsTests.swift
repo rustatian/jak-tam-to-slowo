@@ -83,6 +83,9 @@ let validCases: [CardValidCase] = [
     CardValidCase(name: "9 Polish terms are refused", change: { $0.alternativesPl = "a1\na2\na3\na4\na5\na6\na7\na8\na9" }, valid: false),
     CardValidCase(name: "blank lines are no terms", change: { $0.alternativesPl = "\na1\n\na2\n\na3\n\na4\n\na5\n\na6\n\na7\n\na8\n   " }, valid: true),
     CardValidCase(name: "a term of 201 letters is refused", change: { $0.alternativesRu = String(repeating: "a", count: 201) }, valid: false),
+    CardValidCase(name: "a term with an inner line break is refused", change: { $0.pl = "Dom\nKot" }, valid: false),
+    CardValidCase(name: "a term with a control character is refused", change: { $0.ru = "Дом\u{0007}" }, valid: false),
+    CardValidCase(name: "a term with a bidi override is refused", change: { $0.meaningRu = "дом\u{202E}" }, valid: false),
 ]
 
 @Test(arguments: validCases)

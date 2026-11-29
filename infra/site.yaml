@@ -18,13 +18,19 @@ Resources:
         - DomainName: slowo.rustatian.me
           HostedZoneId: !Ref HostedZoneId
 
-  # By default, new buckets allow no public access and encrypt new objects.
-  # https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html
-  # https://docs.aws.amazon.com/AmazonS3/latest/userguide/default-bucket-encryption.html
   Bucket:
     Type: AWS::S3::Bucket
     Properties:
       BucketName: !Sub slowo-site-${AWS::AccountId}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
 
   BucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -51,8 +57,8 @@ Resources:
         SigningBehavior: always
         SigningProtocol: sigv4
 
-  # Every invitation link shows the same page; the token stays in the address for the app. A path with a dot
-  # is a file, and that covers every path under /.well-known/. Other paths are directories with an index.html.
+  # Every invitation link shows the same page; the token stays in the address for the app. Paths under /.well-known/
+  # and paths whose final segment has a dot are files. Other paths are directories with an index.html.
   # https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/example_cloudfront_functions_url_rewrite_single_page_apps_section.html
   PathsFunction:
     Type: AWS::CloudFront::Function
@@ -68,9 +74,11 @@ Resources:
           var uri = request.uri;
           if (uri === '/invite' || uri.startsWith('/invite/')) {
             request.uri = '/invite/index.html';
+          } else if (uri.startsWith('/.well-known/')) {
+            return request;
           } else if (uri.endsWith('/')) {
             request.uri += 'index.html';
-          } else if (!uri.includes('.')) {
+          } else if (!uri.split('/').pop().includes('.')) {
             request.uri += '/index.html';
           }
           return request;

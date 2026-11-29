@@ -46,7 +46,10 @@ final class Study {
             return
         }
         self.groupId = groupId
-        switch try await api.getStudyQueue(.init(path: .init(groupId: groupId))) {
+        let output = try await api.getStudyQueue(.init(path: .init(groupId: groupId)))
+        // A later call for another group started, so this answer is old.
+        guard self.groupId == groupId else { return }
+        switch output {
         case let .ok(ok):
             let answer = try ok.body.json
             queue = answer.cards
@@ -54,6 +57,12 @@ final class Study {
             nextDueAt = answer.nextDueAt
             if card == nil {
                 card = queue?.first
+            } else if review == nil, let current = card {
+                if let updated = answer.cards.first(where: { $0.card.id == current.card.id }) {
+                    card = updated
+                } else if answer.due == 0 {
+                    card = nil
+                }
             }
             await reminder.update(nextDueAt: answer.nextDueAt)
         case .forbidden:
@@ -104,7 +113,11 @@ final class Study {
     func next() {
         let answered = card?.card.id
         // After a failed reload the old queue still has the answered card.
+        let before = queue?.count ?? 0
         queue?.removeAll { $0.card.id == answered }
+        if let after = queue?.count, after < before, let currentDue = due {
+            due = max(0, currentDue - (before - after))
+        }
         review = nil
         card = queue?.first
     }

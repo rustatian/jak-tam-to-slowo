@@ -30,6 +30,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, files fs.FS) ([]string, er
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	var done []string
 	for rows.Next() {
 		var v string

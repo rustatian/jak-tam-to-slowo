@@ -1,6 +1,6 @@
 # Jak tam to słowo
 
-An iPhone app for Russian speakers who learn Polish: its words and its grammar. The members of a group share one collection of cards, study the cards in both directions and race each other.
+An iPhone app for Russian speakers who learn Polish: its words and its grammar. The members of a group share one collection of cards and study the cards in both directions. Group races are planned.
 
 ## Language
 
@@ -40,7 +40,9 @@ An iPhone app for Russian speakers who learn Polish: its words and its grammar. 
 
 **Hint**: The text next to the gap sentence that makes the expected answer clear. When the mistake is about one word, it is the dictionary form in brackets, also when the learner wrote that form. The code calls it `hint`.
 
-**Chips**: Short word facts and slot labels, for example "rodzaj męski" or "dopełniacz". The code calls them `chips`.
+**Facts**: Short labels about the word in a grammar card, for example "rzeczownik" or "rodzaj męski żywotny". The code calls them `facts`.
+
+**Slots**: Short labels about the grammatical form in a grammar card, for example "Mianownik" or "liczba mnoga". The code calls them `slots`.
 
 **Rule**: One or two sentences in simple Polish that explain the mistake. The code calls it `rule`.
 
@@ -64,7 +66,7 @@ An iPhone app for Russian speakers who learn Polish: its words and its grammar. 
 
 **Dictation**: An answer or a new word that the learner speaks. The iOS keyboard changes the speech into text. The text goes into the editable field, and the learner sends it.
 
-### Races
+### Races (planned)
 
 **Race**: A contest of group members to the target score in one direction. A group has at most one open race. The code calls it `races`. _Avoid_: competition, match, game.
 
@@ -80,4 +82,4 @@ An iPhone app for Russian speakers who learn Polish: its words and its grammar. 
 
 **Job**: An AI call that runs in the background while the app polls it. The code calls it `jobs`.
 
-**AI consent**: The learner's permission to send text and audio to the AI services. The backend stores it as a time.
+**AI consent**: The learner's permission to send text to the AI services. The backend stores it as a time.

@@ -36,7 +36,7 @@ struct PasswordResetView: View {
                             dismiss()
                         }
                     }
-                    .disabled(working || code.isEmpty || newPassword.isEmpty)
+                    .disabled(working || trimmed(code).isEmpty || newPassword.isEmpty)
                 } else {
                     Section {
                         TextField("E-mail", text: $email)
@@ -57,7 +57,7 @@ struct PasswordResetView: View {
                             codeSent = true
                         }
                     }
-                    .disabled(working || email.isEmpty)
+                    .disabled(working || trimmed(email).isEmpty)
                 }
             }
             .navigationTitle("Nowe hasło")

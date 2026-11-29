@@ -22,7 +22,7 @@ struct QueueStrip {
         let others = queue.filter { $0.card.id != card.card.id }
         let next = others.prefix(9)
         segments = [first] + next.map { $0.incorrect > $0.correct ? .heavy : .waiting }
-        more = due - (queue.count - others.count) - next.count
+        more = max(0, due - (queue.count - others.count) - next.count)
     }
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -41,9 +42,10 @@ func poolConfig(cfg Config) (*pgxpool.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	// DSQL ends a connection after 60 minutes.
+	// DSQL ends a connection after 60 minutes, and drops idle connections sooner.
 	// https://docs.aws.amazon.com/aurora-dsql/latest/userguide/CHAP_quotas.html
 	pc.MaxConnLifetime = 55 * time.Minute
+	pc.MaxConnIdleTime = 5 * time.Minute
 	token := auth.GenerateDbConnectAuthToken
 	if cfg.User == "admin" {
 		token = auth.GenerateDBConnectAdminAuthToken
@@ -74,7 +76,7 @@ func Tx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(time.Duration(attempt) * 20 * time.Millisecond):
+		case <-time.After(time.Duration(attempt)*20*time.Millisecond + rand.N(20*time.Millisecond)):
 		}
 	}
 	return err

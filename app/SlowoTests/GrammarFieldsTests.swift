@@ -62,6 +62,9 @@ let grammarFieldsCases: [GrammarFieldsCase] = [
     GrammarFieldsCase(
         name: "the sentence goes out trimmed", pl: "psy", examplePl: " " + psySentence + "\n", hasOneGap: true, isValid: true,
         alternativesPl: ["pieski"], createPl: "psy", createExamplePl: psySentence),
+    GrammarFieldsCase(
+        name: "a sentence with an inner line break", pl: "psy", examplePl: "Na podwórku\nbiegają dwa ___.", hasOneGap: true, isValid: false,
+        alternativesPl: ["pieski"], createPl: "psy", createExamplePl: "Na podwórku\nbiegają dwa ___."),
 ]
 
 @Test(arguments: grammarFieldsCases)

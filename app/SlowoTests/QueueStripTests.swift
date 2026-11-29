@@ -60,6 +60,10 @@ let stripCases: [StripCase] = [
         segments: [.current, .waiting, .waiting], more: 0
     ),
     StripCase(name: "the card on screen is the only due card", card: c1, grade: nil, queue: [c1], due: 1, segments: [.current], more: 0),
+    StripCase(
+        name: "more stays zero when due is smaller than the queue", card: c1, grade: nil, queue: [c1, c2, c3], due: 1,
+        segments: [.current, .waiting, .waiting], more: 0
+    ),
 ]
 
 @Test(arguments: stripCases)

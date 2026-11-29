@@ -9,10 +9,15 @@ import (
 
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
 )
+
+// deleteBatch is the maximum number of rows deleted in one transaction, well under Aurora DSQL's 3,000-row limit.
+// https://docs.aws.amazon.com/aurora-dsql/latest/userguide/CHAP_quotas.html#SECTION_database-limits
+const deleteBatch = 1000
 
 // Handler receives the events of the invitation emails from Amazon EventBridge, and the event of the schedule.
 type Handler struct {
@@ -35,22 +40,10 @@ func (h *Handler) Handle(ctx context.Context, event events.EventBridgeEvent) err
 	var failure string
 	switch event.DetailType {
 	case "Scheduled Event":
-		// shortcut: one transaction deletes all expired invitations, and Aurora DSQL lets a transaction change
-		// 3,000 rows. Delete in parts when more than 150 members can each send their 20 invitations on one day.
-		// https://docs.aws.amazon.com/aurora-dsql/latest/userguide/CHAP_quotas.html#SECTION_database-limits
-		if err := db.Tx(ctx, h.DB, func(tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, "DELETE FROM invitations WHERE expires_at <= now()")
-			return err
-		}); err != nil {
+		if err := h.deleteExpiredInvitations(ctx); err != nil {
 			return err
 		}
-		// shortcut: one transaction deletes all old job rows, and Aurora DSQL lets a transaction change 3,000 rows.
-		// Delete in parts when one day can have more than 3,000 jobs (drafts and grammar checks).
-		// https://docs.aws.amazon.com/aurora-dsql/latest/userguide/CHAP_quotas.html#SECTION_database-limits
-		return db.Tx(ctx, h.DB, func(tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, "DELETE FROM jobs WHERE created_at < now() - interval '1 hour'")
-			return err
-		})
+		return h.deleteOldJobs(ctx)
 	case "Email Bounced":
 		// Every bounce counts, also a transient one. An automatic reply of the receiver can cause a transient
 		// bounce for an email that arrived, and the event does not tell the two apart.
@@ -69,11 +62,80 @@ func (h *Handler) Handle(ctx context.Context, event events.EventBridgeEvent) err
 	if len(ids) == 0 {
 		return nil
 	}
-	// The invitation can be gone, so zero changed rows is no error. The ID is compared as text: PostgreSQL
-	// refuses a uuid parameter that is not a UUID (SQLSTATE 22P02).
-	// https://www.postgresql.org/docs/16/errcodes-appendix.html
+	var id pgtype.UUID
+	if err := id.Scan(ids[0]); err != nil {
+		return nil
+	}
+	// The invitation can be gone, so zero changed rows is no error.
 	return db.Tx(ctx, h.DB, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, "UPDATE invitations SET failure = $1 WHERE id::text = $2", failure, ids[0])
+		_, err := tx.Exec(ctx, "UPDATE invitations SET failure = $1 WHERE id = $2", failure, id)
 		return err
 	})
+}
+
+func (h *Handler) deleteExpiredInvitations(ctx context.Context) error {
+	for {
+		var n int
+		if err := db.Tx(ctx, h.DB, func(tx pgx.Tx) error {
+			n = 0
+			rows, err := tx.Query(ctx, "SELECT id FROM invitations WHERE expires_at <= now() LIMIT $1", deleteBatch)
+			if err != nil {
+				return err
+			}
+			ids, err := pgx.CollectRows(rows, pgx.RowTo[pgtype.UUID])
+			if err != nil {
+				return err
+			}
+			n = len(ids)
+			if n == 0 {
+				return nil
+			}
+			_, err = tx.Exec(ctx, "DELETE FROM invitations WHERE id = ANY($1)", ids)
+			return err
+		}); err != nil {
+			return err
+		}
+		if n < deleteBatch {
+			return nil
+		}
+	}
+}
+
+func (h *Handler) deleteOldJobs(ctx context.Context) error {
+	type jobKey struct {
+		userID string
+		id     pgtype.UUID
+	}
+	for {
+		var n int
+		if err := db.Tx(ctx, h.DB, func(tx pgx.Tx) error {
+			n = 0
+			rows, err := tx.Query(ctx, "SELECT user_id, id FROM jobs WHERE created_at < now() - interval '1 hour' LIMIT $1", deleteBatch)
+			if err != nil {
+				return err
+			}
+			keys, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (jobKey, error) {
+				var k jobKey
+				err := row.Scan(&k.userID, &k.id)
+				return k, err
+			})
+			if err != nil {
+				return err
+			}
+			n = len(keys)
+			if n == 0 {
+				return nil
+			}
+			var batch pgx.Batch
+			for _, k := range keys {
+				batch.Queue("DELETE FROM jobs WHERE user_id = $1 AND id = $2", k.userID, k.id)
+			}
+			return tx.SendBatch(ctx, &batch).Close()
+		}); err != nil {
+			return err
+		}
+		if n < deleteBatch {
+			return nil
+		}
+	}
 }

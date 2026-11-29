@@ -11,3 +11,19 @@ capabilities = "CAPABILITY_IAM"
 resolve_s3 = true
 s3_prefix = "slowo-dev"
 parameter_overrides = "HostedZoneId=Z04265433BT9IC08IEBW6"
+
+[shared.global.parameters]
+stack_name = "slowo-shared"
+region = "eu-central-1"
+
+[shared.deploy.parameters]
+template_file = "shared.yaml"
+
+[site.global.parameters]
+stack_name = "slowo-site"
+region = "us-east-1"
+
+[site.deploy.parameters]
+template_file = "site.yaml"
+capabilities = "CAPABILITY_NAMED_IAM"
+parameter_overrides = "HostedZoneId=Z04265433BT9IC08IEBW6"

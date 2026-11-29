@@ -78,7 +78,7 @@ final class Membership {
         guard let groupId = group?.id else { throw GroupError.unexpected }
         switch try await api.removeGroupMember(.init(path: .init(groupId: groupId, userId: memberID))) {
         case .noContent, .notFound:
-            if let members = try await listMembers(groupId) {
+            if let members = (try? await listMembers(groupId)) ?? nil {
                 self.members = members
             }
         case .forbidden:
@@ -93,7 +93,7 @@ final class Membership {
         switch try await api.createInvitation(.init(path: .init(groupId: groupId), body: .json(.init(email: email)))) {
         // The new invitation replaces a pending one of the same address.
         case .created:
-            if let invitations = try await listInvitations(groupId) {
+            if let invitations = (try? await listInvitations(groupId)) ?? nil {
                 self.invitations = invitations
             }
         case .badRequest:
@@ -114,7 +114,7 @@ final class Membership {
         guard let groupId = group?.id else { throw GroupError.unexpected }
         switch try await api.cancelInvitation(.init(path: .init(groupId: groupId, invitationId: invitationID))) {
         case .noContent, .notFound:
-            if let invitations = try await listInvitations(groupId) {
+            if let invitations = (try? await listInvitations(groupId)) ?? nil {
                 self.invitations = invitations
             }
         case .forbidden:

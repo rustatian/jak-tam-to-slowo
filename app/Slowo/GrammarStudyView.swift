@@ -42,11 +42,21 @@ struct GrammarAnswer: View {
     }
 }
 
-/// The rule text of a grammar card and its examples.
+/// The grammar labels, rule text, and examples of a grammar card.
 struct GrammarRuleBody: View {
     let grammar: Components.Schemas.Grammar
 
     var body: some View {
+        let chips = grammar.facts + grammar.slots
+        if !chips.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Array(chips.enumerated()), id: \.offset) { _, label in
+                        Chip(label)
+                    }
+                }
+            }
+        }
         Text(grammar.rule)
         // Texts can repeat, so the position identifies each item.
         ForEach(Array(grammar.examples.enumerated()), id: \.offset) { _, example in

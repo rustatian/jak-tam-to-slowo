@@ -94,7 +94,7 @@ let cognitoCases: [CognitoCase] = [
     CognitoCase(
         name: "confirm forgot password",
         call: {
-            try await $0.confirmForgotPassword(email: "ola@example.com", code: "123456", newPassword: "Nowe-Haslo-2b")
+            try await $0.confirmForgotPassword(email: "ola@example.com", code: " 123456\n", newPassword: "Nowe-Haslo-2b")
             return nil
         },
         status: 200,
@@ -154,7 +154,7 @@ let cognitoCases: [CognitoCase] = [
     CognitoCase(
         name: "confirm sign-up",
         call: {
-            try await $0.confirmSignUp(email: " ola@example.com\n", code: "123456")
+            try await $0.confirmSignUp(email: " ola@example.com\n", code: " 123456\n")
             return nil
         },
         status: 200,

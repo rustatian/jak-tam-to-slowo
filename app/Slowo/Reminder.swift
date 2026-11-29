@@ -88,6 +88,7 @@ final class Reminder {
         if isOn, let interval = dueAt?.timeIntervalSince(now()), interval > 0 {
             let content = UNMutableNotificationContent()
             content.body = "Masz fiszki do powtórki."
+            content.sound = .default
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
             try? await center.add(UNNotificationRequest(identifier: Reminder.id, content: content, trigger: trigger))
         } else {

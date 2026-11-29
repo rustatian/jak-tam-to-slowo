@@ -116,6 +116,9 @@ func TestPoolConfig(t *testing.T) {
 	if cfg.MaxConnLifetime != 55*time.Minute {
 		t.Errorf("MaxConnLifetime = %v, want 55m", cfg.MaxConnLifetime)
 	}
+	if cfg.MaxConnIdleTime != 5*time.Minute {
+		t.Errorf("MaxConnIdleTime = %v, want 5m", cfg.MaxConnIdleTime)
+	}
 	if cfg.ConnConfig.User != "app" || cfg.ConnConfig.Host != "x.dsql.eu-central-1.on.aws" || cfg.ConnConfig.Database != "postgres" {
 		t.Errorf("conn config = %s@%s/%s", cfg.ConnConfig.User, cfg.ConnConfig.Host, cfg.ConnConfig.Database)
 	}

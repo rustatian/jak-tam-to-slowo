@@ -1,6 +1,6 @@
 # Jak tam to słowo?
 
-An iPhone app for Russian speakers who learn Polish: its words and its grammar. The members of a group share one collection of cards, study the cards in both directions and race each other. The interface is in Polish.
+An iPhone app for Russian speakers who learn Polish: its words and its grammar. The members of a group share one collection of cards and study the cards in both directions. Group races are planned. The interface is in Polish.
 
 The app is in development. These screens exist today:
 
@@ -31,9 +31,10 @@ The app is in development. These screens exist today:
 ## Parts
 
 - `app/`: the SwiftUI app for iOS 26.
-- `backend/`: the Go backend, an AWS Lambda function behind Amazon API Gateway, with Amazon Cognito for sign-in and Amazon Aurora DSQL for the data.
+- `backend/`: the Go backend with four AWS Lambda functions (`api` behind Amazon API Gateway, `jobs` for background AI work, `mailevents` for SES events and cleanup, and `presignup` for Amazon Cognito), with Amazon Aurora DSQL for data.
 - `api/openapi.yaml`: the API contract. The Go types and the Swift client come from it.
 - `infra/`: the AWS SAM and CloudFormation templates.
+- `site/`: the static website, privacy policy, and Apple Universal Links association file on Amazon S3 and CloudFront.
 - [GLOSSARY.md](GLOSSARY.md): the terms of the project.
 
 ## Build and test

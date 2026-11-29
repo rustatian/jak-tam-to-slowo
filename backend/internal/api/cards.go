@@ -38,7 +38,7 @@ func scanCard(row pgx.Row, more ...any) (Card, error) {
 // createCard adds a translation card or a grammar card to the group in the path. A body without kind is a translation
 // card.
 func (s *Server) createCard(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub, fail := s.member(ctx, req)
+	me, fail := s.member(ctx, req)
 	if fail != nil {
 		return *fail
 	}
@@ -54,7 +54,7 @@ func (s *Server) createCard(ctx context.Context, req events.APIGatewayV2HTTPRequ
 	case !kind.Valid():
 		msg = "kind must be translation or grammar"
 	case kind == CardKindGrammar:
-		msg = CheckGrammarCard(&body)
+		msg = checkGrammarCard(&body)
 	case body.Grammar != nil:
 		msg = "only a grammar card can have grammar"
 	default:
@@ -74,7 +74,7 @@ func (s *Server) createCard(ctx context.Context, req events.APIGatewayV2HTTPRequ
 		return err
 	})
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	return jsonResponse(http.StatusCreated, card)
 }
@@ -92,7 +92,7 @@ type cardKey struct {
 // With limit, the page has at most limit cards. When more cards follow, next is the cardKey of the last card of the
 // page, as JSON in base64url.
 func (s *Server) listCards(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub, fail := s.member(ctx, req)
+	me, fail := s.member(ctx, req)
 	if fail != nil {
 		return *fail
 	}
@@ -114,17 +114,17 @@ func (s *Server) listCards(ctx context.Context, req events.APIGatewayV2HTTPReque
 	var after *cardKey
 	if query.Has("after") {
 		b, err := base64.RawURLEncoding.DecodeString(query.Get("after"))
-		if err != nil || json.Unmarshal(b, &after) != nil {
+		if err != nil || json.Unmarshal(b, &after) != nil || after == nil {
 			return jsonResponse(http.StatusBadRequest, Error{Message: "invalid after"})
 		}
 	}
 	rows, err := s.DB.Query(ctx, "SELECT "+cardColumns+" FROM cards WHERE group_id = $1 AND NOT archived", req.PathParameters["groupId"])
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	cards, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Card, error) { return scanCard(row) })
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	k := searchKey(q)
 	// termRank is the rank of one term for k. An empty term has the same key as an empty query, so the rank 0 needs
@@ -188,7 +188,7 @@ func searchKey(s string) string {
 // patchCard changes the card fields that the body names. A field that the body leaves out keeps its value. A grammar
 // card cannot be changed, so its answer is 409.
 func (s *Server) patchCard(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub, fail := s.member(ctx, req)
+	me, fail := s.member(ctx, req)
 	if fail != nil {
 		return *fail
 	}
@@ -199,16 +199,18 @@ func (s *Server) patchCard(ctx context.Context, req events.APIGatewayV2HTTPReque
 	if msg := checkCard(&update); msg != "" {
 		return jsonResponse(http.StatusBadRequest, Error{Message: msg})
 	}
+	cardID, ok := parseUUID(req.PathParameters["cardId"])
+	if !ok {
+		return jsonResponse(http.StatusNotFound, Error{Message: "card not found"})
+	}
 	var card Card
 	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
 		var err error
-		// The ID is compared as text: PostgreSQL refuses a uuid parameter that is not a UUID (SQLSTATE 22P02).
-		// https://www.postgresql.org/docs/16/errcodes-appendix.html
 		card, err = scanCard(tx.QueryRow(ctx,
 			"UPDATE cards SET pl = COALESCE($3, pl), ru = COALESCE($4, ru), example_pl = COALESCE($5, example_pl), example_ru = COALESCE($6, example_ru), "+
 				"meaning_ru = COALESCE($7, meaning_ru), alternatives_pl = COALESCE($8, alternatives_pl), alternatives_ru = COALESCE($9, alternatives_ru) "+
-				"WHERE group_id = $1 AND id::text = $2 AND NOT archived AND kind = 'translation' RETURNING "+cardColumns,
-			req.PathParameters["groupId"], req.PathParameters["cardId"],
+				"WHERE group_id = $1 AND id = $2 AND NOT archived AND kind = 'translation' RETURNING "+cardColumns,
+			req.PathParameters["groupId"], cardID,
 			update.Pl, update.Ru, update.ExamplePl, update.ExampleRu, update.MeaningRu, update.AlternativesPl, update.AlternativesRu))
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -216,8 +218,8 @@ func (s *Server) patchCard(ctx context.Context, req events.APIGatewayV2HTTPReque
 		// The update skips a grammar card, so a card that the update did not change and that this read finds is a
 		// grammar card.
 		var found bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM cards WHERE group_id = $1 AND id::text = $2 AND NOT archived)",
-			req.PathParameters["groupId"], req.PathParameters["cardId"]).Scan(&found); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM cards WHERE group_id = $1 AND id = $2 AND NOT archived)",
+			req.PathParameters["groupId"], cardID).Scan(&found); err != nil {
 			return err
 		}
 		if found {
@@ -231,28 +233,30 @@ func (s *Server) patchCard(ctx context.Context, req events.APIGatewayV2HTTPReque
 	case errors.Is(err, errGrammarCard):
 		return jsonResponse(http.StatusConflict, Error{Message: "a grammar card cannot be changed"})
 	case err != nil:
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	return jsonResponse(http.StatusOK, card)
 }
 
 // archiveCard archives the card in the path. The row stays, and no route returns it.
 func (s *Server) archiveCard(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub, fail := s.member(ctx, req)
+	me, fail := s.member(ctx, req)
 	if fail != nil {
 		return *fail
 	}
+	cardID, ok := parseUUID(req.PathParameters["cardId"])
+	if !ok {
+		return jsonResponse(http.StatusNotFound, Error{Message: "card not found"})
+	}
 	var archived bool
 	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
-		// The ID is compared as text: PostgreSQL refuses a uuid parameter that is not a UUID (SQLSTATE 22P02).
-		// https://www.postgresql.org/docs/16/errcodes-appendix.html
-		tag, err := tx.Exec(ctx, "UPDATE cards SET archived = true WHERE group_id = $1 AND id::text = $2 AND NOT archived",
-			req.PathParameters["groupId"], req.PathParameters["cardId"])
+		tag, err := tx.Exec(ctx, "UPDATE cards SET archived = true WHERE group_id = $1 AND id = $2 AND NOT archived",
+			req.PathParameters["groupId"], cardID)
 		archived = tag.RowsAffected() == 1
 		return err
 	})
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	if !archived {
 		return jsonResponse(http.StatusNotFound, Error{Message: "card not found"})
@@ -282,10 +286,10 @@ func checkCard(u *CardUpdate) (msg string) {
 	return ""
 }
 
-// CheckGrammarCard checks the create body of a grammar card. It trims each text of c in place. It sets each list that
+// checkGrammarCard checks the create body of a grammar card. It trims each text of c in place. It sets each list that
 // can be empty and that c does not have to an empty list, so the stored card has [] and not null. msg is the 400 text
 // of the first broken rule. It is empty when c passes.
-func CheckGrammarCard(c *CardCreate) (msg string) {
+func checkGrammarCard(c *CardCreate) (msg string) {
 	c.AlternativesPl, c.AlternativesRu = cmp.Or(c.AlternativesPl, &[]string{}), cmp.Or(c.AlternativesRu, &[]string{})
 	c.Ru, c.ExampleRu, c.MeaningRu = strings.TrimSpace(c.Ru), strings.TrimSpace(c.ExampleRu), strings.TrimSpace(c.MeaningRu)
 	g := c.Grammar

@@ -90,17 +90,17 @@ struct PrimaryButtonStyle: ButtonStyle {
     }
 }
 
-/// A short label in a capsule, for the kind of a card.
+/// A short label in a capsule, for the kind of a card or a grammar label.
 struct Chip: View {
-    let text: LocalizedStringKey
+    let text: String
 
-    init(_ text: LocalizedStringKey) {
+    init(_ text: String) {
         self.text = text
     }
 
     var body: some View {
         // The text is primary: the accent on this capsule has a contrast below 4.5:1.
-        Text(text)
+        Text(verbatim: text)
             .font(.caption.bold())
             .padding(.horizontal, 8)
             .padding(.vertical, 3)

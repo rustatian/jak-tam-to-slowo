@@ -38,10 +38,12 @@ struct StudyCardView: View {
     let answer: String
     /// The number of card edges under the card: 0, 1 or 2.
     let edges: Int
+    let canSwipe: Bool
     let next: () -> Void
 
     /// The horizontal offset of the card during a swipe.
     @State private var offset: CGFloat = 0
+    @State private var dismissed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -49,7 +51,8 @@ struct StudyCardView: View {
                 switch review?.grade {
                 case .correct: gradeLabel("Dobrze", systemImage: "checkmark.circle.fill", color: Theme.good)
                 case .almost: gradeLabel("Prawie dobrze", systemImage: "exclamationmark.circle.fill", color: Theme.almost)
-                case .again, nil: Chip(card.card.grammar == nil ? "Słówko" : "Gramatyka")
+                case .again: gradeLabel("Powtórz", systemImage: "xmark.circle.fill", color: Theme.miss)
+                case nil: Chip(card.card.grammar == nil ? "Słówko" : "Gramatyka")
                 }
                 Spacer()
                 if review?.grade == .almost || review?.grade == .again {
@@ -65,11 +68,10 @@ struct StudyCardView: View {
         .cardStyle(border: border)
         .offset(x: offset)
         .rotationEffect(.degrees(offset / 20))
-        // Active during the reload inside `answer`: the next card then shows with the progress view until the call ends.
-        .simultaneousGesture(swipe, isEnabled: review != nil)
+        .simultaneousGesture(swipe, isEnabled: canSwipe && !dismissed)
         .accessibilityElement(children: .combine)
         .accessibilityActions {
-            if review != nil {
+            if canSwipe && !dismissed {
                 Button("Dalej", action: next)
             }
         }
@@ -90,16 +92,19 @@ struct StudyCardView: View {
     private var swipe: some Gesture {
         DragGesture(minimumDistance: 20)
             .onChanged { drag in
+                guard !dismissed else { return }
                 // A vertical drag scrolls the screen.
                 if abs(drag.translation.width) > abs(drag.translation.height) {
                     offset = drag.translation.width
                 }
             }
             .onEnded { drag in
+                guard !dismissed else { return }
                 let thrown = offset * drag.predictedEndTranslation.width > 0 && abs(drag.predictedEndTranslation.width) > 300
                 if abs(offset) > 100 || thrown {
+                    dismissed = true
                     withAnimation(.easeOut(duration: 0.2)) {
-                        offset = offset > 0 ? 600 : -600
+                        offset = offset > 0 ? 1000 : -1000
                     } completion: {
                         next()
                     }

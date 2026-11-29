@@ -492,6 +492,8 @@ func TestSearchCards(t *testing.T) {
 		{name: "an after that is not JSON is rejected", sub: subOla, query: "after=bm90IGpzb24", wantStatus: 400, wantBody: afterRule},
 		// eyJyYW5rIjoieCJ9 is {"rank":"x"} in base64url.
 		{name: "an after with a wrong field type is rejected", sub: subOla, query: "after=eyJyYW5rIjoieCJ9", wantStatus: 400, wantBody: afterRule},
+		// bnVsbA is null in base64url.
+		{name: "an after of null is rejected", sub: subOla, query: "after=bnVsbA", wantStatus: 400, wantBody: afterRule},
 		{name: "a query string that is not valid is rejected", sub: subOla, query: "q=%zz", wantStatus: 400, wantBody: `{"message":"invalid query string"}`},
 		{name: "a member of another group is refused before the query is read", sub: subEwa, query: "q=%zz", wantStatus: 403, wantBody: notMember},
 	}
@@ -973,8 +975,8 @@ func TestCheckGrammarCard(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := grammarCreate(tt.change)
-			if got := CheckGrammarCard(&c); got != tt.want {
-				t.Errorf("CheckGrammarCard() = %q, want %q", got, tt.want)
+			if got := checkGrammarCard(&c); got != tt.want {
+				t.Errorf("checkGrammarCard() = %q, want %q", got, tt.want)
 			}
 			if tt.wantCard == nil {
 				return

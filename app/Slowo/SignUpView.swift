@@ -44,7 +44,7 @@ struct SignUpView: View {
                             .keyboardType(.numberPad)
                     } header: {
                         // Verbatim text, so an address with Markdown characters shows as typed.
-                        Text(verbatim: "Wysłaliśmy kod na adres \(email.trimmingCharacters(in: .whitespacesAndNewlines)).")
+                        Text(verbatim: "Wysłaliśmy kod na adres \(trimmed(email)).")
                     } footer: {
                         if let error {
                             Text(error).foregroundStyle(.red)
@@ -55,7 +55,7 @@ struct SignUpView: View {
                     Button("Potwierdź") {
                         run { try await session.confirmSignUp(email: email, code: code, password: password) }
                     }
-                    .disabled(working || code.isEmpty)
+                    .disabled(working || trimmed(code).isEmpty)
                     Button("Wyślij nowy kod", action: sendCode)
                         .disabled(working)
                 } else if case let .invitation(token) = start {
@@ -81,7 +81,7 @@ struct SignUpView: View {
                             codeSent = true
                         }
                     }
-                    .disabled(working || email.isEmpty || password.isEmpty)
+                    .disabled(working || trimmed(email).isEmpty || password.isEmpty)
                 }
             }
             .navigationTitle("Nowe konto")

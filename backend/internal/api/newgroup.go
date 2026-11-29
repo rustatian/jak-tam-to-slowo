@@ -34,10 +34,6 @@ func (s *Server) InviteToNewGroup(ctx context.Context, email string) error {
 	token := rand.Text()
 	var id string
 	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
-		// One pending new group invitation for an address: a new one replaces it.
-		if _, err := tx.Exec(ctx, "DELETE FROM invitations WHERE group_id IS NULL AND email = $1", address); err != nil {
-			return err
-		}
 		return tx.QueryRow(ctx, "INSERT INTO invitations (email, token_hash, expires_at) VALUES ($1, $2, now() + interval '7 days') RETURNING id",
 			address, tokenHash(token)).Scan(&id)
 	})
@@ -53,5 +49,9 @@ func (s *Server) InviteToNewGroup(ctx context.Context, email string) error {
 			return err
 		}))
 	}
-	return nil
+	// One pending new group invitation for an address: remove older rows after the new email goes out.
+	return db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "DELETE FROM invitations WHERE group_id IS NULL AND email = $1 AND id != $2", address, id)
+		return err
+	})
 }

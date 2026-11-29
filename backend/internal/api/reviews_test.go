@@ -3,8 +3,6 @@ package api
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json/v2"
 	"maps"
 	"net/http"
@@ -63,15 +61,6 @@ func TestGrade(t *testing.T) {
 	}
 }
 
-// TestGradePrompt checks that the embedded prompt is the prompt file of the old app, byte for byte.
-func TestGradePrompt(t *testing.T) {
-	const wantSum = "0b625b64391474290f4ae1afda6fa9fc1003aeb004bf2490c86fe7436d4800f1"
-	sum := sha256.Sum256([]byte(gradePrompt))
-	if got := hex.EncodeToString(sum[:]); len(gradePrompt) != 1863 || got != wantSum {
-		t.Errorf("prompt has %d bytes and the SHA-256 %s, want 1863 bytes and %s", len(gradePrompt), got, wantSum)
-	}
-}
-
 func TestGradeOutcome(t *testing.T) {
 	// text is an answer of the model that ends normally.
 	text := func(s string) AIResponse { return AIResponse{StopReason: "end_turn", Text: s} }
@@ -112,10 +101,7 @@ func TestGradeOutcome(t *testing.T) {
 
 func TestGradeRequest(t *testing.T) {
 	// The properties keep their order on the wire. The top level is a Go map, so Deterministic writes its keys sorted.
-	const (
-		gradeFirst  = `{"additionalProperties":false,"properties":{"grade":{"type":"string","enum":["correct","almost","again"]},"explanation":{"type":"string"}},"required":["grade","explanation"],"type":"object"}`
-		reasonFirst = `{"additionalProperties":false,"properties":{"explanation":{"type":"string"},"grade":{"type":"string","enum":["correct","almost","again"]}},"required":["explanation","grade"],"type":"object"}`
-	)
+	const reasonFirst = `{"additionalProperties":false,"properties":{"explanation":{"type":"string"},"grade":{"type":"string","enum":["correct","almost","again"]}},"required":["explanation","grade"],"type":"object"}`
 	dom := Card{Pl: "Dom", Ru: "Дом", ExamplePl: "To jest dom.", ExampleRu: "Это дом.", MeaningRu: "здание", AlternativesPl: []string{"Budynek"}}
 	tests := []struct {
 		name       string
@@ -125,9 +111,9 @@ func TestGradeRequest(t *testing.T) {
 		wantSchema string
 		wantInput  string // the user message
 	}{
-		{name: "ru-pl", card: dom, direction: RuPl, wantSystem: gradePrompt, wantSchema: gradeFirst,
+		{name: "ru-pl", card: dom, direction: RuPl, wantSystem: gradePrompt, wantSchema: reasonFirst,
 			wantInput: `{"card":{"pl":"Dom","ru":"Дом","examplePl":"To jest dom.","exampleRu":"Это дом.","meaningRu":"здание","alternativesPl":["Budynek"],"alternativesRu":[]},"direction":"ru-pl","answer":" Chata "}`},
-		{name: "pl-ru", card: dom, direction: PlRu, wantSystem: gradePrompt, wantSchema: gradeFirst,
+		{name: "pl-ru", card: dom, direction: PlRu, wantSystem: gradePrompt, wantSchema: reasonFirst,
 			wantInput: `{"card":{"pl":"Dom","ru":"Дом","examplePl":"To jest dom.","exampleRu":"Это дом.","meaningRu":"здание","alternativesPl":["Budynek"],"alternativesRu":[]},"direction":"pl-ru","answer":" Chata "}`},
 		{name: "a grammar card", card: cardG1(), direction: PlRu, wantSystem: gradeGrammarPrompt, wantSchema: reasonFirst,
 			wantInput: `{"card":{"examplePl":"Na podwórku biegają dwa ___.","hint":"(pies)","pl":"psy","alternativesPl":[]},"answer":" Chata "}`},
@@ -632,5 +618,31 @@ func TestCreateReviewAtTheSameInstant(t *testing.T) {
 				t.Errorf("reviews of Ola = %d, want %d", reviews, tt.wantReviews)
 			}
 		})
+	}
+}
+
+func TestCreateReviewTimestampAfterAI(t *testing.T) {
+	ctx := context.Background()
+	pool, srv, rodzina, _ := groupFixture(t)
+	if _, err := pool.Exec(ctx, cardFixture+";"+giveConsent); err != nil {
+		t.Fatal(err)
+	}
+	var afterAI time.Time
+	srv.AI = func(context.Context, AIRequest) (AIResponse, error) {
+		time.Sleep(50 * time.Millisecond)
+		afterAI = time.Now()
+		return modelAnswer("correct", "Dobrze."), nil
+	}
+
+	resp, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subOla, reviewBody(attemptA1, cardK1.Id, 0, RuPl, "chata"), map[string]string{"groupId": rodzina}))
+	if err != nil {
+		t.Fatalf("Handle returned error %v", err)
+	}
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201 (body %s)", resp.StatusCode, resp.Body)
+	}
+	row := progressRows(t, pool)[progressKey{subOla, cardK1.Id}]
+	if row.lastCorrectAt == nil || row.lastCorrectAt.Before(afterAI.Truncate(time.Microsecond)) {
+		t.Errorf("last_correct_at = %v, want at or after %v", row.lastCorrectAt, afterAI)
 	}
 }

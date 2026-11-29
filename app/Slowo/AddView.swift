@@ -41,8 +41,13 @@ struct AddView: View {
     /// The condition of the button and of the Return key. The field shows also without the AI consent.
     private var canRequest: Bool { profile.me?.aiConsentAt != nil && fits(text, 200) && !waiting }
 
+    /// The grammar text as `GrammarCheck` sends it: line breaks become spaces.
+    private var normalizedGrammarText: String {
+        trimmed(grammarText.split(whereSeparator: \.isNewline).joined(separator: " "))
+    }
+
     /// A new check cannot replace the cards of a check that are not saved or removed.
-    private var canCheck: Bool { fits(grammarText, 500) && !check.waiting && check.cards.isEmpty }
+    private var canCheck: Bool { fits(normalizedGrammarText, 500) && !check.waiting && check.cards.isEmpty }
 
     /// The fields of a draft card. Back from the check screen sets nil, which drops the draft.
     private var checked: Binding<CardFields?> {
@@ -167,7 +172,7 @@ struct AddView: View {
                 }
             }
         }
-        if case let .choices(meanings) = draft.step {
+        if profile.me?.aiConsentAt != nil, case let .choices(meanings) = draft.step {
             Section("Wybierz znaczenie") {
                 ForEach(meanings, id: \.self) { meaning in
                     Button(meaning) { request(meaning: meaning) }
@@ -179,22 +184,22 @@ struct AddView: View {
 
     @ViewBuilder private var grammarSections: some View {
         Section {
-            TextField("Jak tego użyłeś", text: $grammarText, axis: .vertical)
+            TextField("Twoje zdanie", text: $grammarText, axis: .vertical)
                 // The mistakes of the learner are the input of the check, so the keyboard must not correct them.
                 .autocorrectionDisabled()
                 .disabled(check.waiting)
         } header: {
-            Text("Jak tego użyłeś")
+            Text("Twoje zdanie")
         } footer: {
             HStack(alignment: .firstTextBaseline) {
                 Text("Wpisz słowo, wyrażenie albo zdanie po polsku.")
                 Spacer()
-                Text("\(trimmed(grammarText).unicodeScalars.count)/500").monospacedDigit()
+                Text("\(normalizedGrammarText.unicodeScalars.count)/500").monospacedDigit()
             }
         }
         Section {
             if profile.me?.aiConsentAt == nil {
-                Text("Do przygotowania fiszki potrzebna jest zgoda na AI.")
+                Text("Do sprawdzenia gramatyki potrzebna jest zgoda na AI.")
                 Button("Udziel zgody", action: offerConsent)
             } else {
                 Button("Sprawdź gramatykę") { requestCheck() }
@@ -265,7 +270,7 @@ struct AddView: View {
         Task {
             do {
                 try await check.request(text: grammarText)
-                checking = true
+                checking = !check.cards.isEmpty
             } catch {
                 self.error = errorMessage(error)
             }
