@@ -10,6 +10,8 @@ struct SignInView: View {
     @State private var working = false
     @State private var resetting = false
     @State private var signUp: SignUpView.Start?
+    @State private var floatPhase = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var canSignIn: Bool { !working && !trimmed(email).isEmpty && !password.isEmpty }
 
@@ -41,22 +43,29 @@ struct SignInView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal)
                 }
-                VStack(spacing: 16) {
+                VStack(spacing: 14) {
                     Button { Task { await signIn() } } label: {
-                        Text("Zaloguj się").frame(maxWidth: .infinity)
+                        Label("Zaloguj się", systemImage: "arrow.right.circle.fill")
                     }
-                    .buttonStyle(.glassProminent)
-                    .controlSize(.large)
+                    .buttonStyle(PrimaryButtonStyle())
                     .disabled(!canSignIn)
                     Button("Nie pamiętasz hasła?") { resetting = true }
+                        .font(.subheadline.weight(.semibold))
                 }
             }
             .padding(24)
         }
+        .fontDesign(.rounded)
         .defaultScrollAnchor(.center)
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
         .background { backdrop }
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 3.4).repeatForever(autoreverses: true)) {
+                floatPhase = true
+            }
+        }
         .sheet(isPresented: $resetting) {
             PasswordResetView(session: session, email: email)
         }
@@ -76,37 +85,46 @@ struct SignInView: View {
 
     /// The two letters of the app icon: the Russian Ж and the Polish Ł.
     private var letters: some View {
-        HStack(spacing: 12) {
-            letter("Ж").offset(y: -8)
-            letter("Ł").offset(y: 8)
+        HStack(spacing: 14) {
+            letter("Ж", color: Theme.accent)
+                .rotationEffect(.degrees(floatPhase ? -9 : -5))
+                .offset(y: floatPhase ? -12 : -5)
+            letter("Ł", color: Theme.idiom)
+                .rotationEffect(.degrees(floatPhase ? 9 : 5))
+                .offset(y: floatPhase ? 5 : 12)
         }
         .accessibilityHidden(true)
     }
 
-    private func letter(_ text: String) -> some View {
+    private func letter(_ text: String, color: Color) -> some View {
         Text(text)
-            .font(.system(size: 44, weight: .bold, design: .rounded))
-            .foregroundStyle(.tint)
+            .font(.system(size: 44, weight: .black, design: .rounded))
+            .foregroundStyle(color)
             .frame(width: 84, height: 84)
             .glassEffect(in: .rect(cornerRadius: 24))
     }
 
-    /// System colors over the system background, so the backdrop follows the light and the dark appearance.
+    /// System colors over the system background with playful floating sparkles, following light and dark appearance.
     private var backdrop: some View {
-        MeshGradient(
-            width: 3, height: 3,
-            points: [
-                [0, 0], [0.5, 0], [1, 0],
-                [0, 0.5], [0.65, 0.4], [1, 0.5],
-                [0, 1], [0.5, 1], [1, 1],
-            ],
-            colors: [
-                .blue.opacity(0.45), .indigo.opacity(0.30), .cyan.opacity(0.30),
-                .cyan.opacity(0.18), .blue.opacity(0.22), .indigo.opacity(0.18),
-                .blue.opacity(0.04), .cyan.opacity(0.12), .blue.opacity(0.28),
-            ]
-        )
-        .background(.background)
+        ZStack {
+            MeshGradient(
+                width: 3, height: 3,
+                points: [
+                    [0, 0], [0.5, 0], [1, 0],
+                    [0, 0.5], [0.65, 0.4], [1, 0.5],
+                    [0, 1], [0.5, 1], [1, 1],
+                ],
+                colors: [
+                    Theme.accent.opacity(0.38), Theme.idiom.opacity(0.28), Theme.grammar.opacity(0.26),
+                    Theme.gold.opacity(0.16), Theme.accent.opacity(0.20), Theme.idiom.opacity(0.22),
+                    Theme.good.opacity(0.14), Theme.accent.opacity(0.12), Theme.flame.opacity(0.20),
+                ]
+            )
+            .background(.background)
+
+            PlayfulBackground(mood: .study)
+                .opacity(0.65)
+        }
         .ignoresSafeArea()
     }
 

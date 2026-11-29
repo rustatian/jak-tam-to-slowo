@@ -69,11 +69,11 @@ struct SlowoApp: App {
             // `onOpenURL` sits on one container of both branches, so it stays in place when the branch changes.
             ZStack {
                 if session.isSignedIn {
-                    // The sign-in screens keep the system look. The sheets of the signed-in screens take the tint and the font from here.
+                    // The sheets of the signed-in screens take the tint and the font from here.
                     SignedInView(api: api, session: session, link: link, push: push)
                         .tint(Theme.accent)
                         .fontDesign(.rounded)
-                        .groundBackground()
+                        .groundBackground(mood: .neutral)
                 } else {
                     SignInView(session: session, link: link)
                 }
@@ -213,7 +213,10 @@ struct SignedInView: View {
             ContentUnavailableView {
                 Label("Nie udało się połączyć z serwerem.", systemImage: "wifi.exclamationmark")
             } actions: {
-                Button("Spróbuj ponownie") { failed = false }
+                Button { failed = false } label: {
+                    Label("Spróbuj ponownie", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(SecondaryButtonStyle(tint: Theme.accent, fullWidth: false))
             }
         } else {
             ProgressView().task { await load() }

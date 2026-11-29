@@ -210,17 +210,14 @@ struct AllDoneCelebrationView: View {
                     } label: {
                         Label("Przejdź do zawodów", systemImage: "flag.checkered")
                     }
-                    .buttonStyle(PrimaryButtonStyle(tint: Theme.accent))
+                    .buttonStyle(PrimaryButtonStyle(tint: Theme.flame))
 
                     Button {
                         onOpenAdd()
                     } label: {
                         Label("Dodaj nowe słówko", systemImage: "plus.circle.fill")
-                            .font(.subheadline.bold())
-                            .frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .buttonStyle(.bordered)
-                    .tint(Theme.accent)
+                    .buttonStyle(SecondaryButtonStyle(tint: Theme.accent))
                 }
 
                 if let error {
@@ -410,6 +407,7 @@ struct ProgressSummaryCard: View {
         .padding(.vertical, 4)
     }
 }
+
 /// Horizontal showcase of achievement badges shown in the celebration screen and Settings.
 struct BadgesShelfView: View {
     let progress: LearningProgress
@@ -582,8 +580,10 @@ struct BadgesShelfView: View {
                                 .background(Theme.surface, in: fieldShape)
                                 .overlay { fieldShape.strokeBorder(Theme.line, lineWidth: 2) }
                         }
-                        Button("Dalej") {}
-                            .buttonStyle(PrimaryButtonStyle(tint: Theme.good))
+                        Button {} label: {
+                            Label("Dalej", systemImage: "arrow.right.circle.fill")
+                        }
+                        .buttonStyle(PrimaryButtonStyle(tint: Theme.good))
                         Label("Możesz też przesunąć fiszkę", systemImage: "arrow.left.arrow.right")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -591,7 +591,7 @@ struct BadgesShelfView: View {
                     }
                     .padding(16)
                 }
-                .groundBackground()
+                .groundBackground(mood: .study)
                 .navigationTitle("Nauka")
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -612,5 +612,60 @@ struct BadgesShelfView: View {
     .tint(Theme.accent)
     .fontDesign(.rounded)
 }
-#endif
 
+#Preview("Przyciski i tła") {
+    NavigationStack {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HeroBannerCard(
+                    systemImage: "sparkles",
+                    title: "Nowe przyciski i tło",
+                    subtitle: "Trójwymiarowe przyciski, pigułki i nastrojowe kafelki.",
+                    gradient: Theme.heroGradient,
+                    edgeColor: Theme.accent
+                )
+                HStack(spacing: 8) {
+                    Button {} label: {
+                        Label("Słówko", systemImage: "book.closed.fill").font(.caption.bold())
+                    }
+                    .buttonStyle(TactilePillButtonStyle(isSelected: true, tint: Theme.accent, fullWidth: true))
+
+                    Button {} label: {
+                        Label("Idiom", systemImage: "quote.bubble.fill").font(.caption.bold())
+                    }
+                    .buttonStyle(TactilePillButtonStyle(isSelected: false, tint: Theme.idiom, fullWidth: true))
+
+                    Button {} label: {
+                        Label("Gramatyka", systemImage: "text.badge.checkmark").font(.caption.bold())
+                    }
+                    .buttonStyle(TactilePillButtonStyle(isSelected: false, tint: Theme.grammar, fullWidth: true))
+                }
+                Button {} label: {
+                    Label("Sprawdź", systemImage: "checkmark.circle.fill")
+                }
+                .buttonStyle(PrimaryButtonStyle())
+
+                Button {} label: {
+                    Label("Pokaż odpowiedź", systemImage: "lightbulb.fill")
+                }
+                .buttonStyle(SecondaryButtonStyle(tint: Theme.idiom))
+
+                Button {} label: {
+                    Label("Rozpocznij zawody", systemImage: "flag.checkered")
+                }
+                .buttonStyle(PrimaryButtonStyle(tint: Theme.flame))
+
+                Button {} label: {
+                    Label("Dalej", systemImage: "arrow.right.circle.fill")
+                }
+                .buttonStyle(PrimaryButtonStyle(tint: Theme.good))
+            }
+            .padding(16)
+        }
+        .groundBackground(mood: .races)
+        .navigationTitle("Styl")
+    }
+    .tint(Theme.accent)
+    .fontDesign(.rounded)
+}
+#endif

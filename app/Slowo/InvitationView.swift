@@ -17,7 +17,7 @@ struct InvitationView: View {
     var body: some View {
         NavigationStack {
             content
-                .groundBackground()
+                .groundBackground(mood: .group)
                 .navigationTitle("Zaproszenie")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -31,7 +31,7 @@ struct InvitationView: View {
 
     @ViewBuilder private var content: some View {
         if let preview = link.preview {
-            ThemedForm {
+            ThemedForm(mood: .group) {
                 Section {
                     line(preview)
                 }
@@ -39,8 +39,16 @@ struct InvitationView: View {
                     acceptSections(profile, newGroup: preview.groupName == nil)
                 } else {
                     Section {
-                        Button("Zaloguj się") { link.isPresented = false }
-                        Button("Załóż konto", action: signUp)
+                        Button { link.isPresented = false } label: {
+                            Label("Zaloguj się", systemImage: "arrow.right.circle.fill")
+                        }
+                        .primaryButtonRow()
+                    }
+                    Section {
+                        Button(action: signUp) {
+                            Label("Załóż konto", systemImage: "person.badge.plus")
+                        }
+                        .secondaryButtonRow()
                     }
                 }
             }
@@ -53,7 +61,10 @@ struct InvitationView: View {
                 case .notFound, .tooManyTries:
                     EmptyView()
                 default:
-                    Button("Spróbuj ponownie") { Task { await load() } }
+                    Button { Task { await load() } } label: {
+                        Label("Spróbuj ponownie", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(SecondaryButtonStyle(tint: Theme.accent, fullWidth: false))
                 }
             }
         } else {
@@ -91,8 +102,10 @@ struct InvitationView: View {
             }
         }
         Section {
-            Button(newGroup ? "Załóż grupę" : "Dołącz do grupy") {
+            Button {
                 Task { await accept(profile, newGroup: newGroup) }
+            } label: {
+                Label(newGroup ? "Załóż grupę" : "Dołącz do grupy", systemImage: "person.3.fill")
             }
             .disabled(working || (newGroup && trimmedName(groupName) == nil) || (needsDisplayName && trimmedName(displayName) == nil))
             .primaryButtonRow()

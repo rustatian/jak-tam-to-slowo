@@ -14,7 +14,7 @@ struct GroupView: View {
     var body: some View {
         // The ZStack keeps one identity for all states, so a change of the state does not start the task again.
         ZStack { content }
-            .groundBackground()
+            .groundBackground(mood: .group)
             .navigationTitle(profile.me?.groupId == nil ? "Grupa" : membership.group?.name ?? "Grupa")
             .task(id: profile.me?.groupId) { await load() }
     }
@@ -23,7 +23,7 @@ struct GroupView: View {
         if profile.me?.groupId == nil {
             CreateGroupView(membership: membership)
         } else if let group = membership.group {
-            ThemedList {
+            ThemedList(mood: .group) {
                 Section {
                     HeroBannerCard(
                         systemImage: "person.3.fill",
@@ -90,7 +90,10 @@ struct GroupView: View {
             ContentUnavailableView {
                 Label("Nie udało się połączyć z serwerem.", systemImage: "wifi.exclamationmark")
             } actions: {
-                Button("Spróbuj ponownie") { Task { await load() } }
+                Button { Task { await load() } } label: {
+                    Label("Spróbuj ponownie", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(SecondaryButtonStyle(tint: Theme.accent, fullWidth: false))
             }
         } else {
             ProgressView()
@@ -148,7 +151,7 @@ private struct CreateGroupView: View {
     @State private var error: String?
 
     var body: some View {
-        ThemedForm {
+        ThemedForm(mood: .group) {
             Section {
                 TextField("Nazwa grupy", text: $name)
                     .textInputAutocapitalization(.words)
@@ -163,9 +166,11 @@ private struct CreateGroupView: View {
                 }
             }
             Section {
-                Button("Załóż grupę") { Task { await create() } }
-                    .disabled(working || trimmedName(name) == nil)
-                    .primaryButtonRow()
+                Button { Task { await create() } } label: {
+                    Label("Załóż grupę", systemImage: "person.3.fill")
+                }
+                .disabled(working || trimmedName(name) == nil)
+                .primaryButtonRow()
             }
         }
     }
@@ -202,8 +207,12 @@ private struct InvitationSection: View {
                 .keyboardType(.emailAddress)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            Button("Zaproś") { Task { await invite() } }
-                .disabled(working || address.isEmpty)
+            Button { Task { await invite() } } label: {
+                Label("Zaproś", systemImage: "paperplane.fill")
+            }
+            .buttonStyle(SecondaryButtonStyle(tint: Theme.accent))
+            .disabled(working || address.isEmpty)
+            .padding(.vertical, 4)
         } header: {
             Text("Zaproszenia")
         } footer: {

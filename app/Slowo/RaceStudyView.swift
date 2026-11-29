@@ -49,11 +49,14 @@ struct RaceStudyView: View {
                 ContentUnavailableView {
                     Label("Te zawody zostały już zakończone.", systemImage: "flag.checkered")
                 } actions: {
-                    Button("Wróć do zawodów") { dismiss() }
+                    Button { dismiss() } label: {
+                        Label("Wróć do zawodów", systemImage: "flag.checkered")
+                    }
+                    .buttonStyle(SecondaryButtonStyle(tint: Theme.flame, fullWidth: false))
                 }
             }
         }
-        .groundBackground()
+        .groundBackground(mood: .races)
         .navigationTitle("Trening")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -145,27 +148,35 @@ struct RaceStudyView: View {
                             .padding(.horizontal, 16)
                             .frame(minHeight: 56)
                             .background(Theme.surface, in: fieldShape)
-                            .overlay { fieldShape.strokeBorder(focused ? Theme.accent : Theme.line, lineWidth: 2) }
+                            .overlay { fieldShape.strokeBorder(focused ? Theme.flame : Theme.line, lineWidth: 2) }
                             .onTapGesture { focused = true }
                     }
 
                     if races.review == nil {
-                        Button("Sprawdź") { send(text) }
-                            .buttonStyle(PrimaryButtonStyle())
-                            .disabled(!canCheck)
-                        Button("Pokaż odpowiedź") {
+                        Button { send(text) } label: {
+                            Label("Sprawdź", systemImage: "bolt.fill")
+                        }
+                        .buttonStyle(PrimaryButtonStyle(tint: Theme.flame))
+                        .disabled(!canCheck)
+
+                        Button {
                             text = ""
                             send("")
+                        } label: {
+                            Label("Pokaż odpowiedź", systemImage: "lightbulb.fill")
                         }
+                        .buttonStyle(SecondaryButtonStyle(tint: Theme.idiom))
                         .disabled(working)
-                        .frame(maxWidth: .infinity)
+
                         if working {
                             ProgressView("Sprawdzanie odpowiedzi…").frame(maxWidth: .infinity)
                         }
                     } else {
-                        Button("Dalej") { advance() }
-                            .buttonStyle(PrimaryButtonStyle(tint: nextButtonTint))
-                            .disabled(working)
+                        Button { advance() } label: {
+                            Label("Dalej", systemImage: "arrow.right.circle.fill")
+                        }
+                        .buttonStyle(PrimaryButtonStyle(tint: nextButtonTint))
+                        .disabled(working)
                         Label("Możesz też przesunąć fiszkę", systemImage: "arrow.left.arrow.right")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -183,7 +194,10 @@ struct RaceStudyView: View {
                     ContentUnavailableView {
                         Label("Nie udało się połączyć z serwerem.", systemImage: "wifi.exclamationmark")
                     } actions: {
-                        Button("Spróbuj ponownie") { Task { await loadStudy() } }
+                        Button { Task { await loadStudy() } } label: {
+                            Label("Spróbuj ponownie", systemImage: "arrow.clockwise")
+                        }
+                        .buttonStyle(SecondaryButtonStyle(tint: Theme.flame, fullWidth: false))
                     }
                     .padding(.top, 24)
                 } else {
@@ -202,7 +216,7 @@ struct RaceStudyView: View {
     private var nextButtonTint: Color {
         switch races.review?.grade {
         case .correct: Theme.good
-        case .almost: Theme.almost
+        case .almost: Theme.flame
         case .again, nil: Theme.accent
         }
     }
@@ -350,8 +364,10 @@ private struct RaceEndedView: View {
                 }
                 .cardStyle()
 
-                Button("Wróć do zawodów", action: done)
-                    .buttonStyle(PrimaryButtonStyle(tint: didWin ? Theme.good : Theme.accent))
+                Button(action: done) {
+                    Label("Wróć do zawodów", systemImage: "flag.checkered")
+                }
+                .buttonStyle(PrimaryButtonStyle(tint: didWin ? Theme.good : Theme.accent))
             }
             .padding(16)
         }

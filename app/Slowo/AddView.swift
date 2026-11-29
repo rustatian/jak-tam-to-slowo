@@ -18,8 +18,32 @@ struct AddView: View {
     @State private var grammarSaved = false
     @State private var checking = false
 
-    private enum Mode: Equatable {
+    private enum Mode: Equatable, CaseIterable {
         case word, idiom, grammar
+
+        var title: LocalizedStringKey {
+            switch self {
+            case .word: "Słówko"
+            case .idiom: "Idiom"
+            case .grammar: "Gramatyka"
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+            case .word: "book.closed.fill"
+            case .idiom: "quote.bubble.fill"
+            case .grammar: "text.badge.checkmark"
+            }
+        }
+
+        var tint: Color {
+            switch self {
+            case .word: Theme.accent
+            case .idiom: Theme.idiom
+            case .grammar: Theme.grammar
+            }
+        }
     }
 
     /// The last answer of the search of similar cards.
@@ -73,7 +97,7 @@ struct AddView: View {
                 form
             }
         }
-        .groundBackground()
+        .groundBackground(mood: .add)
         .navigationTitle("Dodaj")
         // The destination sits outside the Form and outside the branch for no group, so a change of the branch does not close the check screen.
         .navigationDestination(item: checked) {
@@ -129,16 +153,34 @@ struct AddView: View {
     }
 
     private var form: some View {
-        ThemedForm {
+        ThemedForm(mood: .add) {
             Section {
-                Picker("Dodaj", selection: $mode) {
-                    Text("Słówko").tag(Mode.word)
-                    Text("Idiom").tag(Mode.idiom)
-                    Text("Gramatyka").tag(Mode.grammar)
+                HStack(spacing: 8) {
+                    ForEach(Mode.allCases, id: \.self) { option in
+                        Button {
+                            mode = option
+                        } label: {
+                            VStack(spacing: 3) {
+                                Image(systemName: option.systemImage)
+                                    .font(.caption.bold())
+                                Text(option.title)
+                                    .font(.caption.bold())
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
+                        }
+                        .buttonStyle(
+                            TactilePillButtonStyle(
+                                isSelected: mode == option,
+                                tint: option.tint,
+                                cornerRadius: 14,
+                                fullWidth: true
+                            )
+                        )
+                    }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
                 .disabled(waiting || check.waiting)
+                .padding(.vertical, 2)
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
             }
@@ -204,11 +246,17 @@ struct AddView: View {
         Section {
             if profile.me?.aiConsentAt == nil {
                 Text("Do przygotowania fiszki potrzebna jest zgoda na AI.")
-                Button("Udziel zgody", action: offerConsent)
+                Button(action: offerConsent) {
+                    Label("Udziel zgody", systemImage: "hand.thumbsup.fill")
+                }
+                .buttonStyle(SecondaryButtonStyle(tint: Theme.accent))
+                .padding(.vertical, 4)
             } else {
-                Button("Przygotuj fiszkę") { request() }
-                    .disabled(!canRequest)
-                    .primaryButtonRow(tint: isIdiom ? Theme.idiom : Theme.accent)
+                Button { request() } label: {
+                    Label("Przygotuj fiszkę", systemImage: "sparkles")
+                }
+                .disabled(!canRequest)
+                .primaryButtonRow(tint: isIdiom ? Theme.idiom : Theme.accent)
             }
         }
         // The primary button is the only row of its section, so the other rows have their own section.
@@ -259,11 +307,17 @@ struct AddView: View {
         Section {
             if profile.me?.aiConsentAt == nil {
                 Text("Do sprawdzenia gramatyki potrzebna jest zgoda na AI.")
-                Button("Udziel zgody", action: offerConsent)
+                Button(action: offerConsent) {
+                    Label("Udziel zgody", systemImage: "hand.thumbsup.fill")
+                }
+                .buttonStyle(SecondaryButtonStyle(tint: Theme.grammar))
+                .padding(.vertical, 4)
             } else {
-                Button("Sprawdź gramatykę") { requestCheck() }
-                    .disabled(!canCheck)
-                    .primaryButtonRow(tint: Theme.grammar)
+                Button { requestCheck() } label: {
+                    Label("Sprawdź gramatykę", systemImage: "wand.and.stars")
+                }
+                .disabled(!canCheck)
+                .primaryButtonRow(tint: Theme.grammar)
             }
         }
         if check.waiting || !check.cards.isEmpty || error != nil || check.clean || grammarSaved {
@@ -273,7 +327,11 @@ struct AddView: View {
                     Text("To może potrwać kilka minut.").foregroundStyle(.secondary)
                 }
                 if !check.cards.isEmpty {
-                    Button("Sprawdź fiszki") { checking = true }
+                    Button { checking = true } label: {
+                        Label("Sprawdź fiszki", systemImage: "rectangle.stack.badge.checkmark")
+                    }
+                    .buttonStyle(SecondaryButtonStyle(tint: Theme.grammar))
+                    .padding(.vertical, 4)
                 }
             } footer: {
                 if let error {
@@ -308,7 +366,7 @@ struct AddView: View {
                 Text(
                     isIdiom
                         ? "Nie udało się wyszukać podobnych idiomów. Sprawdź kolekcję „Idiomy” na karcie „Słówka”."
-                        : "Nie udało się wyszukać podobnych słówek. Sprawdź kolekcję na karcie „Słówka”."
+                        : "Nie udało się wyszukać podobnych słówek. Sprawdź kolekcję „Słówka” na karcie „Słówka”."
                 ).foregroundStyle(.secondary)
             }
         case nil:
