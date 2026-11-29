@@ -11,6 +11,8 @@ struct SettingsView: View {
     @State private var givingConsent = false
     @State private var confirmWithdraw = false
     @State private var confirmLogOut = false
+    @State private var confirmDeleteAccount = false
+    @State private var deletingAccount = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -49,6 +51,14 @@ struct SettingsView: View {
                                 Task { await session.logOut() }
                             }
                         }
+                    Button("Usuń konto", role: .destructive) { confirmDeleteAccount = true }
+                        .confirmationDialog("Usunąć konto?", isPresented: $confirmDeleteAccount, titleVisibility: .visible) {
+                            Button("Usuń konto", role: .destructive) {
+                                deleteAccount()
+                            }
+                        } message: {
+                            Text("Usuniemy Twoje konto i postępy w nauce. Jeśli jesteś ostatnią osobą w grupie, usuniemy też grupę i jej fiszki. Tej operacji nie można cofnąć.")
+                        }
                 }
                 if let error {
                     Section {
@@ -57,6 +67,8 @@ struct SettingsView: View {
                 }
             }
         }
+        .disabled(deletingAccount)
+        .navigationBarBackButtonHidden(deletingAccount)
         // SwiftUI runs this task again when a sign-out removes the views. A refresh then adds the removed notification again.
         .task {
             if session.isSignedIn {
@@ -91,6 +103,21 @@ struct SettingsView: View {
         } set: { value in
             pendingReminder = value
             save(then: { pendingReminder = nil }) { value ? try await reminder.turnOn() : try await reminder.turnOff() }
+        }
+    }
+
+    private func deleteAccount() {
+        guard !deletingAccount else { return }
+        deletingAccount = true
+        error = nil
+        Task {
+            defer { deletingAccount = false }
+            do {
+                try await profile.deleteAccount()
+                try await session.deleteAccount()
+            } catch {
+                self.error = errorMessage(error)
+            }
         }
     }
 

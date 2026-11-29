@@ -15,6 +15,8 @@ func errorMessage(_ error: Error) -> String {
     case ProfileError.rejected, GroupError.badName, InvitationError.badName:
         // Only a name can break a rule that the app does not check first.
         return "Nazwa musi mieć od 1 do 40 znaków."
+    case ProfileError.deleteFailed:
+        return "Nie udało się usunąć konta. Spróbuj ponownie."
     case ProfileError.unexpected:
         return "Nie udało się zapisać zmian."
     case GroupError.badEmail:

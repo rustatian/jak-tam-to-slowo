@@ -25,6 +25,7 @@ func TestHandle(t *testing.T) {
 		{name: "me without a JWT authorizer", routeKey: "GET /v1/me", authorizer: &events.APIGatewayV2HTTPRequestContextAuthorizerDescription{}, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
 		{name: "me with an empty sub claim", routeKey: "GET /v1/me", authorizer: jwt(map[string]string{"sub": ""}), wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
 		{name: "patch me without an authorizer", routeKey: "PATCH /v1/me", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "delete me without an authorizer", routeKey: "DELETE /v1/me", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
 		{name: "give consent without an authorizer", routeKey: "PUT /v1/me/ai-consent", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
 		{name: "withdraw consent without an authorizer", routeKey: "DELETE /v1/me/ai-consent", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
 		{name: "create a group without an authorizer", routeKey: "POST /v1/groups", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},

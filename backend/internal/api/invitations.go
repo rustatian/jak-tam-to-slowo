@@ -243,7 +243,9 @@ func (s *Server) acceptInvitation(ctx context.Context, req events.APIGatewayV2HT
 		return serverError(ctx, req, sub, err)
 	}
 	hash := tokenHash(req.PathParameters["token"])
+	var emptyGroupID string
 	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+		emptyGroupID = ""
 		var invitationID string
 		var groupID *string
 		err := tx.QueryRow(ctx, "SELECT id, group_id FROM invitations WHERE token_hash = $1 AND expires_at > now()", hash).Scan(&invitationID, &groupID)
@@ -274,8 +276,12 @@ func (s *Server) acceptInvitation(ctx context.Context, req events.APIGatewayV2HT
 			if body.LeaveGroup == nil || !*body.LeaveGroup {
 				return errInOtherGroup
 			}
-			if _, err := leaveGroup(ctx, tx, sub, *current); err != nil {
+			_, empty, err := leaveGroup(ctx, tx, sub, *current)
+			if err != nil {
 				return err
+			}
+			if empty {
+				emptyGroupID = *current
 			}
 		}
 		if groupID == nil {
@@ -305,6 +311,11 @@ func (s *Server) acceptInvitation(ctx context.Context, req events.APIGatewayV2HT
 		return jsonResponse(http.StatusBadRequest, Error{Message: "name must have 1 to 40 characters"})
 	case err != nil:
 		return serverError(ctx, req, sub, err)
+	}
+	if emptyGroupID != "" {
+		if err := s.deleteEmptyGroup(ctx, emptyGroupID); err != nil {
+			return serverError(ctx, req, sub, err)
+		}
 	}
 	return noContent()
 }
