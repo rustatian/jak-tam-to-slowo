@@ -1,11 +1,57 @@
 import OpenAPIURLSession
 import SwiftUI
+import UIKit
 import UserNotifications
+
+/// Receives APNs device tokens from iOS and presents race push notifications while the app is open.
+@MainActor
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    private var push: PushRegistration?
+    private var pendingToken: Data?
+
+    func connect(_ push: PushRegistration) {
+        self.push = push
+        if let token = pendingToken {
+            pendingToken = nil
+            Task { await push.didRegister(deviceToken: token) }
+        }
+    }
+
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        if let push {
+            Task { await push.didRegister(deviceToken: deviceToken) }
+        } else {
+            pendingToken = deviceToken
+        }
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
+        // Simulator and offline launches cannot register with APNs; iOS retries on the next active launch.
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+}
 
 @main
 struct SlowoApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @Environment(\.scenePhase) private var scenePhase
     @State private var session: Session
     @State private var link: InvitationLink
+    @State private var push: PushRegistration
     private let api: Client
 
     init() {
@@ -15,6 +61,7 @@ struct SlowoApp: App {
         let api = Client(serverURL: stage.apiURL, configuration: .backend, transport: URLSessionTransport(), middlewares: [AuthMiddleware(session: session)])
         self.api = api
         _link = State(initialValue: InvitationLink(api: api))
+        _push = State(initialValue: PushRegistration(api: api))
     }
 
     var body: some Scene {
@@ -23,7 +70,7 @@ struct SlowoApp: App {
             ZStack {
                 if session.isSignedIn {
                     // The sign-in screens keep the system look. The sheets of the signed-in screens take the tint and the font from here.
-                    SignedInView(api: api, session: session, link: link)
+                    SignedInView(api: api, session: session, link: link, push: push)
                         .tint(Theme.accent)
                         .fontDesign(.rounded)
                         .groundBackground()
@@ -31,11 +78,18 @@ struct SlowoApp: App {
                     SignInView(session: session, link: link)
                 }
             }
+            .onAppear { appDelegate.connect(push) }
             .onOpenURL { link.open($0) }
             // Every sign-out path ends in `Session.signOut()`, so this removes the notification for all of them.
             .onChange(of: session.isSignedIn) { _, signedIn in
                 if !signedIn {
+                    push.didSignOut()
                     UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Reminder.id])
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active, session.isSignedIn {
+                    Task { await push.registerIfAuthorized() }
                 }
             }
         }
@@ -48,6 +102,7 @@ struct SlowoApp: App {
 struct SignedInView: View {
     let session: Session
     let link: InvitationLink
+    let push: PushRegistration
 
     @State private var profile: Profile
     @State private var membership: Membership
@@ -65,9 +120,10 @@ struct SignedInView: View {
         case study, words, add, contests, group
     }
 
-    init(api: Client, session: Session, link: InvitationLink) {
+    init(api: Client, session: Session, link: InvitationLink, push: PushRegistration) {
         self.session = session
         self.link = link
+        self.push = push
         let profile = Profile(api: api)
         _profile = State(initialValue: profile)
         _membership = State(initialValue: Membership(api: api, profile: profile))
@@ -79,7 +135,13 @@ struct SignedInView: View {
         _study = State(initialValue: Study(api: api, profile: profile, reminder: reminder))
         _draft = State(initialValue: CardDraft(api: api, profile: profile))
         _check = State(initialValue: GrammarCheck(api: api, profile: profile, collection: cards))
-        _races = State(initialValue: Races(api: api, profile: profile, reminder: reminder, notifications: UNUserNotificationCenter.current()))
+        _races = State(initialValue: Races(
+            api: api,
+            profile: profile,
+            reminder: reminder,
+            notifications: UNUserNotificationCenter.current(),
+            onNotificationsAuthorized: { await push.registerIfAuthorized() }
+        ))
     }
 
     var body: some View {
@@ -111,7 +173,7 @@ struct SignedInView: View {
                             .toolbar {
                                 ToolbarItem(placement: .topBarTrailing) {
                                     NavigationLink {
-                                        SettingsView(profile: profile, session: session, reminder: reminder)
+                                        SettingsView(profile: profile, session: session, reminder: reminder, push: push)
                                     } label: {
                                         Label("Ustawienia", systemImage: "gearshape")
                                     }
@@ -151,6 +213,7 @@ struct SignedInView: View {
             if link.token != nil {
                 link.isPresented = true
             }
+            Task { await push.didSignIn() }
         } catch {
             // After a 401 AuthMiddleware has signed out, and the sign-in screen replaces this view.
             failed = true
