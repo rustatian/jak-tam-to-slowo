@@ -3,23 +3,57 @@ import SwiftUI
 /// The colors of the screens after sign-in. Each color has a light value and a dark value and follows the appearance of the phone.
 enum Theme {
     /// The background of each screen.
-    static let ground = Color(light: 0xF3F5FA, dark: 0x1B2233)
+    static let ground = Color(light: 0xF3F5FA, dark: 0x151B2B)
     /// List rows, cards and fields.
-    static let surface = Color(light: 0xFFFFFF, dark: 0x252E44)
+    static let surface = Color(light: 0xFFFFFF, dark: 0x202940)
     /// The tint and the primary button.
     static let accent = Color(light: 0x3D5AFE, dark: 0x8C9BFF)
     /// The text on the primary button.
     static let onAccent = Color(light: 0xFFFFFF, dark: 0x121830)
     /// The border of a card and of a field.
-    static let line = Color(light: 0xDDE3EE, dark: 0x3A4666)
+    static let line = Color(light: 0xDDE3EE, dark: 0x344161)
     /// The colors of a grade and of the strip. They are for borders, fills and symbols. Text stays primary or secondary.
-    static let good = Color(light: 0x2DB36A, dark: 0x4CC98A)
-    static let almost = Color(light: 0xE8A317, dark: 0xF0B94A)
-    static let miss = Color(light: 0xD93A3A, dark: 0xFF7A7A)
+    static let good = Color(light: 0x22B567, dark: 0x45D088)
+    static let almost = Color(light: 0xE8A317, dark: 0xF5C04F)
+    static let miss = Color(light: 0xDF3B3B, dark: 0xFF7878)
     /// A due card in the strip.
-    static let waiting = Color(light: 0xC3CCDD, dark: 0x46527A)
+    static let waiting = Color(light: 0xC3CCDD, dark: 0x424E73)
     /// A due card in the strip with more misses than correct answers.
     static let heavy = Color(light: 0xE07A7A, dark: 0xC26472)
+
+    /// Gamified accent colors for streaks, XP, idioms, and grammar.
+    static let flame = Color(light: 0xFF6B1A, dark: 0xFF8840)
+    static let gold = Color(light: 0xF0A202, dark: 0xFFD166)
+    static let idiom = Color(light: 0x7C4DFF, dark: 0xB388FF)
+    static let grammar = Color(light: 0x009688, dark: 0x4DD0C4)
+
+    static let heroGradient = LinearGradient(
+        colors: [accent, idiom],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+
+    static let flameGradient = LinearGradient(
+        colors: [flame, gold],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+
+    static let victoryGradient = LinearGradient(
+        colors: [good, grammar],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+
+    static let goldGradient = LinearGradient(
+        colors: [gold, flame],
+        startPoint: .leading,
+        endPoint: .trailing
+    )
+
+    static let avatarPalette: [Color] = [
+        accent, idiom, grammar, flame, good, gold,
+    ]
 }
 
 private extension Color {
@@ -29,6 +63,32 @@ private extension Color {
             let hex = traits.userInterfaceStyle == .dark ? dark : light
             return UIColor(red: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
         })
+    }
+}
+
+extension Components.Schemas.CardKind {
+    var displayLabel: String {
+        switch self {
+        case .translation: "Słówko"
+        case .idiom: "Idiom"
+        case .grammar: "Gramatyka"
+        }
+    }
+
+    var badgeColor: Color {
+        switch self {
+        case .translation: Theme.accent
+        case .idiom: Theme.idiom
+        case .grammar: Theme.grammar
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .translation: "book.closed.fill"
+        case .idiom: "quote.bubble.fill"
+        case .grammar: "text.badge.checkmark"
+        }
     }
 }
 
@@ -58,15 +118,18 @@ struct ThemedList<Content: View>: View {
     }
 }
 
-/// The main action of a screen: an accent face on a darker lower edge. A press moves the face down onto the edge.
+/// The main action of a screen: a tactile face on a darker lower edge. A press moves the face down onto the edge.
 struct PrimaryButtonStyle: ButtonStyle {
+    var tint: Color = Theme.accent
+
     func makeBody(configuration: Configuration) -> some View {
-        Face(configuration: configuration)
+        Face(configuration: configuration, tint: tint)
     }
 
     /// A view, because a button style cannot read `isEnabled` from the environment.
     private struct Face: View {
         let configuration: Configuration
+        let tint: Color
         @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
@@ -78,33 +141,206 @@ struct PrimaryButtonStyle: ButtonStyle {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: 56)
-                .background(Theme.accent, in: shape)
+                .background(
+                    LinearGradient(
+                        colors: [tint.mix(with: .white, by: 0.08), tint],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    in: shape
+                )
+                .overlay {
+                    shape.strokeBorder(.white.opacity(0.18), lineWidth: 1)
+                }
                 .offset(y: configuration.isPressed ? edge : 0)
-                .background { shape.fill(Theme.accent.mix(with: .black, by: 0.3)).offset(y: edge) }
+                .background { shape.fill(tint.mix(with: .black, by: 0.32)).offset(y: edge) }
                 .padding(.bottom, edge)
                 // One layer, so the label keeps its contrast on the face when the button is not active.
                 .compositingGroup()
                 .opacity(isEnabled ? 1 : 0.45)
+                .animation(.spring(duration: 0.14), value: configuration.isPressed)
                 .contentShape(shape)
         }
     }
 }
 
-/// A short label in a capsule, for the kind of a card or a grammar label.
+/// A short label in a tinted capsule, for the kind of a card or a grammar label.
 struct Chip: View {
     let text: String
+    let color: Color
+    let systemImage: String?
 
-    init(_ text: String) {
+    init(_ text: String, color: Color = Theme.accent, systemImage: String? = nil) {
         self.text = text
+        self.color = color
+        self.systemImage = systemImage
     }
 
     var body: some View {
-        // The text is primary: the accent on this capsule has a contrast below 4.5:1.
-        Text(verbatim: text)
-            .font(.caption.bold())
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Theme.accent.opacity(0.1), in: Capsule())
+        HStack(spacing: 4) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.caption2.bold())
+                    .foregroundStyle(color)
+            }
+            // The text stays primary for reliable contrast in light and dark appearance.
+            Text(verbatim: text)
+                .font(.caption.bold())
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(color.opacity(0.14), in: Capsule())
+        .overlay { Capsule().strokeBorder(color.opacity(0.24), lineWidth: 1) }
+    }
+}
+
+/// Deterministic colorful initials circle for group members and race participants.
+struct AvatarBadge: View {
+    let name: String
+    var size: CGFloat = 32
+    var isLeader: Bool = false
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Circle()
+                .fill(
+                    LinearGradient(
+                        colors: [baseColor.mix(with: .white, by: 0.14), baseColor],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: size, height: size)
+                .overlay {
+                    Text(verbatim: initials)
+                        .font(.system(size: size * 0.42, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+            if isLeader {
+                Image(systemName: "crown.fill")
+                    .font(.system(size: max(10, size * 0.34)))
+                    .foregroundStyle(Theme.gold)
+                    .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
+                    .offset(x: 4, y: -5)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var initials: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first else { return "?" }
+        return String(first).uppercased()
+    }
+
+    private var baseColor: Color {
+        let hash = name.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
+        return Theme.avatarPalette[abs(hash) % Theme.avatarPalette.count]
+    }
+}
+
+/// Smooth circular ring used for the daily learning goal.
+struct ProgressRingView: View {
+    let progress: Double
+    var lineWidth: CGFloat = 5
+    var gradient: LinearGradient = Theme.heroGradient
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(Theme.line.opacity(0.7), lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0, to: min(1, max(0, progress)))
+                .stroke(gradient, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.spring(duration: 0.55, bounce: 0.25), value: progress)
+        }
+    }
+}
+
+/// Lightweight radial confetti burst triggered on milestones, finished queues, and race wins.
+struct CelebrationBurstView: View {
+    let trigger: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var animating = false
+
+    private struct Particle {
+        let angle: Double
+        let distance: CGFloat
+        let size: CGFloat
+        let color: Color
+        let isCircle: Bool
+    }
+
+    private static let particles: [Particle] = {
+        let colors: [Color] = [Theme.gold, Theme.flame, Theme.good, Theme.accent, Theme.idiom, Theme.grammar]
+        return (0..<18).map { index in
+            let angle = (Double(index) / 18.0) * 2.0 * .pi + (index.isMultiple(of: 2) ? 0.12 : -0.08)
+            let distance: CGFloat = index.isMultiple(of: 3) ? 104 : (index.isMultiple(of: 2) ? 78 : 92)
+            let size: CGFloat = index.isMultiple(of: 2) ? 8 : 6
+            return Particle(
+                angle: angle,
+                distance: distance,
+                size: size,
+                color: colors[index % colors.count],
+                isCircle: index.isMultiple(of: 3)
+            )
+        }
+    }()
+
+    var body: some View {
+        ZStack {
+            if !reduceMotion && trigger > 0 {
+                ForEach(Array(Self.particles.enumerated()), id: \.offset) { index, particle in
+                    Group {
+                        if particle.isCircle {
+                            Circle().fill(particle.color)
+                        } else {
+                            RoundedRectangle(cornerRadius: 2).fill(particle.color)
+                        }
+                    }
+                    .frame(width: particle.size, height: particle.isCircle ? particle.size : particle.size * 1.6)
+                    .rotationEffect(.degrees(animating ? Double(index * 47) : 0))
+                    .offset(
+                        x: animating ? cos(particle.angle) * particle.distance : 0,
+                        y: animating ? sin(particle.angle) * particle.distance : 0
+                    )
+                    .scaleEffect(animating ? 0.35 : 1.15)
+                    .opacity(animating ? 0 : 1)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onChange(of: trigger) { _, newValue in
+            guard newValue > 0, !reduceMotion else { return }
+            animating = false
+            withAnimation(.easeOut(duration: 0.85)) {
+                animating = true
+            }
+        }
+        .onAppear {
+            guard trigger > 0, !reduceMotion else { return }
+            animating = false
+            withAnimation(.easeOut(duration: 0.9)) {
+                animating = true
+            }
+        }
+    }
+}
+
+/// Horizontal shake effect for wrong answers.
+struct ShakeEffect: GeometryEffect {
+    var shakes: CGFloat
+
+    var animatableData: CGFloat {
+        get { shakes }
+        set { shakes = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        let translation = sin(shakes * .pi * 2) * 8
+        return ProjectionTransform(CGAffineTransform(translationX: translation, y: 0))
     }
 }
 
@@ -127,8 +363,8 @@ extension View {
     }
 
     /// For a button that is the only row of its section: the primary style, with no row background and no row insets.
-    func primaryButtonRow() -> some View {
-        buttonStyle(PrimaryButtonStyle())
+    func primaryButtonRow(tint: Color = Theme.accent) -> some View {
+        buttonStyle(PrimaryButtonStyle(tint: tint))
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
     }

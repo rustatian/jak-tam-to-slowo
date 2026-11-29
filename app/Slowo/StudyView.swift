@@ -1,12 +1,17 @@
 import SwiftUI
 
-/// The card of the study queue (a translation card or a grammar card) with the queue strip and the answer field, the texts for an empty queue, or the text for a user with no group.
+/// The card of the study queue (a translation card or a grammar card) with the motivation bar, queue strip, answer field, and end-of-session celebration.
 struct StudyView: View {
     let profile: Profile
     let study: Study
+    let progress: LearningProgress
+    var openRaces: () -> Void = {}
+    var openAdd: () -> Void = {}
 
     @State private var text = ""
     @State private var reviewDirection: Components.Schemas.Direction?
+    @State private var cardReward: ReviewReward?
+    @State private var burst = 0
     @State private var working = false
     @State private var failed = false
     @State private var error: String?
@@ -51,43 +56,55 @@ struct StudyView: View {
                 .sharedBackgroundVisibility(.hidden)
             }
         }
-        .task(id: profile.me?.groupId) { await load() }
+        .task(id: profile.me?.groupId) {
+            progress.refreshDay()
+            await load()
+        }
         .onChange(of: scenePhase) { _, phase in
             // Cards become due while the app is in the background.
-            if phase == .active { Task { await load() } }
+            if phase == .active {
+                progress.refreshDay()
+                Task { await load() }
+            }
         }
         // This write does not use the binding of the field, so the error of a 404 or a 409 stays with the next card.
         .onChange(of: study.card) {
             text = ""
             reviewDirection = nil
+            cardReward = nil
         }
         .sensoryFeedback(.success, trigger: study.review) { _, new in new?.grade == .correct }
+        .sensoryFeedback(.warning, trigger: study.review) { _, new in new?.grade == .almost }
+        .sensoryFeedback(.error, trigger: study.review) { _, new in new?.grade == .again }
     }
 
     @ViewBuilder private var content: some View {
         if let card = study.card, let direction = profile.me?.direction {
             form(card, direction)
         } else if study.queue != nil {
-            ThemedList {}
-                .overlay {
-                    if let nextDueAt = study.nextDueAt {
-                        ContentUnavailableView {
-                            Label("Na dziś wszystko gotowe.", systemImage: "checkmark.circle")
-                        } description: {
-                            VStack {
-                                Text(nextReviewText(nextDueAt))
-                                errorText
-                            }
-                        }
-                    } else {
+            if let nextDueAt = study.nextDueAt {
+                AllDoneCelebrationView(
+                    progress: progress,
+                    nextDueAt: nextDueAt,
+                    error: error,
+                    onOpenRaces: openRaces,
+                    onOpenAdd: openAdd
+                )
+                .refreshable { await load() }
+            } else {
+                ThemedList {}
+                    .overlay {
                         ContentUnavailableView {
                             Label("Dodaj słówko, aby zacząć.", systemImage: "books.vertical")
                         } description: {
                             errorText
+                        } actions: {
+                            Button("Dodaj pierwsze słówko", action: openAdd)
+                                .buttonStyle(.borderedProminent)
                         }
                     }
-                }
-                .refreshable { await load() }
+                    .refreshable { await load() }
+            }
         } else if failed {
             ContentUnavailableView {
                 Label("Nie udało się połączyć z serwerem.", systemImage: "wifi.exclamationmark")
@@ -107,14 +124,27 @@ struct StudyView: View {
         let strip = QueueStrip(card: card, grade: study.review?.grade, queue: study.queue ?? [], due: study.due ?? 0)
         let fieldShape = RoundedRectangle(cornerRadius: 16)
         return ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
+                MotivationHeaderCard(progress: progress)
+                if let reward = cardReward, reward.didLevelUp || reward.didCompleteGoal {
+                    RewardToastView(reward: reward)
+                }
                 QueueStripView(strip: strip)
                 StudyCardView(
-                    card: card, direction: shownDirection, review: study.review, answer: text,
-                    edges: min(2, strip.segments.count - 1 + strip.more), canSwipe: study.review != nil && !working
+                    card: card,
+                    direction: shownDirection,
+                    review: study.review,
+                    answer: text,
+                    edges: min(2, strip.segments.count - 1 + strip.more),
+                    canSwipe: study.review != nil && !working,
+                    rewardXP: cardReward?.xp,
+                    comboBonus: cardReward?.comboBonus ?? false
                 ) { study.next() }
                 // A new card starts with new view state.
                 .id(card.card.id)
+                .overlay(alignment: .top) {
+                    CelebrationBurstView(trigger: burst)
+                }
                 if study.review != nil, let grammar {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(grammar.topic).font(.headline)
@@ -158,16 +188,24 @@ struct StudyView: View {
                         ProgressView("Sprawdzanie odpowiedzi…").frame(maxWidth: .infinity)
                     }
                 } else {
-                    Label("Przesuń fiszkę, aby przejść dalej", systemImage: "arrow.left.arrow.right")
-                        .font(.subheadline)
+                    Button("Dalej") { study.next() }
+                        .buttonStyle(PrimaryButtonStyle(tint: nextButtonTint))
+                        .disabled(working)
+                    Label("Możesz też przesunąć fiszkę", systemImage: "arrow.left.arrow.right")
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                 }
                 errorText
             }
             .padding(16)
+            .animation(.spring(duration: 0.35, bounce: 0.25), value: cardReward)
         }
         .refreshable { await load() }
+    }
+
+    private var nextButtonTint: Color {
+        study.review?.grade == .correct ? Theme.good : Theme.accent
     }
 
     @ViewBuilder private var errorText: some View {
@@ -201,6 +239,13 @@ struct StudyView: View {
             defer { working = false }
             do {
                 try await study.answer(answer)
+                if let grade = study.review?.grade {
+                    let reward = progress.recordReview(grade: grade)
+                    cardReward = reward
+                    if reward.didCompleteGoal || reward.didLevelUp || (reward.combo >= 3 && reward.combo.isMultiple(of: 3)) {
+                        burst += 1
+                    }
+                }
             } catch {
                 self.error = errorMessage(error)
             }

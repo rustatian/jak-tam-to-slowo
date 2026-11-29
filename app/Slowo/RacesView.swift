@@ -4,6 +4,7 @@ import SwiftUI
 struct RacesView: View {
     let profile: Profile
     let races: Races
+    let progress: LearningProgress
 
     @State private var direction: Components.Schemas.Direction = .ruPl
     @State private var directionInitialized = false
@@ -33,7 +34,7 @@ struct RacesView: View {
         .groundBackground()
         .navigationTitle("Zawody")
         .navigationDestination(isPresented: $training) {
-            RaceStudyView(profile: profile, races: races)
+            RaceStudyView(profile: profile, races: races, progress: progress)
         }
         .navigationDestination(for: Components.Schemas.Race.self) { race in
             RaceDetailView(race: race, meId: profile.me?.id)
@@ -90,14 +91,24 @@ struct RacesView: View {
     @ViewBuilder
     private func openRaceSections(_ race: Components.Schemas.Race) -> some View {
         let isParticipant = race.isParticipant(profile.me?.id)
+        let topScore = race.participants.map(\.score).max() ?? 0
         Section {
             HStack {
-                Chip(race.directionBadge)
-                Chip("Cel: \(race.target) pkt")
+                Chip(race.directionBadge, color: Theme.accent, systemImage: "arrow.left.arrow.right")
+                Chip("Cel: \(race.target) pkt", color: Theme.gold, systemImage: "flag.checkered")
                 Spacer()
-                Text(race.isWaiting ? "Czekamy" : "W trakcie")
-                    .font(.caption.bold())
-                    .foregroundStyle(race.isWaiting ? .secondary : Theme.good)
+                if race.isWaiting {
+                    Text("Czekamy")
+                        .font(.caption.bold())
+                        .foregroundStyle(.secondary)
+                } else {
+                    HStack(spacing: 5) {
+                        Circle().fill(Theme.good).frame(width: 7, height: 7)
+                        Text("W trakcie")
+                            .font(.caption.bold())
+                            .foregroundStyle(Theme.good)
+                    }
+                }
             }
             if race.isWaiting {
                 Text("Punkty zaczną się liczyć, gdy dołączy druga osoba.")
@@ -109,7 +120,8 @@ struct RacesView: View {
                     participant: participant,
                     isMe: participant.userId == profile.me?.id,
                     target: race.target,
-                    isWinner: false
+                    isWinner: false,
+                    isLeader: topScore > 0 && participant.score == topScore
                 )
             }
         } header: {
@@ -261,12 +273,27 @@ private struct PastRaceRow: View {
     let race: Components.Schemas.Race
     let meId: String?
 
+    private var iWon: Bool {
+        race.status == .finished && race.winnerId != nil && race.winnerId == meId
+    }
+
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: race.status == .finished ? "trophy.fill" : "xmark.circle")
-                .foregroundStyle(race.status == .finished ? Theme.good : .secondary)
-                .font(.title3)
-                .frame(width: 28)
+            ZStack {
+                if iWon {
+                    Circle().fill(Theme.flameGradient)
+                } else if race.status == .finished {
+                    Circle().fill(Theme.good.opacity(0.16))
+                } else {
+                    Circle().fill(Theme.line.opacity(0.5))
+                }
+                Image(systemName: race.status == .finished ? "trophy.fill" : "xmark")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(iWon ? .white : (race.status == .finished ? Theme.good : .secondary))
+            }
+            .frame(width: 34, height: 34)
+            .accessibilityHidden(true)
+
             VStack(alignment: .leading, spacing: 2) {
                 if race.status == .finished, let winner = race.winnerDisplayName(meId: meId) {
                     Text(winner == "Ty" ? "Wygrana: Ty" : "Wygrywa: \(winner)")
