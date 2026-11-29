@@ -5,15 +5,21 @@ on:
     paths:
       - backend/**
       - api/**
+      - infra/**
       - .github/workflows/backend.yml
   pull_request:
     paths:
       - backend/**
       - api/**
+      - infra/**
       - .github/workflows/backend.yml
 
 permissions:
   contents: read
+
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   go:
@@ -36,18 +42,35 @@ jobs:
           --health-timeout 5s
           --health-retries 15
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
       - name: Check that the generated code matches the contract
         run: go generate ./... && git diff --exit-code
       - run: go vet ./...
-      - run: go test ./...
+      - run: go build ./cmd/...
+      - run: go test -race ./...
         env:
           TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres?sslmode=disable
-      - uses: golangci/golangci-lint-action@v9.3.0
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
           working-directory: backend
+
+  infra:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SAM_CLI_TELEMETRY: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: aws-actions/setup-sam@341eee193f458fa5aae5d52c94b0c5cf3a1c5a52 # v3
+        with:
+          use-installer: true
+      - name: Validate CloudFormation and SAM templates
+        run: |
+          sam validate --template infra/template.yaml --region eu-central-1 --lint
+          sam validate --template infra/shared.yaml --region eu-central-1 --lint
+          sam validate --template infra/site.yaml --region us-east-1 --lint
