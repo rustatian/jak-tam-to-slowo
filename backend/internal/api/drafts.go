@@ -187,7 +187,7 @@ func (s *Server) runDraft(ctx context.Context, event JobEvent, input []byte) err
 		MeaningRu *string `json:"meaningRu,omitempty"`
 		Text      string  `json:"text"`
 	}{MeaningRu: body.MeaningRu, Text: body.Text})
-	req := AIRequest{Model: "gemini-4-neon", Effort: "HIGH", MaxTokens: 64000, System: prompt, Schema: draftSchema(body), Input: string(text)}
+	req := AIRequest{Model: "gemini-4-neon", Effort: "MEDIUM", MaxTokens: 64000, System: prompt, Schema: draftSchema(body), Input: string(text)}
 	var (
 		result  map[string]any
 		fail    DraftError
