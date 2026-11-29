@@ -75,10 +75,12 @@ func Run(ctx context.Context, pool *pgxpool.Pool, files fs.FS, opts Options) (Re
 
 	// The report and the values of the inserts come from the files here, because db.Tx can run its function again.
 	report := Report{Progress: map[string]int{}}
+	skipped := map[string]bool{}
 	var cardArgs, progressArgs [][]any
 	for _, c := range cards {
 		if c.Kind == "grammar" {
 			report.Grammar++
+			skipped[c.ID] = true
 			continue
 		}
 		// pgx sends a string to a jsonb column as the JSON text itself, so each list stays the array of the export.
@@ -88,6 +90,9 @@ func Run(ctx context.Context, pool *pgxpool.Pool, files fs.FS, opts Options) (Re
 	}
 	report.Cards = len(cardArgs)
 	for _, p := range rows {
+		if skipped[p.CardID] {
+			continue
+		}
 		user, ok := opts.Users[p.UserID]
 		if !ok {
 			return Report{}, fmt.Errorf("no account for the old user %s", p.UserID)

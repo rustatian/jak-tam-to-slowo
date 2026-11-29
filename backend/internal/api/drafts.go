@@ -69,10 +69,12 @@ func (s *Server) getDraft(ctx context.Context, req events.APIGatewayV2HTTPReques
 	// A job that did not end in 120 seconds reads as failed with unavailable, by the clock of the database.
 	const late = "status IN ('queued', 'running') AND created_at < now() - interval '120 seconds'"
 	draft := Draft{Id: req.PathParameters["draftId"]}
-	// The ID is compared as text: PostgreSQL refuses a uuid parameter that is not a UUID (SQLSTATE 22P02).
-	// https://www.postgresql.org/docs/16/errcodes-appendix.html
+	draftID, ok := parseUUID(draft.Id)
+	if !ok {
+		return jsonResponse(http.StatusNotFound, Error{Message: "draft not found"})
+	}
 	err := s.DB.QueryRow(ctx, "SELECT CASE WHEN "+late+" THEN 'failed' ELSE status END, CASE WHEN "+late+" THEN 'unavailable' ELSE error END, "+
-		"result->'card', result->'choices' FROM jobs WHERE user_id = $1 AND id::text = $2 AND kind = 'draft'", sub, draft.Id).
+		"result->'card', result->'choices' FROM jobs WHERE user_id = $1 AND id = $2 AND kind = 'draft'", sub, draftID).
 		Scan(&draft.Status, &draft.Error, &draft.Card, &draft.Choices)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return jsonResponse(http.StatusNotFound, Error{Message: "draft not found"})
@@ -119,14 +121,16 @@ type JobEvent struct {
 // the job. A job of 60 seconds or more stays queued, so no job ends after the poll shows it as failed (at 120 seconds
 // for a draft, at 320 seconds for a grammar check).
 func (s *Server) claimJob(ctx context.Context, userID, jobID string) (kind string, input []byte, claimed bool, err error) {
+	id, ok := parseUUID(jobID)
+	if !ok {
+		return "", nil, false, nil
+	}
 	err = db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
 		// Each run sets kind, input and claimed: on Aurora DSQL a second claim fails at the commit, and db.Tx runs this
 		// function again.
 		kind, input, claimed = "", nil, false
-		// The ID is compared as text: PostgreSQL refuses a uuid parameter that is not a UUID (SQLSTATE 22P02).
-		// https://www.postgresql.org/docs/16/errcodes-appendix.html
-		err := tx.QueryRow(ctx, "UPDATE jobs SET status = 'running' WHERE user_id = $1 AND id::text = $2 AND status = 'queued' AND created_at > now() - interval '60 seconds' RETURNING kind, input",
-			userID, jobID).Scan(&kind, &input)
+		err := tx.QueryRow(ctx, "UPDATE jobs SET status = 'running' WHERE user_id = $1 AND id = $2 AND status = 'queued' AND created_at > now() - interval '60 seconds' RETURNING kind, input",
+			userID, id).Scan(&kind, &input)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -179,13 +183,17 @@ func (s *Server) runDraft(ctx context.Context, event JobEvent, input []byte) err
 // endJob ends the running job of the event as failed with fail, or as done with result when fail is empty. ctx is the
 // context of the event, because a call can use all the time of its own context.
 func (s *Server) endJob(ctx context.Context, event JobEvent, result map[string]any, fail string) error {
+	id, ok := parseUUID(event.JobID)
+	if !ok {
+		return nil
+	}
 	return db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
-		const running = " WHERE user_id = $1 AND id::text = $2 AND status = 'running'"
+		const running = " WHERE user_id = $1 AND id = $2 AND status = 'running'"
 		if fail != "" {
-			_, err := tx.Exec(ctx, "UPDATE jobs SET status = 'failed', error = $3"+running, event.UserID, event.JobID, fail)
+			_, err := tx.Exec(ctx, "UPDATE jobs SET status = 'failed', error = $3"+running, event.UserID, id, fail)
 			return err
 		}
-		_, err := tx.Exec(ctx, "UPDATE jobs SET status = 'done', result = $3"+running, event.UserID, event.JobID, result)
+		_, err := tx.Exec(ctx, "UPDATE jobs SET status = 'done', result = $3"+running, event.UserID, id, result)
 		return err
 	})
 }

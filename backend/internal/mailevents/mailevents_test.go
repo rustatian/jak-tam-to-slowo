@@ -106,11 +106,13 @@ func TestHandle(t *testing.T) {
 func TestHandleSchedule(t *testing.T) {
 	tests := []struct {
 		name     string
+		count    int
 		expires  string // expires_at of the invitation, as an interval from now
 		wantKept bool
 	}{
-		{name: "an expired invitation is deleted", expires: "-1 second"},
-		{name: "an invitation that still works stays", expires: "1 hour", wantKept: true},
+		{name: "an expired invitation is deleted", count: 1, expires: "-1 second"},
+		{name: "more than one batch of expired invitations is deleted", count: 1005, expires: "-1 second"},
+		{name: "an invitation that still works stays", count: 1, expires: "1 hour", wantKept: true},
 	}
 	raw, err := os.ReadFile("testdata/schedule.json")
 	if err != nil {
@@ -131,8 +133,8 @@ func TestHandleSchedule(t *testing.T) {
 			if err := pool.QueryRow(ctx, "INSERT INTO groups (name) VALUES ('Rodzina') RETURNING id").Scan(&group); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := pool.Exec(ctx, "INSERT INTO invitations (group_id, email, token_hash, expires_at) VALUES ($1, 'a@example.com', 'a', now() + $2::interval)",
-				group, tt.expires); err != nil {
+			if _, err := pool.Exec(ctx, "INSERT INTO invitations (group_id, email, token_hash, expires_at) SELECT $1, 'a@example.com', 't' || g, now() + $2::interval FROM generate_series(1, $3) AS g",
+				group, tt.expires, tt.count); err != nil {
 				t.Fatal(err)
 			}
 
@@ -154,11 +156,13 @@ func TestHandleSchedule(t *testing.T) {
 func TestHandleScheduleJobs(t *testing.T) {
 	tests := []struct {
 		name     string
+		count    int
 		age      string // the age of the job row, as an interval
 		wantKept bool
 	}{
-		{name: "a job of 61 minutes is deleted", age: "61 minutes"},
-		{name: "a job of 59 minutes stays", age: "59 minutes", wantKept: true},
+		{name: "a job of 61 minutes is deleted", count: 1, age: "61 minutes"},
+		{name: "more than one batch of old jobs is deleted", count: 1005, age: "61 minutes"},
+		{name: "a job of 59 minutes stays", count: 1, age: "59 minutes", wantKept: true},
 	}
 	raw, err := os.ReadFile("testdata/schedule.json")
 	if err != nil {
@@ -178,8 +182,8 @@ func TestHandleScheduleJobs(t *testing.T) {
 			if _, err := pool.Exec(ctx, "INSERT INTO users (id, email) VALUES ('u1', 'a@example.com')"); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := pool.Exec(ctx, `INSERT INTO jobs (user_id, kind, input, created_at) VALUES ('u1', 'draft', '{"text":"słowo"}', now() - $1::interval)`,
-				tt.age); err != nil {
+			if _, err := pool.Exec(ctx, `INSERT INTO jobs (user_id, kind, input, created_at) SELECT 'u1', 'draft', '{"text":"słowo"}', now() - $1::interval FROM generate_series(1, $2)`,
+				tt.age, tt.count); err != nil {
 				t.Fatal(err)
 			}
 

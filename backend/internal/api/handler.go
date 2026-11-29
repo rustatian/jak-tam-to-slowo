@@ -12,6 +12,7 @@ import (
 
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
@@ -157,4 +158,10 @@ func jsonResponse(status int, v any) events.APIGatewayV2HTTPResponse {
 
 func noContent() events.APIGatewayV2HTTPResponse {
 	return events.APIGatewayV2HTTPResponse{StatusCode: http.StatusNoContent}
+}
+
+// parseUUID parses s as a PostgreSQL UUID.
+func parseUUID(s string) (pgtype.UUID, bool) {
+	var id pgtype.UUID
+	return id, id.Scan(s) == nil
 }

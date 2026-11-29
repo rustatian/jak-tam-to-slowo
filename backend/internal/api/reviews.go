@@ -37,10 +37,11 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 	if err := json.Unmarshal([]byte(req.Body), &body); err != nil {
 		return jsonResponse(http.StatusBadRequest, Error{Message: "invalid JSON body"})
 	}
-	var attempt pgtype.UUID
-	if err := attempt.Scan(body.AttemptId); err != nil {
+	attempt, ok := parseUUID(body.AttemptId)
+	if !ok {
 		return jsonResponse(http.StatusBadRequest, Error{Message: "attemptId must be a UUID"})
 	}
+	cardID, cardValid := parseUUID(body.CardId)
 	switch {
 	case body.ProgressVersion < 0:
 		return jsonResponse(http.StatusBadRequest, Error{Message: "progressVersion must be 0 or more"})
@@ -55,18 +56,17 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 	var model *aiGrade // the grade of the AI model, nil before the call
 	var asked Card     // the card for the call of the model
 	count := func(tx pgx.Tx) error {
-		// A stored attempt gets its stored grade and counts nothing. The card ID is compared as text, as in the read
-		// below.
+		// A stored attempt gets its stored grade and counts nothing.
 		var stored Grade
-		var sameCard bool
-		err := tx.QueryRow(ctx, "SELECT grade, card_id::text = $3 FROM reviews WHERE user_id = $1 AND attempt_id = $2",
-			sub, attempt, body.CardId).Scan(&stored, &sameCard)
+		var storedCardID pgtype.UUID
+		err := tx.QueryRow(ctx, "SELECT grade, card_id FROM reviews WHERE user_id = $1 AND attempt_id = $2",
+			sub, attempt).Scan(&stored, &storedCardID)
 		switch {
-		case err == nil && !sameCard:
+		case err == nil && (!cardValid || storedCardID != cardID):
 			return errOtherCard
 		case err == nil:
-			card, err := scanCard(tx.QueryRow(ctx, "SELECT "+cardColumns+" FROM cards WHERE group_id = $1 AND id::text = $2",
-				req.PathParameters["groupId"], body.CardId))
+			card, err := scanCard(tx.QueryRow(ctx, "SELECT "+cardColumns+" FROM cards WHERE group_id = $1 AND id = $2",
+				req.PathParameters["groupId"], cardID))
 			if err != nil {
 				return err
 			}
@@ -76,14 +76,15 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 		case !errors.Is(err, pgx.ErrNoRows):
 			return err
 		}
+		if !cardValid {
+			return pgx.ErrNoRows
+		}
 		var version int
-		// The ID is compared as text: PostgreSQL refuses a uuid parameter that is not a UUID (SQLSTATE 22P02).
-		// https://www.postgresql.org/docs/16/errcodes-appendix.html
 		// A card without a progress row of the learner has the version 0.
 		card, err := scanCard(tx.QueryRow(ctx, "SELECT "+cardColumns+", COALESCE(version, 0) "+
 			"FROM cards LEFT JOIN card_progress ON card_progress.card_id = cards.id AND card_progress.user_id = $3 "+
-			"WHERE group_id = $1 AND cards.id::text = $2 AND NOT archived",
-			req.PathParameters["groupId"], body.CardId, sub), &version)
+			"WHERE group_id = $1 AND cards.id = $2 AND NOT archived",
+			req.PathParameters["groupId"], cardID, sub), &version)
 		if err != nil {
 			return err
 		}

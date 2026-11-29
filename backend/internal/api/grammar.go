@@ -64,10 +64,12 @@ func (s *Server) getGrammarCheck(ctx context.Context, req events.APIGatewayV2HTT
 	// function claims a check only in its first 60 seconds and has 260 seconds after the claim.
 	const late = "status IN ('queued', 'running') AND created_at < now() - interval '320 seconds'"
 	check := GrammarCheck{Id: req.PathParameters["checkId"]}
-	// The ID is compared as text: PostgreSQL refuses a uuid parameter that is not a UUID (SQLSTATE 22P02).
-	// https://www.postgresql.org/docs/16/errcodes-appendix.html
+	checkID, ok := parseUUID(check.Id)
+	if !ok {
+		return jsonResponse(http.StatusNotFound, Error{Message: "grammar check not found"})
+	}
 	err := s.DB.QueryRow(ctx, "SELECT CASE WHEN "+late+" THEN 'failed' ELSE status END, CASE WHEN "+late+" THEN 'unavailable' ELSE error END, "+
-		"result->'cards' FROM jobs WHERE user_id = $1 AND id::text = $2 AND kind = 'grammar'", sub, check.Id).
+		"result->'cards' FROM jobs WHERE user_id = $1 AND id = $2 AND kind = 'grammar'", sub, checkID).
 		Scan(&check.Status, &check.Error, &check.Cards)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return jsonResponse(http.StatusNotFound, Error{Message: "grammar check not found"})

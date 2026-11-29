@@ -182,12 +182,14 @@ func (s *Server) cancelInvitation(ctx context.Context, req events.APIGatewayV2HT
 	if fail != nil {
 		return *fail
 	}
+	invitationID, ok := parseUUID(req.PathParameters["invitationId"])
+	if !ok {
+		return jsonResponse(http.StatusNotFound, Error{Message: "invitation not found"})
+	}
 	var cancelled bool
 	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
-		// The ID is compared as text: PostgreSQL refuses a uuid parameter that is not a UUID (SQLSTATE 22P02).
-		// https://www.postgresql.org/docs/16/errcodes-appendix.html
-		tag, err := tx.Exec(ctx, "DELETE FROM invitations WHERE id::text = $1 AND group_id = $2",
-			req.PathParameters["invitationId"], req.PathParameters["groupId"])
+		tag, err := tx.Exec(ctx, "DELETE FROM invitations WHERE id = $1 AND group_id = $2",
+			invitationID, req.PathParameters["groupId"])
 		cancelled = tag.RowsAffected() == 1
 		return err
 	})

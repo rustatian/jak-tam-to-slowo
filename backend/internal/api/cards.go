@@ -199,16 +199,18 @@ func (s *Server) patchCard(ctx context.Context, req events.APIGatewayV2HTTPReque
 	if msg := checkCard(&update); msg != "" {
 		return jsonResponse(http.StatusBadRequest, Error{Message: msg})
 	}
+	cardID, ok := parseUUID(req.PathParameters["cardId"])
+	if !ok {
+		return jsonResponse(http.StatusNotFound, Error{Message: "card not found"})
+	}
 	var card Card
 	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
 		var err error
-		// The ID is compared as text: PostgreSQL refuses a uuid parameter that is not a UUID (SQLSTATE 22P02).
-		// https://www.postgresql.org/docs/16/errcodes-appendix.html
 		card, err = scanCard(tx.QueryRow(ctx,
 			"UPDATE cards SET pl = COALESCE($3, pl), ru = COALESCE($4, ru), example_pl = COALESCE($5, example_pl), example_ru = COALESCE($6, example_ru), "+
 				"meaning_ru = COALESCE($7, meaning_ru), alternatives_pl = COALESCE($8, alternatives_pl), alternatives_ru = COALESCE($9, alternatives_ru) "+
-				"WHERE group_id = $1 AND id::text = $2 AND NOT archived AND kind = 'translation' RETURNING "+cardColumns,
-			req.PathParameters["groupId"], req.PathParameters["cardId"],
+				"WHERE group_id = $1 AND id = $2 AND NOT archived AND kind = 'translation' RETURNING "+cardColumns,
+			req.PathParameters["groupId"], cardID,
 			update.Pl, update.Ru, update.ExamplePl, update.ExampleRu, update.MeaningRu, update.AlternativesPl, update.AlternativesRu))
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -216,8 +218,8 @@ func (s *Server) patchCard(ctx context.Context, req events.APIGatewayV2HTTPReque
 		// The update skips a grammar card, so a card that the update did not change and that this read finds is a
 		// grammar card.
 		var found bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM cards WHERE group_id = $1 AND id::text = $2 AND NOT archived)",
-			req.PathParameters["groupId"], req.PathParameters["cardId"]).Scan(&found); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM cards WHERE group_id = $1 AND id = $2 AND NOT archived)",
+			req.PathParameters["groupId"], cardID).Scan(&found); err != nil {
 			return err
 		}
 		if found {
@@ -242,12 +244,14 @@ func (s *Server) archiveCard(ctx context.Context, req events.APIGatewayV2HTTPReq
 	if fail != nil {
 		return *fail
 	}
+	cardID, ok := parseUUID(req.PathParameters["cardId"])
+	if !ok {
+		return jsonResponse(http.StatusNotFound, Error{Message: "card not found"})
+	}
 	var archived bool
 	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
-		// The ID is compared as text: PostgreSQL refuses a uuid parameter that is not a UUID (SQLSTATE 22P02).
-		// https://www.postgresql.org/docs/16/errcodes-appendix.html
-		tag, err := tx.Exec(ctx, "UPDATE cards SET archived = true WHERE group_id = $1 AND id::text = $2 AND NOT archived",
-			req.PathParameters["groupId"], req.PathParameters["cardId"])
+		tag, err := tx.Exec(ctx, "UPDATE cards SET archived = true WHERE group_id = $1 AND id = $2 AND NOT archived",
+			req.PathParameters["groupId"], cardID)
 		archived = tag.RowsAffected() == 1
 		return err
 	})
