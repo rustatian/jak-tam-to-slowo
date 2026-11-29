@@ -13,6 +13,8 @@ final class FakeAPI: APIProtocol {
         var deleteMe: [Operations.DeleteMe.Output] = []
         var giveAiConsent: [Operations.GiveAiConsent.Output] = []
         var withdrawAiConsent: [Operations.WithdrawAiConsent.Output] = []
+        var registerDevice: [Operations.RegisterDevice.Output] = []
+        var deleteDevice: [Operations.DeleteDevice.Output] = []
         var createGroup: [Operations.CreateGroup.Output] = []
         var getGroup: [Operations.GetGroup.Output] = []
         var updateGroup: [Operations.UpdateGroup.Output] = []
@@ -98,6 +100,28 @@ final class FakeAPI: APIProtocol {
         try state.withLock { s in
             s.calls.append("withdrawAiConsent")
             return try Self.next(&s.answers.withdrawAiConsent)
+        }
+    }
+
+    func registerDevice(_ input: Operations.RegisterDevice.Input) async throws -> Operations.RegisterDevice.Output {
+        try state.withLock { s in
+            s.calls.append("registerDevice")
+            let env: String
+            if case let .json(body) = input.body, let value = body.environment {
+                env = value.rawValue
+            } else {
+                env = "-"
+            }
+            s.inputs.append("registerDevice \(input.path.token) \(env)")
+            return try Self.next(&s.answers.registerDevice)
+        }
+    }
+
+    func deleteDevice(_ input: Operations.DeleteDevice.Input) async throws -> Operations.DeleteDevice.Output {
+        try state.withLock { s in
+            s.calls.append("deleteDevice")
+            s.inputs.append("deleteDevice \(input.path.token)")
+            return try Self.next(&s.answers.deleteDevice)
         }
     }
 

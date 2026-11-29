@@ -45,6 +45,7 @@ final class Races {
     private let profile: Profile
     private let reminder: Reminder
     private let notifications: any Notifications
+    private let onNotificationsAuthorized: (@MainActor () async -> Void)?
     /// The group ID of the last load.
     private var groupId: String?
     /// The race ID that owns `queue`, `card`, and `review`.
@@ -54,11 +55,18 @@ final class Races {
     /// Ensures the tab asks for notification permission at most once per run.
     private var askedNotifications = false
 
-    init(api: any APIProtocol, profile: Profile, reminder: Reminder, notifications: any Notifications) {
+    init(
+        api: any APIProtocol,
+        profile: Profile,
+        reminder: Reminder,
+        notifications: any Notifications,
+        onNotificationsAuthorized: (@MainActor () async -> Void)? = nil
+    ) {
         self.api = api
         self.profile = profile
         self.reminder = reminder
         self.notifications = notifications
+        self.onNotificationsAuthorized = onNotificationsAuthorized
     }
 
     /// Asks for notification permission on the first open of the Zawody tab when iOS has not asked yet.
@@ -69,6 +77,7 @@ final class Races {
             _ = try? await notifications.requestAuthorization(options: [.alert, .sound])
             await reminder.refresh()
         }
+        await onNotificationsAuthorized?()
     }
 
     /// Loads the open race and the first page of past races for the current group.

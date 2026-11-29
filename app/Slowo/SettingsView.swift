@@ -4,6 +4,7 @@ struct SettingsView: View {
     let profile: Profile
     let session: Session
     let reminder: Reminder
+    let push: PushRegistration
 
     @State private var pendingDirection: Components.Schemas.Direction?
     @State private var pendingReminder: Bool?
@@ -48,7 +49,10 @@ struct SettingsView: View {
                     Button("Wyloguj się", role: .destructive) { confirmLogOut = true }
                         .confirmationDialog("Wylogować się?", isPresented: $confirmLogOut, titleVisibility: .visible) {
                             Button("Wyloguj się", role: .destructive) {
-                                Task { await session.logOut() }
+                                Task {
+                                    await push.unregister()
+                                    await session.logOut()
+                                }
                             }
                         }
                     Button("Usuń konto", role: .destructive) { confirmDeleteAccount = true }
@@ -102,7 +106,14 @@ struct SettingsView: View {
             pendingReminder ?? reminder.isOn
         } set: { value in
             pendingReminder = value
-            save(then: { pendingReminder = nil }) { value ? try await reminder.turnOn() : try await reminder.turnOff() }
+            save(then: { pendingReminder = nil }) {
+                if value {
+                    try await reminder.turnOn()
+                    await push.registerIfAuthorized()
+                } else {
+                    try await reminder.turnOff()
+                }
+            }
         }
     }
 
