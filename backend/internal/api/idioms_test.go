@@ -126,6 +126,37 @@ func TestIdiomCardsCRUDFilterStudyAndRaces(t *testing.T) {
 	if rq.Total != 1 || len(rq.Cards) != 1 || rq.Cards[0].Card.Id != wordCard.Id {
 		t.Fatalf("race queue = %+v, want only translation card", rq)
 	}
+
+	// Reviewing an idiom card during an active race does not score in the race.
+	raceRevResp, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subOla,
+		`{"attemptId":"00000000-0000-0000-0000-000000000802","cardId":"`+idiomCard.Id+`","progressVersion":1,"direction":"ru-pl","answer":"Prosto z mostu bez ogródek"}`,
+		map[string]string{"groupId": rodzina}))
+	if err != nil || raceRevResp.StatusCode != http.StatusCreated {
+		t.Fatalf("idiom review during race = %v %d %s", err, raceRevResp.StatusCode, raceRevResp.Body)
+	}
+	var raceRev Review
+	if err := json.Unmarshal([]byte(raceRevResp.Body), &raceRev); err != nil {
+		t.Fatal(err)
+	}
+	if raceRev.Race != nil {
+		t.Fatalf("idiom review scored in race: %+v", raceRev.Race)
+	}
+
+	// Creating a draft with kind=idiom accepts multi-word text; invalid kind returns 400.
+	srv.StartJob = func(context.Context, string, string) error { return nil }
+	if _, err := srv.Handle(ctx, groupRequest("PUT /v1/me/ai-consent", subOla, "", nil)); err != nil {
+		t.Fatal(err)
+	}
+	draftOK, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/drafts", subOla,
+		`{"text":"gdzie diabeł mówi dobranoc","kind":"idiom"}`, map[string]string{"groupId": rodzina}))
+	if err != nil || draftOK.StatusCode != http.StatusAccepted {
+		t.Fatalf("idiom draft = %v %d %s, want 202", err, draftOK.StatusCode, draftOK.Body)
+	}
+	draftBadKind, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/drafts", subOla,
+		`{"text":"słowo","kind":"grammar"}`, map[string]string{"groupId": rodzina}))
+	if err != nil || draftBadKind.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid draft kind = %v %d %s, want 400", err, draftBadKind.StatusCode, draftBadKind.Body)
+	}
 	_ = pool
 }
 

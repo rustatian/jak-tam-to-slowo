@@ -611,6 +611,7 @@ struct SimilarCase: Sendable, CustomTestStringConvertible {
     let answers: FakeAPI.Answers
     let before: @Sendable @MainActor (Cards) async throws -> Void
     let text: String
+    var kind: Components.Schemas.CardKind = .translation
     let calls: [String]
     let inputs: [String]
     let error: CardError?
@@ -630,14 +631,25 @@ let similarCases: [SimilarCase] = [
         ),
         before: { _ in },
         text: "o",
-        calls: ["getMe", "listCards"], inputs: ["listCards g1 o"], error: nil, result: [cebula, dom, luk, slowo, zaba], cards: nil, query: ""
+        calls: ["getMe", "listCards"], inputs: ["listCards g1 o kind=translation"], error: nil, result: [cebula, dom, luk, slowo, zaba], cards: nil, query: ""
+    ),
+    SimilarCase(
+        name: "similar idiom search sends kind idiom and keeps only idioms",
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            listCards: [.ok(.init(body: .json(.init(cards: [dom, idiom]))))]
+        ),
+        before: { _ in },
+        text: "prosto",
+        kind: .idiom,
+        calls: ["getMe", "listCards"], inputs: ["listCards g1 prosto kind=idiom"], error: nil, result: [idiom], cards: nil, query: ""
     ),
     SimilarCase(
         name: "a search sends the trimmed text",
         answers: .init(getMe: [.ok(.init(body: .json(grouped)))], listCards: [.ok(.init(body: .json(.init(cards: [dom]))))]),
         before: { _ in },
         text: " dom \n",
-        calls: ["getMe", "listCards"], inputs: ["listCards g1 dom"], error: nil, result: [dom], cards: nil, query: ""
+        calls: ["getMe", "listCards"], inputs: ["listCards g1 dom kind=translation"], error: nil, result: [dom], cards: nil, query: ""
     ),
     SimilarCase(
         name: "a search keeps the list of Słówka",
@@ -647,7 +659,7 @@ let similarCases: [SimilarCase] = [
         ),
         before: { try await $0.load(query: "ceb") },
         text: "dom",
-        calls: ["getMe", "listCards", "listCards"], inputs: ["listCards g1 ceb limit=50", "listCards g1 dom"], error: nil, result: [dom], cards: [cebula], query: "ceb"
+        calls: ["getMe", "listCards", "listCards"], inputs: ["listCards g1 ceb limit=50", "listCards g1 dom kind=translation"], error: nil, result: [dom], cards: [cebula], query: "ceb"
     ),
     SimilarCase(
         name: "a failed search throws",
@@ -660,7 +672,7 @@ let similarCases: [SimilarCase] = [
         ),
         before: { try await $0.load(query: "ceb") },
         text: "dom",
-        calls: ["getMe", "listCards", "listCards"], inputs: ["listCards g1 ceb limit=50", "listCards g1 dom"], error: .unexpected, result: nil, cards: [cebula], query: "ceb"
+        calls: ["getMe", "listCards", "listCards"], inputs: ["listCards g1 ceb limit=50", "listCards g1 dom kind=translation"], error: .unexpected, result: nil, cards: [cebula], query: "ceb"
     ),
     SimilarCase(
         name: "a search after a removal from the group",
@@ -673,7 +685,7 @@ let similarCases: [SimilarCase] = [
         ),
         before: { try await $0.load(query: "ceb") },
         text: "dom",
-        calls: ["getMe", "listCards", "listCards", "getMe"], inputs: ["listCards g1 ceb limit=50", "listCards g1 dom"], error: nil, result: [], cards: nil, query: ""
+        calls: ["getMe", "listCards", "listCards", "getMe"], inputs: ["listCards g1 ceb limit=50", "listCards g1 dom kind=translation"], error: nil, result: [], cards: nil, query: ""
     ),
     SimilarCase(
         name: "a search with no group makes no call",
@@ -696,7 +708,7 @@ func similar(_ c: SimilarCase) async throws {
     var result: [Components.Schemas.Card]?
     var thrown: CardError?
     do {
-        result = try await cards.similar(to: c.text)
+        result = try await cards.similar(to: c.text, kind: c.kind)
     } catch let error as CardError {
         thrown = error
     }
@@ -802,9 +814,25 @@ let synonymProposalsCases: [SynonymProposalsCase] = [
         ),
         fields: CardFields(.init(pl: "Chata", ru: "Дом", examplePl: "p", exampleRu: "r", meaningRu: "m")),
         calls: ["getMe", "listCards", "listCards"],
-        inputs: ["listCards g1 Chata", "listCards g1 Дом"],
+        inputs: ["listCards g1 Chata kind=translation", "listCards g1 Дом kind=translation"],
         result: [
             SynonymProposal(card: dom, outcome: .add(pl: ["Chata"], ru: [], update: .init(alternativesPl: ["Domek", "Chata"]))),
+        ]
+    ),
+    SynonymProposalsCase(
+        name: "idiom draft queries kind idiom and proposes merge only with idiom cards",
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            listCards: [
+                .ok(.init(body: .json(.init(cards: [dom])))),
+                .ok(.init(body: .json(.init(cards: [idiom])))),
+            ]
+        ),
+        fields: CardFields(.init(pl: "Bez owijania w bawełnę", ru: "Откровенно", examplePl: "p", exampleRu: "r", meaningRu: "m", kind: .idiom)),
+        calls: ["getMe", "listCards", "listCards"],
+        inputs: ["listCards g1 Bez owijania w bawełnę kind=idiom", "listCards g1 Откровенно kind=idiom"],
+        result: [
+            SynonymProposal(card: idiom, outcome: .add(pl: ["Bez owijania w bawełnę"], ru: [], update: .init(alternativesPl: ["Bez ogródek", "Bez owijania w bawełnę"]))),
         ]
     ),
     SynonymProposalsCase(
@@ -818,7 +846,7 @@ let synonymProposalsCases: [SynonymProposalsCase] = [
         ),
         fields: CardFields(dom),
         calls: ["getMe", "listCards", "listCards"],
-        inputs: ["listCards g1 Dom", "listCards g1 Дом"],
+        inputs: ["listCards g1 Dom kind=translation", "listCards g1 Дом kind=translation"],
         result: [SynonymProposal(card: dom, outcome: .alreadyPresent)]
     ),
     SynonymProposalsCase(
@@ -829,7 +857,7 @@ let synonymProposalsCases: [SynonymProposalsCase] = [
         ),
         fields: CardFields(dom),
         calls: ["getMe", "listCards", "getMe"],
-        inputs: ["listCards g1 Dom"],
+        inputs: ["listCards g1 Dom kind=translation"],
         result: []
     ),
 ]
@@ -986,7 +1014,7 @@ func aSearchOfSimilarCardsKeepsTheAnswerOfARunningLoad() async throws {
     try await first.value
 
     #expect(result == [dom])
-    #expect(api.inputs == ["listCards g1 ceb limit=50", "listCards g1 dom"])
+    #expect(api.inputs == ["listCards g1 ceb limit=50", "listCards g1 dom kind=translation"])
     #expect(cards.cards == [cebula])
     #expect(cards.query == "ceb")
 }

@@ -86,8 +86,7 @@ final class Cards {
     func similar(to text: String, kind: Components.Schemas.CardKind = .translation) async throws -> [Components.Schemas.Card] {
         guard let groupId = profile.me?.groupId else { return [] }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filter: [Components.Schemas.CardKind]? = kind == .translation ? nil : [kind]
-        switch try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: text, kind: filter))) {
+        switch try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: text, kind: [kind]))) {
         case let .ok(ok):
             return try Array(ok.body.json.cards.filter { $0.kind == kind }.prefix(5))
         case .forbidden:
@@ -105,11 +104,10 @@ final class Cards {
             guard !q.isEmpty, !list.contains(where: { searchKey($0) == searchKey(q) }) else { return }
             list.append(q)
         }
-        let filter: [Components.Schemas.CardKind]? = fields.kind == .translation ? nil : [fields.kind]
         var seen = Set<String>()
         var proposals: [SynonymProposal] = []
         for q in queries {
-            switch try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: q, kind: filter))) {
+            switch try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: q, kind: [fields.kind]))) {
             case let .ok(ok):
                 for card in try ok.body.json.cards where seen.insert(card.id).inserted {
                     if let proposal = fields.synonymProposal(for: card) {

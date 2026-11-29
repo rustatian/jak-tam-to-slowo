@@ -264,7 +264,7 @@ struct AddView: View {
             Section {
                 Text(
                     isIdiom
-                        ? "Nie udało się wyszukać podobnych idiomów. Sprawdź kolekcję w zakładce „Idiomy”."
+                        ? "Nie udało się wyszukać podobnych idiomów. Sprawdź kolekcję „Idiomy” na karcie „Słówka”."
                         : "Nie udało się wyszukać podobnych słówek. Sprawdź kolekcję na karcie „Słówka”."
                 ).foregroundStyle(.secondary)
             }
