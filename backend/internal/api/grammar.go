@@ -104,7 +104,7 @@ func (s *Server) runGrammarCheck(ctx context.Context, event JobEvent, input []by
 	}
 	// The input of a stored job always marshals.
 	text, _ := json.Marshal(body)
-	req := AIRequest{Model: "gemini-4-neon", Effort: "XHIGH", MaxTokens: 64000, System: grammarPrompt, Schema: grammarSchema, Input: string(text)}
+	req := AIRequest{Model: "gemini-4-neon", Effort: "MEDIUM", MaxTokens: 64000, System: grammarPrompt, Schema: grammarSchema, Input: string(text)}
 	var (
 		cards   []CardCreate
 		fail    GrammarCheckError
