@@ -92,7 +92,7 @@ struct StudyView: View {
                 )
                 .refreshable { await load() }
             } else {
-                ThemedList(mood: .study) {}
+                ThemedList(mood: nil) {}
                     .overlay {
                         ContentUnavailableView {
                             Label("Dodaj słówko, aby zacząć.", systemImage: "books.vertical")

@@ -31,7 +31,7 @@ struct MotivationHeaderCard: View {
                         }
                     }
 
-                    xpBar(progress: info.progress)
+                    CapsuleProgressBar(progress: info.progress)
                 }
 
                 streakPill
@@ -99,20 +99,6 @@ struct MotivationHeaderCard: View {
             }
         }
         .frame(width: 44, height: 44)
-    }
-
-    private func xpBar(progress value: Double) -> some View {
-        GeometryReader { proxy in
-            let width = max(6, proxy.size.width * min(1, max(0, value)))
-            ZStack(alignment: .leading) {
-                Capsule().fill(Theme.line.opacity(0.7))
-                Capsule()
-                    .fill(Theme.goldGradient)
-                    .frame(width: width)
-                    .animation(.spring(duration: 0.5, bounce: 0.2), value: value)
-            }
-        }
-        .frame(height: 7)
     }
 
     private var streakPill: some View {
@@ -324,14 +310,7 @@ struct AllDoneCelebrationView: View {
                     Chip("\(progress.totalXP) XP", color: Theme.gold, systemImage: "star.fill")
                 }
             }
-            GeometryReader { proxy in
-                let width = max(8, proxy.size.width * info.progress)
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.line.opacity(0.7))
-                    Capsule().fill(Theme.goldGradient).frame(width: width)
-                }
-            }
-            .frame(height: 10)
+            CapsuleProgressBar(progress: info.progress, height: 10, minFillWidth: 8)
         }
         .cardStyle()
     }
@@ -395,14 +374,7 @@ struct ProgressSummaryCard: View {
                 .background(Theme.flame.opacity(0.14), in: Capsule())
             }
 
-            GeometryReader { proxy in
-                let width = max(8, proxy.size.width * info.progress)
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.line.opacity(0.7))
-                    Capsule().fill(Theme.goldGradient).frame(width: width)
-                }
-            }
-            .frame(height: 7)
+            CapsuleProgressBar(progress: info.progress, height: 7, minFillWidth: 8)
         }
         .padding(.vertical, 4)
     }
@@ -479,11 +451,8 @@ struct BadgesShelfView: View {
 
     private func gradient(for id: String) -> LinearGradient {
         switch id {
-        case "first_review": Theme.heroGradient
         case "daily_goal": Theme.victoryGradient
-        case "streak_3": Theme.flameGradient
-        case "combo_5": Theme.flameGradient
-        case "race_win": Theme.heroGradient
+        case "streak_3", "combo_5": Theme.flameGradient
         case "xp_100": Theme.idiomGradient
         default: Theme.heroGradient
         }
@@ -507,7 +476,6 @@ struct BadgesShelfView: View {
         "todayDay": "\(todayKey)",
         "todayCount": 4,
         "todayCorrect": 4,
-        "todayXP": 45,
         "totalReviews": 42,
         "goalsMetCount": 3,
         "allTimeBestCombo": 6,
@@ -608,62 +576,6 @@ struct BadgesShelfView: View {
         Tab("Dodaj", systemImage: "plus.circle") { Color.clear }
         Tab("Zawody", systemImage: "flag.checkered") { Color.clear }
         Tab("Grupa", systemImage: "person.3") { Color.clear }
-    }
-    .tint(Theme.accent)
-    .fontDesign(.rounded)
-}
-
-#Preview("Przyciski i tła") {
-    NavigationStack {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HeroBannerCard(
-                    systemImage: "sparkles",
-                    title: "Nowe przyciski i tło",
-                    subtitle: "Trójwymiarowe przyciski, pigułki i nastrojowe kafelki.",
-                    gradient: Theme.heroGradient,
-                    edgeColor: Theme.accent
-                )
-                HStack(spacing: 8) {
-                    Button {} label: {
-                        Label("Słówko", systemImage: "book.closed.fill").font(.caption.bold())
-                    }
-                    .buttonStyle(TactilePillButtonStyle(isSelected: true, tint: Theme.accent, fullWidth: true))
-
-                    Button {} label: {
-                        Label("Idiom", systemImage: "quote.bubble.fill").font(.caption.bold())
-                    }
-                    .buttonStyle(TactilePillButtonStyle(isSelected: false, tint: Theme.idiom, fullWidth: true))
-
-                    Button {} label: {
-                        Label("Gramatyka", systemImage: "text.badge.checkmark").font(.caption.bold())
-                    }
-                    .buttonStyle(TactilePillButtonStyle(isSelected: false, tint: Theme.grammar, fullWidth: true))
-                }
-                Button {} label: {
-                    Label("Sprawdź", systemImage: "checkmark.circle.fill")
-                }
-                .buttonStyle(PrimaryButtonStyle())
-
-                Button {} label: {
-                    Label("Pokaż odpowiedź", systemImage: "lightbulb.fill")
-                }
-                .buttonStyle(SecondaryButtonStyle(tint: Theme.idiom))
-
-                Button {} label: {
-                    Label("Rozpocznij zawody", systemImage: "flag.checkered")
-                }
-                .buttonStyle(PrimaryButtonStyle(tint: Theme.flame))
-
-                Button {} label: {
-                    Label("Dalej", systemImage: "arrow.right.circle.fill")
-                }
-                .buttonStyle(PrimaryButtonStyle(tint: Theme.good))
-            }
-            .padding(16)
-        }
-        .groundBackground(mood: .races)
-        .navigationTitle("Styl")
     }
     .tint(Theme.accent)
     .fontDesign(.rounded)

@@ -73,7 +73,6 @@ struct SlowoApp: App {
                     SignedInView(api: api, session: session, link: link, push: push)
                         .tint(Theme.accent)
                         .fontDesign(.rounded)
-                        .groundBackground(mood: .neutral)
                 } else {
                     SignInView(session: session, link: link)
                 }
@@ -218,8 +217,11 @@ struct SignedInView: View {
                 }
                 .buttonStyle(SecondaryButtonStyle(tint: Theme.accent, fullWidth: false))
             }
+            .groundBackground(mood: .neutral)
         } else {
-            ProgressView().task { await load() }
+            ProgressView()
+                .task { await load() }
+                .groundBackground(mood: .neutral)
         }
     }
 

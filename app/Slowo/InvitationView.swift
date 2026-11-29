@@ -31,7 +31,7 @@ struct InvitationView: View {
 
     @ViewBuilder private var content: some View {
         if let preview = link.preview {
-            ThemedForm(mood: .group) {
+            ThemedForm(mood: nil) {
                 Section {
                     line(preview)
                 }

@@ -498,19 +498,13 @@ struct RaceProgressBarRow: View {
                         .foregroundStyle(isWinner ? Theme.good : .primary)
                         .contentTransition(.numericText())
                 }
-                GeometryReader { proxy in
-                    let fillWidth = fraction > 0 ? max(8, proxy.size.width * fraction) : 0
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Theme.line.opacity(0.65))
-                        if fillWidth > 0 {
-                            Capsule()
-                                .fill(barGradient)
-                                .frame(width: fillWidth)
-                                .animation(.spring(duration: 0.45, bounce: 0.2), value: fraction)
-                        }
-                    }
-                }
-                .frame(height: 8)
+                CapsuleProgressBar(
+                    progress: fraction,
+                    gradient: barGradient,
+                    height: 8,
+                    minFillWidth: 8,
+                    hideWhenZero: true
+                )
             }
         }
     }

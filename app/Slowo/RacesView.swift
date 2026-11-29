@@ -68,7 +68,7 @@ struct RacesView: View {
 
     @ViewBuilder private var content: some View {
         if races.loaded {
-            ThemedList(mood: .races) {
+            ThemedList(mood: nil) {
                 if let race = races.current {
                     openRaceSections(race)
                 } else {
