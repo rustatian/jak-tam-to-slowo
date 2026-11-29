@@ -11,6 +11,19 @@ Parameters:
     Type: String
     NoEcho: true
     Description: The email address that gets the alarms of the stack.
+  VertexProject:
+    Type: String
+    Description: The Google Cloud project ID for Vertex AI.
+  VertexLocation:
+    Type: String
+    Default: eu
+    Description: The Vertex AI location.
+  VertexWifProvider:
+    Type: String
+    Description: The Google Cloud Workload Identity Pool provider resource name for the Lambda roles.
+  VertexServiceAccount:
+    Type: String
+    Description: The Google Cloud service account email for Vertex AI.
 
 Resources:
   UserPool:
@@ -182,7 +195,7 @@ Resources:
       AlarmActions:
         - !Ref AlarmTopic
 
-  # A failed run of the job function leaves a job that the poll route shows as failed after 180 seconds for a draft
+  # A failed run of the job function leaves a job that the poll route shows as failed after 220 seconds for a draft
   # and after 320 seconds for a grammar check.
   # The Errors metric has no value while the function does not run, so missing data counts as good.
   # Lambda does not run a failed event of this function again, so one failed event gives one error.
@@ -258,10 +271,10 @@ Resources:
       Runtime: provided.al2023
       Architectures: [arm64]
       MemorySize: 256
-      # The timeout covers the 15 seconds of the AI model in the review route. The API Gateway integration ends a
+      # The timeout covers the 25 seconds of Vertex AI in the review route. The API Gateway integration ends a
       # request after 30 seconds, the default for an HTTP API.
       # https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-apigatewayv2-integration.html#cfn-apigatewayv2-integration-timeoutinmillis
-      Timeout: 20
+      Timeout: 29
       LoggingConfig:
         LogGroup: !Ref ApiLogGroup
       Environment:
@@ -271,7 +284,10 @@ Resources:
           MAIL_FROM: noreply@slowo.rustatian.me
           MAIL_CONFIGURATION_SET: !Ref MailConfigurationSet
           JOBS_FUNCTION: !Ref JobsFunction
-          ANTHROPIC_KEY_PARAMETER: /slowo/anthropic-api-key
+          VERTEX_PROJECT: !Ref VertexProject
+          VERTEX_LOCATION: !Ref VertexLocation
+          VERTEX_WIF_PROVIDER: !Ref VertexWifProvider
+          VERTEX_SERVICE_ACCOUNT: !Ref VertexServiceAccount
       # The database role app maps to this role (cmd/migrate); dsql:DbConnect allows no admin connection.
       Policies:
         - Statement:
@@ -292,10 +308,6 @@ Resources:
             - Effect: Allow
               Action: lambda:InvokeFunction
               Resource: !GetAtt JobsFunction.Arn
-            # The comment at the statement of JobsFunction tells why the role needs no KMS statement.
-            - Effect: Allow
-              Action: ssm:GetParameter
-              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/slowo/anthropic-api-key
       Events:
         GetMe:
           Type: HttpApi
@@ -547,7 +559,10 @@ Resources:
       Environment:
         Variables:
           DSQL_ENDPOINT: !GetAtt Cluster.Endpoint
-          ANTHROPIC_KEY_PARAMETER: /slowo/anthropic-api-key
+          VERTEX_PROJECT: !Ref VertexProject
+          VERTEX_LOCATION: !Ref VertexLocation
+          VERTEX_WIF_PROVIDER: !Ref VertexWifProvider
+          VERTEX_SERVICE_ACCOUNT: !Ref VertexServiceAccount
       # The function has its own role, because the role of the API function names this function for the start.
       # cmd/migrate maps the database role app to this role too.
       Policies:
@@ -555,14 +570,6 @@ Resources:
             - Effect: Allow
               Action: dsql:DbConnect
               Resource: !GetAtt Cluster.ResourceArn
-            # CloudFormation cannot make a SecureString parameter, so the operator makes the parameter one time.
-            # https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-ssm-parameter.html
-            # The parameter uses the AWS managed key aws/ssm. Each IAM principal of the account can decrypt with that
-            # key, so the role needs no KMS statement.
-            # https://docs.aws.amazon.com/systems-manager/latest/userguide/ps-restrict-decryption.html
-            - Effect: Allow
-              Action: ssm:GetParameter
-              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/slowo/anthropic-api-key
       # The claim refuses a job of 60 seconds or more, so an event that waited longer than 60 seconds and a second run
       # of a failed event have no use. The age can be 60 to 21,600 seconds, and the retries can be 0 to 2.
       # https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-lambda-eventinvokeconfig.html

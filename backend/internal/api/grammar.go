@@ -76,15 +76,18 @@ func (s *Server) getGrammarCheck(ctx context.Context, req events.APIGatewayV2HTT
 	return jsonResponse(http.StatusOK, check)
 }
 
-// grammarCards is the JSON schema of the cards in the answer of a grammar check. It is JSON text because the model
-// writes the properties of its answer in the order of the schema, and the encoder writes a Go map with sorted keys.
-// The card has its properties in the order of the prompt.
-// https://platform.claude.com/docs/en/build-with-claude/structured-outputs#property-ordering
-const grammarCards = `{"type":"array","items":{"type":"object","properties":{"topic":{"type":"string"},"used":{"type":"string"},"right":{"type":"string"},"sentence":{"type":"string"},"answer":{"type":"string"},"alternatives":{"type":"array","items":{"type":"string"}},"hint":{"type":"string"},"facts":{"type":"array","items":{"type":"string"}},"slots":{"type":"array","items":{"type":"string"}},"rule":{"type":"string"},"examples":{"type":"array","items":{"type":"string"},"minItems":1},"table":{"anyOf":[{"type":"object","properties":{"title":{"type":"string"},"columns":{"type":"array","items":{"type":"string"},"minItems":1},"groups":{"type":"array","items":{"type":"object","properties":{"title":{"type":["string","null"]},"rows":{"type":"array","items":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string"},"minItems":1},"endings":{"type":"string"},"examples":{"type":"array","items":{"type":"string"},"minItems":1},"hit":{"type":"boolean"}},"required":["names","endings","examples","hit"],"additionalProperties":false},"minItems":1}},"required":["title","rows"],"additionalProperties":false},"minItems":1}},"required":["title","columns","groups"],"additionalProperties":false},{"type":"null"}]}},"required":["topic","used","right","sentence","answer","alternatives","hint","facts","slots","rule","examples","table"],"additionalProperties":false}}`
+// grammarCards is the JSON schema of the cards in the answer of a grammar check. propertyOrdering keeps each object's
+// properties in the order of the prompt.
+const grammarCards = `{"type":"array","items":{"type":"object","properties":{"topic":{"type":"string"},"used":{"type":"string"},"right":{"type":"string"},"sentence":{"type":"string"},"answer":{"type":"string"},"alternatives":{"type":"array","items":{"type":"string"}},"hint":{"type":"string"},"facts":{"type":"array","items":{"type":"string"}},"slots":{"type":"array","items":{"type":"string"}},"rule":{"type":"string"},"examples":{"type":"array","items":{"type":"string"},"minItems":1},"table":{"anyOf":[{"type":"object","properties":{"title":{"type":"string"},"columns":{"type":"array","items":{"type":"string"},"minItems":1},"groups":{"type":"array","items":{"type":"object","properties":{"title":{"anyOf":[{"type":"string"},{"type":"null"}]},"rows":{"type":"array","items":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string"},"minItems":1},"endings":{"type":"string"},"examples":{"type":"array","items":{"type":"string"},"minItems":1},"hit":{"type":"boolean"}},"propertyOrdering":["names","endings","examples","hit"],"required":["names","endings","examples","hit"],"additionalProperties":false},"minItems":1}},"propertyOrdering":["title","rows"],"required":["title","rows"],"additionalProperties":false},"minItems":1}},"propertyOrdering":["title","columns","groups"],"required":["title","columns","groups"],"additionalProperties":false},{"type":"null"}]}},"propertyOrdering":["topic","used","right","sentence","answer","alternatives","hint","facts","slots","rule","examples","table"],"required":["topic","used","right","sentence","answer","alternatives","hint","facts","slots","rule","examples","table"],"additionalProperties":false}}`
 
 // grammarSchema is the JSON schema of the answer of a grammar check.
-// https://platform.claude.com/docs/en/build-with-claude/structured-outputs
-var grammarSchema = map[string]any{"type": "object", "properties": map[string]any{"cards": jsontext.Value(grammarCards)}, "required": []any{"cards"}, "additionalProperties": false}
+var grammarSchema = map[string]any{
+	"type":                 "object",
+	"properties":           map[string]any{"cards": jsontext.Value(grammarCards)},
+	"propertyOrdering":     []any{"cards"},
+	"required":             []any{"cards"},
+	"additionalProperties": false,
+}
 
 // grammarPrompt is the system prompt of a grammar check.
 //
@@ -101,7 +104,7 @@ func (s *Server) runGrammarCheck(ctx context.Context, event JobEvent, input []by
 	}
 	// The input of a stored job always marshals.
 	text, _ := json.Marshal(body)
-	req := AIRequest{Model: "claude-opus-5-5", Effort: "xhigh", MaxTokens: 16000, System: grammarPrompt, Schema: grammarSchema, Input: string(text)}
+	req := AIRequest{Model: "gemini-4-neon", Effort: "XHIGH", MaxTokens: 64000, System: grammarPrompt, Schema: grammarSchema, Input: string(text)}
 	var (
 		cards   []CardCreate
 		fail    GrammarCheckError
@@ -131,18 +134,17 @@ func (s *Server) runGrammarCheck(ctx context.Context, event JobEvent, input []by
 }
 
 // grammarOutcome checks the answer of a call of a grammar check. fail is the cause of a failed check; when it is
-// empty, the check is done with cards. cause tells the log what an invalid answer broke: the stop reason, the JSON,
+// empty, the check is done with cards. cause tells the log what an invalid answer broke: the finish reason, the JSON,
 // the count of the cards, or the rule of a card.
-// https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons
 func grammarOutcome(resp AIResponse, callErr error) (cards []CardCreate, fail GrammarCheckError, cause string) {
 	switch {
 	case callErr != nil:
 		return nil, GrammarCheckErrorUnavailable, ""
-	// A refusal can come with a text, so the stop reason is read first.
-	case resp.StopReason == "refusal":
+	// A blocked prompt or safety stop can still carry text, so refusal is checked first.
+	case isRefusal(resp):
 		return nil, GrammarCheckErrorRefused, ""
-	case resp.StopReason != "end_turn":
-		return nil, GrammarCheckErrorInvalid, "stop reason"
+	case resp.FinishReason != "STOP":
+		return nil, GrammarCheckErrorInvalid, "finish reason"
 	}
 	var answer struct {
 		Cards []struct {

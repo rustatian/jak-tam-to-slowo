@@ -63,7 +63,7 @@ func TestGrade(t *testing.T) {
 
 func TestGradeOutcome(t *testing.T) {
 	// text is an answer of the model that ends normally.
-	text := func(s string) AIResponse { return AIResponse{StopReason: "end_turn", Text: s} }
+	text := func(s string) AIResponse { return AIResponse{FinishReason: "STOP", Text: s} }
 	const dobrze = `{"grade":"correct","explanation":"Dobrze."}`
 	tests := []struct {
 		name      string
@@ -85,9 +85,11 @@ func TestGradeOutcome(t *testing.T) {
 		{name: "a blank explanation", answer: text(`{"grade":"correct","explanation":" "}`), wantCause: "explanation"},
 		{name: "a grade outside the three", answer: text(`{"grade":"good","explanation":"Dobrze."}`), wantCause: "grade"},
 		{name: "a text that is not JSON", answer: text("Dobrze."), wantCause: "not the JSON of the schema"},
-		{name: "a refusal", answer: AIResponse{StopReason: "refusal", Text: dobrze}, wantCause: "refusal"},
-		{name: "the output limit", answer: AIResponse{StopReason: "max_tokens", Text: dobrze}, wantCause: "stop reason"},
-		{name: "a failed call", callErr: &AIError{Status: 529}, wantCause: "call"},
+		{name: "a safety refusal", answer: AIResponse{FinishReason: "SAFETY", Text: dobrze}, wantCause: "refusal"},
+		{name: "a blocked prompt", answer: AIResponse{BlockedReason: "PROHIBITED_CONTENT"}, wantCause: "refusal"},
+		{name: "the output limit", answer: AIResponse{FinishReason: "MAX_TOKENS", Text: dobrze}, wantCause: "finish reason"},
+		{name: "a continuation stop", answer: AIResponse{FinishReason: "CONTINUATION", Text: dobrze}, wantCause: "finish reason"},
+		{name: "a failed call", callErr: &AIError{Status: 503}, wantCause: "call"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -100,8 +102,8 @@ func TestGradeOutcome(t *testing.T) {
 }
 
 func TestGradeRequest(t *testing.T) {
-	// The properties keep their order on the wire. The top level is a Go map, so Deterministic writes its keys sorted.
-	const reasonFirst = `{"additionalProperties":false,"properties":{"explanation":{"type":"string"},"grade":{"type":"string","enum":["correct","almost","again"]}},"required":["explanation","grade"],"type":"object"}`
+	// propertyOrdering puts explanation before grade so the model writes the reason before selecting the grade.
+	const reasonFirst = `{"additionalProperties":false,"properties":{"explanation":{"type":"string"},"grade":{"type":"string","enum":["correct","almost","again"]}},"propertyOrdering":["explanation","grade"],"required":["explanation","grade"],"type":"object"}`
 	dom := Card{Pl: "Dom", Ru: "Дом", ExamplePl: "To jest dom.", ExampleRu: "Это дом.", MeaningRu: "здание", AlternativesPl: []string{"Budynek"}}
 	tests := []struct {
 		name       string
@@ -126,7 +128,7 @@ func TestGradeRequest(t *testing.T) {
 			srv := &Server{AI: func(ctx context.Context, req AIRequest) (AIResponse, error) {
 				calls = append(calls, req)
 				deadline, hasDeadline = ctx.Deadline()
-				return AIResponse{StopReason: "end_turn", Text: `{"grade":"correct","explanation":"Dobrze."}`}, nil
+				return AIResponse{FinishReason: "STOP", Text: `{"grade":"correct","explanation":"Dobrze."}`}, nil
 			}}
 
 			before := time.Now()
@@ -139,7 +141,6 @@ func TestGradeRequest(t *testing.T) {
 				t.Fatalf("calls = %d, want 1", len(calls))
 			}
 			req := calls[0]
-			// The schema is compared as text, because the model writes its answer in the order of the schema.
 			gotSchema, err := json.Marshal(req.Schema, json.Deterministic(true))
 			if err != nil {
 				t.Fatal(err)
@@ -148,10 +149,10 @@ func TestGradeRequest(t *testing.T) {
 				t.Errorf("schema = %s, want %s", gotSchema, tt.wantSchema)
 			}
 			req.Schema = nil
-			if want := (AIRequest{Model: "claude-sonnet-5-5", Effort: "low", MaxTokens: 16000, System: tt.wantSystem, Input: tt.wantInput}); !reflect.DeepEqual(req, want) {
+			if want := (AIRequest{Model: "gemini-4-neon", Effort: "XHIGH", MaxTokens: 64000, System: tt.wantSystem, Input: tt.wantInput}); !reflect.DeepEqual(req, want) {
 				t.Errorf("request = %+v, want %+v", req, want)
 			}
-			if earliest, latest := before.Add(15*time.Second), after.Add(15*time.Second); !hasDeadline || deadline.Before(earliest) || deadline.After(latest) {
+			if earliest, latest := before.Add(25*time.Second), after.Add(25*time.Second); !hasDeadline || deadline.Before(earliest) || deadline.After(latest) {
 				t.Errorf("deadline = %v (set: %t), want from %v to %v", deadline, hasDeadline, earliest, latest)
 			}
 		})
@@ -169,7 +170,7 @@ const giveConsent = "UPDATE users SET ai_consent_at = now() WHERE id = 'sub-ola'
 
 // modelAnswer is an answer of the model with the grade g and the explanation e.
 func modelAnswer(g, e string) AIResponse {
-	return AIResponse{StopReason: "end_turn", Text: `{"grade":"` + g + `","explanation":"` + e + `"}`}
+	return AIResponse{FinishReason: "STOP", Text: `{"grade":"` + g + `","explanation":"` + e + `"}`}
 }
 
 // reviewBody is the JSON body of a review with the five members.

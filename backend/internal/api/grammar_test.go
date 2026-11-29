@@ -25,7 +25,7 @@ const pieCard = `{"topic":"e ruchome","used":"dwa piesy","right":"dwa psy","sent
 
 // grammarAnswer is an answer of the model that ends normally, with the cards.
 func grammarAnswer(cards ...string) AIResponse {
-	return AIResponse{StopReason: "end_turn", Text: `{"cards":[` + strings.Join(cards, ",") + `]}`}
+	return AIResponse{FinishReason: "STOP", Text: `{"cards":[` + strings.Join(cards, ",") + `]}`}
 }
 
 // pieWith is pieCard with each old text of the pairs replaced by the new text.
@@ -275,13 +275,14 @@ func TestRunGrammarCheck(t *testing.T) {
 			replies:    []reply{{resp: grammarAnswer(slices.Repeat([]string{pieCard}, 11)...)}, {resp: grammarAnswer(slices.Repeat([]string{pieCard}, 11)...)}},
 			wantStatus: "failed", wantError: "invalid"},
 		{name: "the output limit is invalid two times",
-			replies:    []reply{{resp: AIResponse{StopReason: "max_tokens", Text: grammarAnswer(pieCard).Text}}, {resp: AIResponse{StopReason: "max_tokens", Text: grammarAnswer(pieCard).Text}}},
+			replies:    []reply{{resp: AIResponse{FinishReason: "MAX_TOKENS", Text: grammarAnswer(pieCard).Text}}, {resp: AIResponse{FinishReason: "MAX_TOKENS", Text: grammarAnswer(pieCard).Text}}},
 			wantStatus: "failed", wantError: "invalid"},
 		{name: "an unknown member is invalid two times",
 			replies:    []reply{{resp: grammarAnswer(pieWith(`"table":`, `"note":"x","table":`))}, {resp: grammarAnswer(pieWith(`"table":`, `"note":"x","table":`))}},
 			wantStatus: "failed", wantError: "invalid"},
-		{name: "a refusal is not repeated", replies: []reply{{resp: AIResponse{StopReason: "refusal"}}}, wantStatus: "failed", wantError: "refused"},
-		{name: "a refusal of the repeat", replies: []reply{{resp: grammarAnswer(badHint)}, {resp: AIResponse{StopReason: "refusal"}}}, wantStatus: "failed", wantError: "refused"},
+		{name: "a safety refusal is not repeated", replies: []reply{{resp: AIResponse{FinishReason: "SAFETY"}}}, wantStatus: "failed", wantError: "refused"},
+		{name: "a blocked prompt is not repeated", replies: []reply{{resp: AIResponse{BlockedReason: "PROHIBITED_CONTENT"}}}, wantStatus: "failed", wantError: "refused"},
+		{name: "a refusal of the repeat", replies: []reply{{resp: grammarAnswer(badHint)}, {resp: AIResponse{FinishReason: "SAFETY"}}}, wantStatus: "failed", wantError: "refused"},
 		{name: "a network error is not repeated", replies: []reply{{err: errors.New("connection reset by peer")}}, wantStatus: "failed", wantError: "unavailable"},
 		{name: "the time limit is unavailable", replies: []reply{{err: context.DeadlineExceeded}}, wantStatus: "failed", wantError: "unavailable"},
 		{name: "status 401 is unavailable and an error", replies: []reply{{err: &AIError{Status: 401}}}, wantErr: true, wantStatus: "failed", wantError: "unavailable"},
@@ -343,9 +344,11 @@ func TestGrammarOutcomeCause(t *testing.T) {
 	}{
 		{name: "cards have no cause", resp: grammarAnswer(pieCard), wantFail: "", wantCause: ""},
 		{name: "a failed call has no cause", callErr: errors.New("connection reset by peer"), wantFail: GrammarCheckErrorUnavailable, wantCause: ""},
-		{name: "a refusal has no cause", resp: AIResponse{StopReason: "refusal"}, wantFail: GrammarCheckErrorRefused, wantCause: ""},
-		{name: "the output limit", resp: AIResponse{StopReason: "max_tokens", Text: grammarAnswer(pieCard).Text}, wantFail: GrammarCheckErrorInvalid, wantCause: "stop reason"},
-		{name: "a text that is not JSON", resp: AIResponse{StopReason: "end_turn", Text: "psy"}, wantFail: GrammarCheckErrorInvalid, wantCause: "not the JSON of the schema"},
+		{name: "a safety refusal has no cause", resp: AIResponse{FinishReason: "SAFETY"}, wantFail: GrammarCheckErrorRefused, wantCause: ""},
+		{name: "a blocked prompt has no cause", resp: AIResponse{BlockedReason: "PROHIBITED_CONTENT"}, wantFail: GrammarCheckErrorRefused, wantCause: ""},
+		{name: "the output limit", resp: AIResponse{FinishReason: "MAX_TOKENS", Text: grammarAnswer(pieCard).Text}, wantFail: GrammarCheckErrorInvalid, wantCause: "finish reason"},
+		{name: "a continuation stop", resp: AIResponse{FinishReason: "CONTINUATION", Text: grammarAnswer(pieCard).Text}, wantFail: GrammarCheckErrorInvalid, wantCause: "finish reason"},
+		{name: "a text that is not JSON", resp: AIResponse{FinishReason: "STOP", Text: "psy"}, wantFail: GrammarCheckErrorInvalid, wantCause: "not the JSON of the schema"},
 		{name: "an unknown member", resp: grammarAnswer(pieWith(`"table":`, `"note":"x","table":`)), wantFail: GrammarCheckErrorInvalid, wantCause: "not the JSON of the schema"},
 		{name: "11 cards", resp: grammarAnswer(slices.Repeat([]string{pieCard}, 11)...), wantFail: GrammarCheckErrorInvalid, wantCause: "11 cards"},
 		{name: "a hint with the used form in the second card", resp: grammarAnswer(pieCard, badHint), wantFail: GrammarCheckErrorInvalid,
@@ -372,10 +375,9 @@ func TestGrammarOutcomeCause(t *testing.T) {
 }
 
 func TestRunGrammarCheckRequest(t *testing.T) {
-	// The schema of the cards keeps the order of its properties on the wire. The top level is a Go map, so
-	// Deterministic writes its keys sorted.
-	const cardsSchema = `{"type":"array","items":{"type":"object","properties":{"topic":{"type":"string"},"used":{"type":"string"},"right":{"type":"string"},"sentence":{"type":"string"},"answer":{"type":"string"},"alternatives":{"type":"array","items":{"type":"string"}},"hint":{"type":"string"},"facts":{"type":"array","items":{"type":"string"}},"slots":{"type":"array","items":{"type":"string"}},"rule":{"type":"string"},"examples":{"type":"array","items":{"type":"string"},"minItems":1},"table":{"anyOf":[{"type":"object","properties":{"title":{"type":"string"},"columns":{"type":"array","items":{"type":"string"},"minItems":1},"groups":{"type":"array","items":{"type":"object","properties":{"title":{"type":["string","null"]},"rows":{"type":"array","items":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string"},"minItems":1},"endings":{"type":"string"},"examples":{"type":"array","items":{"type":"string"},"minItems":1},"hit":{"type":"boolean"}},"required":["names","endings","examples","hit"],"additionalProperties":false},"minItems":1}},"required":["title","rows"],"additionalProperties":false},"minItems":1}},"required":["title","columns","groups"],"additionalProperties":false},{"type":"null"}]}},"required":["topic","used","right","sentence","answer","alternatives","hint","facts","slots","rule","examples","table"],"additionalProperties":false}}`
-	const wantSchema = `{"additionalProperties":false,"properties":{"cards":` + cardsSchema + `},"required":["cards"],"type":"object"}`
+	// The schema declares propertyOrdering so Vertex AI writes each object's properties in prompt order.
+	const cardsSchema = `{"type":"array","items":{"type":"object","properties":{"topic":{"type":"string"},"used":{"type":"string"},"right":{"type":"string"},"sentence":{"type":"string"},"answer":{"type":"string"},"alternatives":{"type":"array","items":{"type":"string"}},"hint":{"type":"string"},"facts":{"type":"array","items":{"type":"string"}},"slots":{"type":"array","items":{"type":"string"}},"rule":{"type":"string"},"examples":{"type":"array","items":{"type":"string"},"minItems":1},"table":{"anyOf":[{"type":"object","properties":{"title":{"type":"string"},"columns":{"type":"array","items":{"type":"string"},"minItems":1},"groups":{"type":"array","items":{"type":"object","properties":{"title":{"anyOf":[{"type":"string"},{"type":"null"}]},"rows":{"type":"array","items":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string"},"minItems":1},"endings":{"type":"string"},"examples":{"type":"array","items":{"type":"string"},"minItems":1},"hit":{"type":"boolean"}},"propertyOrdering":["names","endings","examples","hit"],"required":["names","endings","examples","hit"],"additionalProperties":false},"minItems":1}},"propertyOrdering":["title","rows"],"required":["title","rows"],"additionalProperties":false},"minItems":1}},"propertyOrdering":["title","columns","groups"],"required":["title","columns","groups"],"additionalProperties":false},{"type":"null"}]}},"propertyOrdering":["topic","used","right","sentence","answer","alternatives","hint","facts","slots","rule","examples","table"],"required":["topic","used","right","sentence","answer","alternatives","hint","facts","slots","rule","examples","table"],"additionalProperties":false}}`
+	const wantSchema = `{"additionalProperties":false,"properties":{"cards":` + cardsSchema + `},"propertyOrdering":["cards"],"required":["cards"],"type":"object"}`
 	badHint := pieWith(`"hint":"(pies)"`, `"hint":"(dwa piesy, liczba mnoga)"`) // the words of used, and more words
 	tests := []struct {
 		name  string
@@ -416,7 +418,6 @@ func TestRunGrammarCheckRequest(t *testing.T) {
 				t.Fatalf("calls = %d, want 2", len(calls))
 			}
 			got := calls[tt.index]
-			// The schema is compared as text, because the model writes its answer in the order of the schema.
 			gotSchema, err := json.Marshal(got.req.Schema, json.Deterministic(true))
 			if err != nil {
 				t.Fatal(err)
@@ -425,7 +426,7 @@ func TestRunGrammarCheckRequest(t *testing.T) {
 				t.Errorf("schema = %s, want %s", gotSchema, wantSchema)
 			}
 			got.req.Schema = nil
-			if want := (AIRequest{Model: "claude-opus-5-5", Effort: "xhigh", MaxTokens: 16000, System: grammarPrompt, Input: `{"text":"Idę do sklep."}`}); !reflect.DeepEqual(got.req, want) {
+			if want := (AIRequest{Model: "gemini-4-neon", Effort: "XHIGH", MaxTokens: 64000, System: grammarPrompt, Input: `{"text":"Idę do sklep."}`}); !reflect.DeepEqual(got.req, want) {
 				t.Errorf("request = %+v, want %+v", got.req, want)
 			}
 			if earliest, latest := before.Add(120*time.Second), after.Add(120*time.Second); !got.hasDeadline || got.deadline.Before(earliest) || got.deadline.After(latest) {
@@ -441,7 +442,7 @@ func TestGrammarPromptExample(t *testing.T) {
 	if !found {
 		t.Fatal("the prompt has no worked example")
 	}
-	cards, fail, cause := grammarOutcome(AIResponse{StopReason: "end_turn", Text: strings.TrimSuffix(strings.TrimSpace(example), ".")}, nil)
+	cards, fail, cause := grammarOutcome(AIResponse{FinishReason: "STOP", Text: strings.TrimSuffix(strings.TrimSpace(example), ".")}, nil)
 	if fail != "" || cause != "" || len(cards) != 1 {
 		t.Errorf("fail = %q, cause = %q, cards = %d, want no fail, no cause and 1 card", fail, cause, len(cards))
 	}
