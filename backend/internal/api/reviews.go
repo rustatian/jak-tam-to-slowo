@@ -284,7 +284,7 @@ func (s *Server) gradeWithAI(ctx context.Context, sub string, card Card, directi
 	text, _ := json.Marshal(input)
 	callCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	start := time.Now()
-	resp, callErr := s.AI(callCtx, AIRequest{Model: "gemini-4-neon", Effort: "HIGH", MaxTokens: 64000, System: system, Schema: gradeSchema, Input: string(text)})
+	resp, callErr := s.AI(callCtx, AIRequest{Model: "gemini-4-neon", Effort: "MEDIUM", MaxTokens: 64000, System: system, Schema: gradeSchema, Input: string(text)})
 	duration := time.Since(start)
 	cancel()
 	g, cause := gradeOutcome(resp, callErr)
