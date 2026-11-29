@@ -52,7 +52,7 @@ struct StudyCardView: View {
                 case .correct: gradeLabel("Dobrze", systemImage: "checkmark.circle.fill", color: Theme.good)
                 case .almost: gradeLabel("Prawie dobrze", systemImage: "exclamationmark.circle.fill", color: Theme.almost)
                 case .again: gradeLabel("Powtórz", systemImage: "xmark.circle.fill", color: Theme.miss)
-                case nil: Chip(card.card.grammar == nil ? "Słówko" : "Gramatyka")
+                case nil: Chip(kindLabel)
                 }
                 Spacer()
                 if review?.grade == .almost || review?.grade == .again {
@@ -112,6 +112,14 @@ struct StudyCardView: View {
                     withAnimation(.spring) { offset = 0 }
                 }
             }
+    }
+
+    private var kindLabel: String {
+        switch card.card.kind {
+        case .translation: "Słówko"
+        case .idiom: "Idiom"
+        case .grammar: "Gramatyka"
+        }
     }
 
     private var border: Color {

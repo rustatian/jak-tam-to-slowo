@@ -89,6 +89,7 @@ let validCases: [CardValidCase] = [
     CardValidCase(name: "a two-word Polish reflexive verb passes", change: { $0.pl = "Angażować się" }, valid: true),
     CardValidCase(name: "a two-word compound term passes", change: { $0.pl = "Kwas foliowy" }, valid: true),
     CardValidCase(name: "a three-word Polish phrase is refused", change: { $0.pl = "Nie podejmuję się" }, valid: false),
+    CardValidCase(name: "a multi-word Polish idiom passes when kind is idiom", change: { $0.kind = .idiom; $0.pl = "Gdzie diabeł mówi dobranoc" }, valid: true),
     CardValidCase(name: "a multi-word Russian translation passes", change: { $0.ru = "Контрольная на листочке" }, valid: true),
 ]
 
@@ -98,6 +99,34 @@ func cardFieldsRule(_ c: CardValidCase) {
     c.change(&fields)
 
     #expect(fields.isValid == c.valid)
+}
+
+@Test func idiomFieldsCreateAndSynonymProposals() {
+    let idiomCard = Components.Schemas.Card(
+        id: "i1", kind: .idiom, pl: "Prosto z mostu", ru: "Прямо, без обиняков",
+        examplePl: "Powiedział mi prosto z mostu.", exampleRu: "Он сказал мне прямо.",
+        meaningRu: "откровенно", alternativesPl: ["Bez ogródek"], alternativesRu: ["Откровенно"]
+    )
+    let draft = Components.Schemas.CardCreate(
+        pl: "Bez owijania w bawełnę", ru: "Прямо, без обиняков",
+        examplePl: "Powiedział bez owijania w bawełnę.", exampleRu: "Он сказал прямо.",
+        meaningRu: "откровенно", alternativesPl: [], alternativesRu: [], kind: .idiom
+    )
+    let fields = CardFields(draft)
+    #expect(fields.kind == .idiom)
+    #expect(fields.isValid)
+    #expect(fields.create.kind == .idiom)
+    #expect(fields.synonymProposal(for: dom) == nil)
+    guard let proposal = fields.synonymProposal(for: idiomCard) else {
+        Issue.record("expected synonym proposal for matching idiom card")
+        return
+    }
+    if case let .add(pl, ru, _) = proposal.outcome {
+        #expect(pl == ["Bez owijania w bawełnę"])
+        #expect(ru.isEmpty)
+    } else {
+        Issue.record("expected .add outcome")
+    }
 }
 
 struct CardChangeCase: Sendable, CustomTestStringConvertible {

@@ -183,6 +183,9 @@ final class FakeAPI: APIProtocol {
         let (call, answer) = try state.withLock { s in
             s.calls.append("listCards")
             var record = "listCards \(input.path.groupId) \(input.query.q ?? "-")"
+            if let kinds = input.query.kind {
+                record += " kind=\(kinds.map(\.rawValue).joined(separator: ","))"
+            }
             if let limit = input.query.limit {
                 record += " limit=\(limit)"
             }
@@ -237,7 +240,11 @@ final class FakeAPI: APIProtocol {
         try state.withLock { s in
             s.calls.append("createDraft")
             if case let .json(draft) = input.body {
-                s.inputs.append("createDraft \(input.path.groupId) \(draft.text) \(draft.meaningRu ?? "-")")
+                var record = "createDraft \(input.path.groupId) \(draft.text) \(draft.meaningRu ?? "-")"
+                if let kind = draft.kind {
+                    record += " kind=\(kind.rawValue)"
+                }
+                s.inputs.append(record)
             }
             return try Self.next(&s.answers.createDraft)
         }

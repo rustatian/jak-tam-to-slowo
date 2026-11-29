@@ -282,6 +282,13 @@ paths:
           schema:
             type: string
             maxLength: 200
+        - name: kind
+          in: query
+          description: Keep only cards of the named kinds. Omitted keeps all kinds.
+          schema:
+            type: array
+            items:
+              $ref: "#/components/schemas/CardKind"
         - name: limit
           in: query
           description: The largest number of cards in the answer. With limit, the answer has next when more cards follow. Without limit, the answer has all cards.
@@ -1094,7 +1101,7 @@ components:
           type: string
           minLength: 1
           maxLength: 200
-          description: The Polish word (or reflexive verb with się, or two-word compound term). Spaces at the ends are removed; then it has 1 to 200 characters, at most 2 words, and no control, line-break or text-direction character.
+          description: The Polish term. Spaces at the ends are removed; then it has 1 to 200 characters and no control, line-break or text-direction character. A translation card has at most 2 words; an idiom card can have more.
         ru:
           type: string
           minLength: 1
@@ -1133,8 +1140,8 @@ components:
           description: At most 8 other Russian terms. Spaces at the ends of each term are removed; then each term has 1 to 200 characters, and no control, line-break or text-direction character. An empty list removes all terms.
     CardKind:
       type: string
-      enum: [translation, grammar]
-      description: "translation: a card with a Polish and a Russian side. grammar: a card with a gap sentence in examplePl, the answer in pl, the object grammar, and empty Russian texts."
+      enum: [translation, grammar, idiom]
+      description: "translation: a word card with a Polish and a Russian side. idiom: a multi-word idiom or expression card with a Polish and a Russian side. grammar: a card with a gap sentence in examplePl, the answer in pl, the object grammar, and empty Russian texts."
     Grammar:
       type: object
       required: [topic, used, right, hint, facts, slots, rule, examples]
@@ -1336,6 +1343,10 @@ components:
         race:
           $ref: "#/components/schemas/RaceScore"
           description: The race score change when the answer counted in an active race. Omitted for normal study, waiting races, or races that already ended.
+    DraftKind:
+      type: string
+      enum: [translation, idiom]
+      description: "translation: a single-word or two-word card. idiom: a multi-word Polish and Russian idiom or expression card."
     DraftCreate:
       type: object
       required: [text]
@@ -1344,12 +1355,14 @@ components:
           type: string
           minLength: 1
           maxLength: 200
-          description: The word (or reflexive verb with się, or two-word compound term), in Polish or in Russian. Spaces at the ends are removed; then it has 1 to 200 characters, at most 2 words, and no control, line-break or text-direction character.
+          description: The Polish or Russian text to draft. Spaces at the ends are removed; then it has 1 to 200 characters and no control, line-break or text-direction character. A translation draft has at most 2 words; an idiom draft can have more.
         meaningRu:
           type: string
           minLength: 1
           maxLength: 200
           description: The Russian meaning that the learner picked from choices. Spaces at the ends are removed; then it has 1 to 200 characters, and no control, line-break or text-direction character.
+        kind:
+          $ref: "#/components/schemas/DraftKind"
     Draft:
       type: object
       required: [id, status]

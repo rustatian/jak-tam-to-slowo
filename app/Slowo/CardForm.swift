@@ -57,7 +57,7 @@ struct CardEditView: View {
             }
         }
         .alert(error, isPresented: $failed) {}
-        .navigationTitle("Fiszka")
+        .navigationTitle(card.kind == .idiom ? "Idiom" : "Fiszka")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {

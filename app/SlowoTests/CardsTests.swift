@@ -31,6 +31,10 @@ let zamek = Components.Schemas.Card(
     id: "c7", kind: .translation, pl: "Zamek", ru: "Замок", examplePl: "To jest zamek.", exampleRu: "Это замок.", meaningRu: "крепость",
     alternativesPl: [], alternativesRu: []
 )
+let idiom = Components.Schemas.Card(
+    id: "c9", kind: .idiom, pl: "Prosto z mostu", ru: "Прямо, без обиняков", examplePl: "Powiedział mi prosto z mostu.", exampleRu: "Он сказал мне прямо.", meaningRu: "откровенно",
+    alternativesPl: ["Bez ogródek"], alternativesRu: ["Откровенно"]
+)
 /// A grammar card with its gap sentence and its grammar texts.
 let psy = Components.Schemas.Card(
     id: "c8", kind: .grammar, pl: "psy", ru: "", examplePl: "Na podwórku biegają dwa ___.", exampleRu: "", meaningRu: "",
@@ -68,6 +72,23 @@ let cardsCases: [CardsCase] = [
         answers: .init(getMe: [.ok(.init(body: .json(grouped)))], listCards: [.ok(.init(body: .json(.init(cards: [cebula, dom]))))]),
         action: { cards, _ in try await cards.load(query: "") },
         calls: ["getMe", "listCards"], inputs: ["listCards g1 - limit=50"], error: nil, cards: [cebula, dom], query: ""
+    ),
+    CardsCase(
+        name: "load filters by kind and keeps the filter on loadMore and reload",
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            listCards: [
+                .ok(.init(body: .json(.init(cards: [idiom], next: "k1")))),
+                .ok(.init(body: .json(.init(cards: [])))),
+            ]
+        ),
+        action: { cards, _ in
+            try await cards.load(query: "", kinds: [.idiom])
+            try await cards.loadMore()
+        },
+        calls: ["getMe", "listCards", "listCards"],
+        inputs: ["listCards g1 - kind=idiom limit=50", "listCards g1 - kind=idiom limit=50 after=k1"],
+        error: nil, cards: [idiom], query: ""
     ),
     CardsCase(
         name: "a search text goes to the server",
