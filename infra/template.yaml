@@ -24,6 +24,14 @@ Parameters:
   VertexServiceAccount:
     Type: String
     Description: The Google Cloud service account email for Vertex AI.
+  ApnsKeyId:
+    Type: String
+    Default: ""
+    Description: The 10-character Apple APNs key ID. Leave empty to disable push notifications.
+  ApnsTeamId:
+    Type: String
+    Default: ""
+    Description: The 10-character Apple Developer Team ID for APNs. Leave empty to disable push notifications.
 
 Resources:
   UserPool:
@@ -288,6 +296,10 @@ Resources:
           VERTEX_LOCATION: !Ref VertexLocation
           VERTEX_WIF_PROVIDER: !Ref VertexWifProvider
           VERTEX_SERVICE_ACCOUNT: !Ref VertexServiceAccount
+          APNS_KEY_ID: !Ref ApnsKeyId
+          APNS_TEAM_ID: !Ref ApnsTeamId
+          APNS_TOPIC: me.rustatian.slowo
+          APNS_KEY_PARAMETER: /slowo/apns-key
       # The database role app maps to this role (cmd/migrate); dsql:DbConnect allows no admin connection.
       Policies:
         - Statement:
@@ -308,6 +320,10 @@ Resources:
             - Effect: Allow
               Action: lambda:InvokeFunction
               Resource: !GetAtt JobsFunction.Arn
+            # The APNs .p8 private key is stored as an SSM SecureString using the AWS managed key aws/ssm.
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/slowo/apns-key
       Events:
         GetMe:
           Type: HttpApi
@@ -338,6 +354,18 @@ Resources:
           Properties:
             ApiId: !Ref HttpApi
             Path: /v1/me/ai-consent
+            Method: DELETE
+        RegisterDevice:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /v1/me/devices/{token}
+            Method: PUT
+        DeleteDevice:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /v1/me/devices/{token}
             Method: DELETE
         CreateGroup:
           Type: HttpApi

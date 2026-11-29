@@ -284,6 +284,9 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 	case err != nil:
 		return serverError(ctx, req, me.Id, err)
 	}
+	if status == http.StatusCreated && review.Race != nil && review.Race.Status == Finished {
+		s.notifyRace(ctx, req.PathParameters["groupId"], review.Race.RaceId, me.Id, me.DisplayName, "finished", 0)
+	}
 	return jsonResponse(status, review)
 }
 

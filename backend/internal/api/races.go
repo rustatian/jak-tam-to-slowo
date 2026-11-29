@@ -134,6 +134,7 @@ func (s *Server) startRace(ctx context.Context, req events.APIGatewayV2HTTPReque
 	if err != nil {
 		return serverError(ctx, req, me.Id, err)
 	}
+	s.notifyRace(ctx, groupID, race.Id, me.Id, me.DisplayName, "started", race.Target)
 	return jsonResponse(http.StatusCreated, race)
 }
 
@@ -304,6 +305,9 @@ func (s *Server) joinRace(ctx context.Context, req events.APIGatewayV2HTTPReques
 	case err != nil:
 		return serverError(ctx, req, me.Id, err)
 	}
+	if status == http.StatusCreated {
+		s.notifyRace(ctx, groupID, race.Id, me.Id, me.DisplayName, "joined", race.Target)
+	}
 	return jsonResponse(status, race)
 }
 
@@ -363,6 +367,7 @@ func (s *Server) cancelRace(ctx context.Context, req events.APIGatewayV2HTTPRequ
 	case err != nil:
 		return serverError(ctx, req, me.Id, err)
 	}
+	s.notifyRace(ctx, groupID, raceID.String(), me.Id, me.DisplayName, "cancelled", 0)
 	return noContent()
 }
 

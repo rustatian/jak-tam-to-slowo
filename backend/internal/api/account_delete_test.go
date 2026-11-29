@@ -60,6 +60,15 @@ func TestDeleteMeWithRemainingMember(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO invitations (group_id, email, token_hash, invited_by, expires_at) VALUES ($1, 'new@example.com', 'hash1', $2, now() + interval '1 day')", rodzina, subOla); err != nil {
 		t.Fatalf("insert invitation: %v", err)
 	}
+	// Insert 3 devices for Ola (more than batch size 2) and 1 device for Adam.
+	for i := range 3 {
+		if _, err := pool.Exec(ctx, "INSERT INTO devices (token, user_id, environment) VALUES ($1, $2, 'production')", fmt.Sprintf("%064x", i+1), subOla); err != nil {
+			t.Fatalf("insert ola device %d: %v", i, err)
+		}
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO devices (token, user_id, environment) VALUES ($1, $2, 'production')", fmt.Sprintf("%064x", 99), subAdam); err != nil {
+		t.Fatalf("insert adam device: %v", err)
+	}
 
 	resp, err := srv.Handle(ctx, deleteMeReq(subOla))
 	if err != nil || resp.StatusCode != http.StatusNoContent {
@@ -78,6 +87,12 @@ func TestDeleteMeWithRemainingMember(t *testing.T) {
 	}
 	if n := countQuery(t, pool, "SELECT COUNT(*) FROM jobs WHERE user_id = $1", subOla); n != 0 {
 		t.Errorf("jobs count for Ola = %d, want 0", n)
+	}
+	if n := countQuery(t, pool, "SELECT COUNT(*) FROM devices WHERE user_id = $1", subOla); n != 0 {
+		t.Errorf("devices count for Ola = %d, want 0", n)
+	}
+	if n := countQuery(t, pool, "SELECT COUNT(*) FROM devices WHERE user_id = $1", subAdam); n != 1 {
+		t.Errorf("devices count for Adam = %d, want 1", n)
 	}
 
 	// Group, cards, Adam's progress, invitation (with NULL invited_by), and past race (with NULL user link) survive.
