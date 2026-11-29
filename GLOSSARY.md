@@ -1,6 +1,6 @@
 # Jak tam to słowo
 
-An iPhone app for Russian speakers who learn Polish: its words and its grammar. The members of a group share one collection of cards and study the cards in both directions. Group races are planned.
+An iPhone app for Russian speakers who learn Polish: its words, idioms and grammar. The members of a group share one collection of cards, study the cards in both directions and run translation races with push notifications.
 
 ## Language
 
@@ -20,9 +20,11 @@ An iPhone app for Russian speakers who learn Polish: its words and its grammar. 
 
 ### Cards
 
-**Card**: One item of the group's collection. Its kind is `translation` or `grammar`. The code calls it `cards`.
+**Card**: One item of the group's collection. Its kind is `translation`, `grammar` or `idiom`. The code calls it `cards`.
 
 **Translation card**: A card with a Polish term and a Russian term, examples in both languages, a Russian meaning and alternative terms.
+
+**Idiom card**: A card for a multi-word Polish idiom or expression, with a Russian equivalent, examples in both languages, a Russian meaning and alternative phrases.
 
 **Grammar card**: A card for one mistake from the learner's own text. The learner studies it as a gap sentence.
 
@@ -66,7 +68,7 @@ An iPhone app for Russian speakers who learn Polish: its words and its grammar. 
 
 **Dictation**: An answer or a new word that the learner speaks. The iOS keyboard changes the speech into text. The text goes into the editable field, and the learner sends it.
 
-### Races (planned)
+### Races
 
 **Race**: A contest of group members to the target score in one direction. A group has at most one open race. The code calls it `races`. _Avoid_: competition, match, game.
 
@@ -77,6 +79,8 @@ An iPhone app for Russian speakers who learn Polish: its words and its grammar. 
 **Race direction**: The translation direction of a race. Only answers in this direction count.
 
 **Race training**: Study inside the Zawody tab in the race direction. It is the only place where answers count for the race.
+
+**Device token**: The hexadecimal Apple Push Notification service (APNs) token of a learner's iPhone, used to send race push notifications. The code calls it `devices`.
 
 ### Background work and consent
 
