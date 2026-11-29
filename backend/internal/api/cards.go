@@ -23,7 +23,10 @@ import (
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
 )
 
-var errGrammarCard = errors.New("the card is a grammar card")
+var (
+	errGrammarCard  = errors.New("the card is a grammar card")
+	errTooManyWords = errors.New("pl must have at most 2 words")
+)
 
 // cardColumns are the columns of a card in the order of scanCard.
 const cardColumns = "id, kind, pl, ru, example_pl, example_ru, meaning_ru, alternatives_pl, alternatives_ru, grammar"
@@ -52,14 +55,14 @@ func (s *Server) createCard(ctx context.Context, req events.APIGatewayV2HTTPRequ
 	var msg string
 	switch {
 	case !kind.Valid():
-		msg = "kind must be translation or grammar"
+		msg = "kind must be translation, grammar, or idiom"
 	case kind == CardKindGrammar:
 		msg = checkGrammarCard(&body)
 	case body.Grammar != nil:
 		msg = "only a grammar card can have grammar"
 	default:
 		msg = checkCard(&CardUpdate{Pl: &body.Pl, Ru: &body.Ru, ExamplePl: &body.ExamplePl, ExampleRu: &body.ExampleRu, MeaningRu: &body.MeaningRu,
-			AlternativesPl: body.AlternativesPl, AlternativesRu: body.AlternativesRu})
+			AlternativesPl: body.AlternativesPl, AlternativesRu: body.AlternativesRu}, kind == CardKindTranslation)
 	}
 	if msg != "" {
 		return jsonResponse(http.StatusBadRequest, Error{Message: msg})
@@ -111,6 +114,13 @@ func (s *Server) listCards(ctx context.Context, req events.APIGatewayV2HTTPReque
 			return jsonResponse(http.StatusBadRequest, Error{Message: "limit must be a whole number of 1 or more"})
 		}
 	}
+	var kinds []string
+	for _, raw := range query["kind"] {
+		if !CardKind(raw).Valid() {
+			return jsonResponse(http.StatusBadRequest, Error{Message: "kind must be translation, grammar, or idiom"})
+		}
+		kinds = append(kinds, raw)
+	}
 	var after *cardKey
 	if query.Has("after") {
 		b, err := base64.RawURLEncoding.DecodeString(query.Get("after"))
@@ -118,7 +128,12 @@ func (s *Server) listCards(ctx context.Context, req events.APIGatewayV2HTTPReque
 			return jsonResponse(http.StatusBadRequest, Error{Message: "invalid after"})
 		}
 	}
-	rows, err := s.DB.Query(ctx, "SELECT "+cardColumns+" FROM cards WHERE group_id = $1 AND NOT archived", req.PathParameters["groupId"])
+	var rows pgx.Rows
+	if len(kinds) == 0 {
+		rows, err = s.DB.Query(ctx, "SELECT "+cardColumns+" FROM cards WHERE group_id = $1 AND NOT archived", req.PathParameters["groupId"])
+	} else {
+		rows, err = s.DB.Query(ctx, "SELECT "+cardColumns+" FROM cards WHERE group_id = $1 AND NOT archived AND kind = ANY($2::text[])", req.PathParameters["groupId"], kinds)
+	}
 	if err != nil {
 		return serverError(ctx, req, me.Id, err)
 	}
@@ -210,7 +225,7 @@ func (s *Server) patchCard(ctx context.Context, req events.APIGatewayV2HTTPReque
 	if err := json.Unmarshal([]byte(req.Body), &update); err != nil {
 		return jsonResponse(http.StatusBadRequest, Error{Message: "invalid JSON body"})
 	}
-	if msg := checkCard(&update); msg != "" {
+	if msg := checkCard(&update, false); msg != "" {
 		return jsonResponse(http.StatusBadRequest, Error{Message: msg})
 	}
 	cardID, ok := parseUUID(req.PathParameters["cardId"])
@@ -219,33 +234,35 @@ func (s *Server) patchCard(ctx context.Context, req events.APIGatewayV2HTTPReque
 	}
 	var card Card
 	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+		var kind CardKind
+		if err := tx.QueryRow(ctx, "SELECT kind FROM cards WHERE group_id = $1 AND id = $2 AND NOT archived",
+			req.PathParameters["groupId"], cardID).Scan(&kind); err != nil {
+			return err
+		}
+		switch kind {
+		case CardKindGrammar:
+			return errGrammarCard
+		case CardKindTranslation:
+			if update.Pl != nil && len(strings.Fields(*update.Pl)) > 2 {
+				return errTooManyWords
+			}
+		}
 		var err error
 		card, err = scanCard(tx.QueryRow(ctx,
 			"UPDATE cards SET pl = COALESCE($3, pl), ru = COALESCE($4, ru), example_pl = COALESCE($5, example_pl), example_ru = COALESCE($6, example_ru), "+
 				"meaning_ru = COALESCE($7, meaning_ru), alternatives_pl = COALESCE($8, alternatives_pl), alternatives_ru = COALESCE($9, alternatives_ru) "+
-				"WHERE group_id = $1 AND id = $2 AND NOT archived AND kind = 'translation' RETURNING "+cardColumns,
+				"WHERE group_id = $1 AND id = $2 AND NOT archived AND kind IN ('translation', 'idiom') RETURNING "+cardColumns,
 			req.PathParameters["groupId"], cardID,
 			update.Pl, update.Ru, update.ExamplePl, update.ExampleRu, update.MeaningRu, update.AlternativesPl, update.AlternativesRu))
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		// The update skips a grammar card, so a card that the update did not change and that this read finds is a
-		// grammar card.
-		var found bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM cards WHERE group_id = $1 AND id = $2 AND NOT archived)",
-			req.PathParameters["groupId"], cardID).Scan(&found); err != nil {
-			return err
-		}
-		if found {
-			return errGrammarCard
-		}
-		return pgx.ErrNoRows
+		return err
 	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return jsonResponse(http.StatusNotFound, Error{Message: "card not found"})
 	case errors.Is(err, errGrammarCard):
 		return jsonResponse(http.StatusConflict, Error{Message: "a grammar card cannot be changed"})
+	case errors.Is(err, errTooManyWords):
+		return jsonResponse(http.StatusBadRequest, Error{Message: "pl must have at most 2 words"})
 	case err != nil:
 		return serverError(ctx, req, me.Id, err)
 	}
@@ -280,11 +297,11 @@ func (s *Server) archiveCard(ctx context.Context, req events.APIGatewayV2HTTPReq
 
 // checkCard trims each text and each term that u has, in place. msg is the 400 text of the first broken rule, in
 // the order of the fields. It is empty when u passes. A field that u does not have stays nil.
-func checkCard(u *CardUpdate) (msg string) {
+func checkCard(u *CardUpdate, maxTwoWords bool) (msg string) {
 	switch {
 	case !checkText(u.Pl, 200):
 		return "pl must have 1 to 200 characters"
-	case u.Pl != nil && len(strings.Fields(*u.Pl)) > 2:
+	case maxTwoWords && u.Pl != nil && len(strings.Fields(*u.Pl)) > 2:
 		return "pl must have at most 2 words"
 	case !checkText(u.Ru, 200):
 		return "ru must have 1 to 200 characters"

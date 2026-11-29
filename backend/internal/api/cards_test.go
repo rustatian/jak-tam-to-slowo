@@ -253,7 +253,7 @@ func TestCreateCard(t *testing.T) {
 			wantStatus: 201, want: base},
 		{name: "an unknown kind is rejected", sub: subOla, group: "rodzina",
 			body:       `{"kind":"vocabulary","pl":"dom","ru":"дом","examplePl":"To jest dom.","exampleRu":"Это дом.","meaningRu":"здание"}`,
-			wantStatus: 400, wantBody: `{"message":"kind must be translation or grammar"}`},
+			wantStatus: 400, wantBody: `{"message":"kind must be translation, grammar, or idiom"}`},
 		{name: "a body that is not JSON is rejected", sub: subOla, group: "rodzina", body: `{"pl":`, wantStatus: 400, wantBody: notJSON},
 		{name: "a member of another group is refused", sub: subEwa, group: "rodzina", body: baseBody, wantStatus: 403, wantBody: notMember},
 		{name: "a user without a group is refused", sub: subJan, group: "rodzina", body: baseBody, wantStatus: 403, wantBody: notMember},

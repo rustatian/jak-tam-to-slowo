@@ -6,6 +6,11 @@ import Testing
 let queued = Components.Schemas.Draft(id: "d1", status: .queued)
 let running = Components.Schemas.Draft(id: "d1", status: .running)
 let doneCard = Components.Schemas.Draft(id: "d1", status: .done, card: domDraft)
+let idiomDraft = Components.Schemas.CardCreate(
+    pl: "Prosto z mostu", ru: "Прямо, без обиняков", examplePl: "Powiedział mi prosto z mostu.", exampleRu: "Он сказал мне прямо.",
+    meaningRu: "откровенно", alternativesPl: ["Bez ogródek"], alternativesRu: ["Откровенно"], kind: .idiom
+)
+let doneIdiom = Components.Schemas.Draft(id: "d2", status: .done, card: idiomDraft)
 let doneChoices = Components.Schemas.Draft(id: "d1", status: .done, choices: ["овощ", "оружие"])
 
 func accepted(_ draft: Components.Schemas.Draft) -> Operations.CreateDraft.Output {
@@ -36,6 +41,14 @@ let draftCases: [DraftCase] = [
         calls: ["getMe", "createDraft", "getDraft", "getDraft", "getDraft"],
         inputs: ["createDraft g1 лук -", "getDraft g1 d1", "getDraft g1 d1", "getDraft g1 d1"],
         error: nil, step: .card(CardFields(domDraft))
+    ),
+    DraftCase(
+        name: "an idiom draft sends kind idiom and keeps the idiom kind",
+        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], createDraft: [accepted(.init(id: "d2", status: .queued))], getDraft: [read(doneIdiom)]),
+        action: { try await $0.request(text: "prosto z mostu", kind: .idiom) },
+        calls: ["getMe", "createDraft", "getDraft"],
+        inputs: ["createDraft g1 prosto z mostu - kind=idiom", "getDraft g1 d2"],
+        error: nil, step: .card(CardFields(idiomDraft))
     ),
     DraftCase(
         name: "the text of a request is trimmed",

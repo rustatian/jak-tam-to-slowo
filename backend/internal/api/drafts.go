@@ -35,10 +35,13 @@ func (s *Server) createDraft(ctx context.Context, req events.APIGatewayV2HTTPReq
 	if err := json.Unmarshal([]byte(req.Body), &body); err != nil {
 		return jsonResponse(http.StatusBadRequest, Error{Message: "invalid JSON body"})
 	}
+	if body.Kind != nil && !body.Kind.Valid() {
+		return jsonResponse(http.StatusBadRequest, Error{Message: "kind must be translation or idiom"})
+	}
 	if !checkText(&body.Text, 200) {
 		return jsonResponse(http.StatusBadRequest, Error{Message: "text must have 1 to 200 characters"})
 	}
-	if len(strings.Fields(body.Text)) > 2 {
+	if draftKind(body) == DraftKindTranslation && len(strings.Fields(body.Text)) > 2 {
 		return jsonResponse(http.StatusBadRequest, Error{Message: "text must have at most 2 words"})
 	}
 	if !checkText(body.MeaningRu, 200) {
@@ -108,10 +111,22 @@ func draftSchema(input DraftCreate) map[string]any {
 	}
 }
 
-// draftPrompt is the system prompt of a draft job.
+// draftPrompt is the system prompt of a translation draft job.
 //
 //go:embed draft_prompt.txt
 var draftPrompt string
+
+// idiomDraftPrompt is the system prompt of an idiom draft job.
+//
+//go:embed idiom_draft_prompt.txt
+var idiomDraftPrompt string
+
+func draftKind(input DraftCreate) DraftKind {
+	if input.Kind != nil {
+		return *input.Kind
+	}
+	return DraftKindTranslation
+}
 
 // JobEvent is the event of the job function: a stored job of a user.
 type JobEvent struct {
@@ -163,9 +178,16 @@ func (s *Server) runDraft(ctx context.Context, event JobEvent, input []byte) err
 	if err := json.Unmarshal(input, &body); err != nil {
 		return err
 	}
+	prompt := draftPrompt
+	if draftKind(body) == DraftKindIdiom {
+		prompt = idiomDraftPrompt
+	}
 	// The input of a stored job always marshals.
-	text, _ := json.Marshal(body)
-	req := AIRequest{Model: "gemini-4-neon", Effort: "HIGH", MaxTokens: 64000, System: draftPrompt, Schema: draftSchema(body), Input: string(text)}
+	text, _ := json.Marshal(struct {
+		MeaningRu *string `json:"meaningRu,omitempty"`
+		Text      string  `json:"text"`
+	}{MeaningRu: body.MeaningRu, Text: body.Text})
+	req := AIRequest{Model: "gemini-4-neon", Effort: "HIGH", MaxTokens: 64000, System: prompt, Schema: draftSchema(body), Input: string(text)}
 	var (
 		result  map[string]any
 		fail    DraftError
@@ -262,8 +284,21 @@ func draftOutcome(input DraftCreate, resp AIResponse, callErr error) (result map
 		if c.Pl == nil || c.Ru == nil || c.ExamplePl == nil || c.ExampleRu == nil || c.MeaningRu == nil || c.AlternativesPl == nil || c.AlternativesRu == nil {
 			return nil, DraftErrorInvalid, "a card field is missing"
 		}
-		if msg := checkCard(c); msg != "" {
+		isIdiom := draftKind(input) == DraftKindIdiom
+		if msg := checkCard(c, !isIdiom); msg != "" {
 			return nil, DraftErrorInvalid, msg
+		}
+		if isIdiom {
+			return map[string]any{"card": CardCreate{
+				Kind:           new(CardKindIdiom),
+				Pl:             *c.Pl,
+				Ru:             *c.Ru,
+				ExamplePl:      *c.ExamplePl,
+				ExampleRu:      *c.ExampleRu,
+				MeaningRu:      *c.MeaningRu,
+				AlternativesPl: c.AlternativesPl,
+				AlternativesRu: c.AlternativesRu,
+			}}, "", ""
 		}
 		return map[string]any{"card": c}, "", ""
 	// Meanings are only for a text without a picked meaning. checkTerms trims each meaning and allows at most 8. The

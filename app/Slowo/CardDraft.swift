@@ -29,9 +29,9 @@ final class CardDraft {
     private let profile: Profile
     /// The wait before each read of the draft.
     private let pause: Duration
-    /// The group ID, sent text, picked meaning and ID of the last draft that has no final answer.
-    /// A request with the same group, text and meaning reads this draft instead of starting a new AI call.
-    private var kept: (groupId: String, text: String, meaning: String?, id: String)?
+    /// The group ID, kind, sent text, picked meaning and ID of the last draft that has no final answer.
+    /// A request with the same group, kind, text and meaning reads this draft instead of starting a new AI call.
+    private var kept: (groupId: String, kind: Components.Schemas.DraftKind, text: String, meaning: String?, id: String)?
 
     init(api: any APIProtocol, profile: Profile, pause: Duration = .milliseconds(1500)) {
         self.api = api
@@ -41,12 +41,12 @@ final class CardDraft {
 
     /// Asks for a draft of the text, with a meaning from the choices of an earlier draft of the same text.
     /// After an error the step is the step before the request.
-    func request(text: String, meaning: String? = nil) async throws {
+    func request(text: String, kind: Components.Schemas.DraftKind = .translation, meaning: String? = nil) async throws {
         guard let groupId = profile.me?.groupId else { return }
         let before = step
         step = .waiting
         do {
-            step = try await draft(groupId, trimmed(text), meaning)
+            step = try await draft(groupId, kind, trimmed(text), meaning)
         } catch {
             step = before
             throw error
@@ -57,15 +57,16 @@ final class CardDraft {
         step = .idle
     }
 
-    private func draft(_ groupId: String, _ text: String, _ meaning: String?) async throws -> Step {
+    private func draft(_ groupId: String, _ kind: Components.Schemas.DraftKind, _ text: String, _ meaning: String?) async throws -> Step {
         let id: String
-        if let kept, kept.groupId == groupId, kept.text == text, kept.meaning == meaning {
+        if let kept, kept.groupId == groupId, kept.kind == kind, kept.text == text, kept.meaning == meaning {
             id = kept.id
         } else {
-            switch try await api.createDraft(.init(path: .init(groupId: groupId), body: .json(.init(text: text, meaningRu: meaning)))) {
+            let body = Components.Schemas.DraftCreate(text: text, meaningRu: meaning, kind: kind == .translation ? nil : kind)
+            switch try await api.createDraft(.init(path: .init(groupId: groupId), body: .json(body))) {
             case let .accepted(accepted):
                 id = try accepted.body.json.id
-                kept = (groupId, text, meaning, id)
+                kept = (groupId, kind, text, meaning, id)
             case .badRequest:
                 throw DraftError.badText
             case .forbidden:

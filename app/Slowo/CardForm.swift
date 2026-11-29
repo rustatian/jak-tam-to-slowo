@@ -57,7 +57,7 @@ struct CardEditView: View {
             }
         }
         .alert(error, isPresented: $failed) {}
-        .navigationTitle("Fiszka")
+        .navigationTitle(card.kind == .idiom ? "Idiom" : "Fiszka")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -123,7 +123,7 @@ struct CardCheckView: View {
                                 }
                                 .disabled(working)
                             case .alreadyPresent:
-                                Text("To słowo jest już na tej fiszce.")
+                                Text(fields.kind == .idiom ? "Ten idiom jest już na tej fiszce." : "To słowo jest już na tej fiszce.")
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                             case .full:
@@ -137,7 +137,11 @@ struct CardCheckView: View {
                 } header: {
                     Text("Już w kolekcji")
                 } footer: {
-                    Text("Możesz dodać słowo jako synonim do istniejącej fiszki albo zapisać nową fiszkę przyciskiem „Zapisz”.")
+                    Text(
+                        fields.kind == .idiom
+                            ? "Możesz dodać idiom jako synonim do istniejącej fiszki albo zapisać nową fiszkę przyciskiem „Zapisz”."
+                            : "Możesz dodać słowo jako synonim do istniejącej fiszki albo zapisać nową fiszkę przyciskiem „Zapisz”."
+                    )
                 }
             }
             CardFieldsForm(fields: $fields)
@@ -151,7 +155,7 @@ struct CardCheckView: View {
             proposals = (try? await cards.synonymProposals(for: fields)) ?? []
         }
         .alert(error, isPresented: $failed) {}
-        .navigationTitle("Sprawdź fiszkę")
+        .navigationTitle(fields.kind == .idiom ? "Sprawdź idiom" : "Sprawdź fiszkę")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {

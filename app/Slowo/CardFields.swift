@@ -1,6 +1,6 @@
 import Foundation
 
-/// The texts of a translation card in a form. Each list of other terms is one text with one term in each line.
+/// The texts of a translation or idiom card in a form. Each list of other terms is one text with one term in each line.
 struct CardFields: Hashable {
     var pl: String
     var ru: String
@@ -9,6 +9,7 @@ struct CardFields: Hashable {
     var exampleRu: String
     var alternativesPl: String
     var alternativesRu: String
+    var kind: Components.Schemas.CardKind = .translation
 
     init(_ card: Components.Schemas.Card) {
         pl = card.pl
@@ -18,6 +19,7 @@ struct CardFields: Hashable {
         exampleRu = card.exampleRu
         alternativesPl = card.alternativesPl.joined(separator: "\n")
         alternativesRu = card.alternativesRu.joined(separator: "\n")
+        kind = card.kind
     }
 
     /// A list that the draft does not have is an empty list.
@@ -29,12 +31,14 @@ struct CardFields: Hashable {
         exampleRu = draft.exampleRu
         alternativesPl = (draft.alternativesPl ?? []).joined(separator: "\n")
         alternativesRu = (draft.alternativesRu ?? []).joined(separator: "\n")
+        kind = draft.kind ?? .translation
     }
 
-    /// The text rules of the server: `pl` has 1 to 200 code points and at most 2 words, `ru` and `meaningRu` have 1 to 200 code points,
+    /// The text rules of the server: `pl` has 1 to 200 code points (and at most 2 words for a translation card), `ru` and `meaningRu` have 1 to 200 code points,
     /// the examples have 1 to 500, and each list has at most 8 terms of 1 to 200.
     var isValid: Bool {
-        fitsWord(pl, 200) && fits(ru, 200) && fits(meaningRu, 200) && fits(examplePl, 500) && fits(exampleRu, 500)
+        let validPl = kind == .idiom ? fits(pl, 200) : fitsWord(pl, 200)
+        return validPl && fits(ru, 200) && fits(meaningRu, 200) && fits(examplePl, 500) && fits(exampleRu, 500)
             && fitsTerms(alternativesPl) && fitsTerms(alternativesRu)
     }
 
@@ -60,13 +64,14 @@ struct CardFields: Hashable {
     var create: Components.Schemas.CardCreate {
         .init(
             pl: trimmed(pl), ru: trimmed(ru), examplePl: trimmed(examplePl), exampleRu: trimmed(exampleRu), meaningRu: trimmed(meaningRu),
-            alternativesPl: terms(alternativesPl), alternativesRu: terms(alternativesRu)
+            alternativesPl: terms(alternativesPl), alternativesRu: terms(alternativesRu),
+            kind: kind == .translation ? nil : kind
         )
     }
 
-    /// Returns a proposal to merge this draft as a synonym into `existing` when the cards share a Polish or Russian term.
+    /// Returns a proposal to merge this draft as a synonym into `existing` when the cards have the same kind and share a Polish or Russian term.
     func synonymProposal(for existing: Components.Schemas.Card) -> SynonymProposal? {
-        guard existing.kind == .translation else { return nil }
+        guard existing.kind == kind else { return nil }
         let draftPl = trimmed(pl)
         let draftRu = trimmed(ru)
         let draftPlKey = searchKey(draftPl)

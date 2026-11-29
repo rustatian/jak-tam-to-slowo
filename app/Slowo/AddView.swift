@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Two modes, or the text for a user with no group. The mode `Słówko` has the field of a new word, its AI draft, the meanings of the draft and the similar cards of the group.
+/// Three modes, or the text for a user with no group. `Słówko` and `Idiom` draft a word or multi-word idiom with AI, show meanings and similar cards.
 /// The mode `Gramatyka` has the field of a text, its grammar check and the row that opens the cards of the check.
 struct AddView: View {
     let profile: Profile
@@ -18,8 +18,8 @@ struct AddView: View {
     @State private var grammarSaved = false
     @State private var checking = false
 
-    private enum Mode {
-        case word, grammar
+    private enum Mode: Equatable {
+        case word, idiom, grammar
     }
 
     /// The last answer of the search of similar cards.
@@ -31,6 +31,7 @@ struct AddView: View {
     private struct SearchKey: Equatable {
         let groupId: String?
         let query: String
+        let mode: Mode
     }
 
     /// The text of the field as the model sends it, so that a space at an end does not start a search.
@@ -38,8 +39,14 @@ struct AddView: View {
 
     private var waiting: Bool { draft.step == .waiting }
 
+    private var isIdiom: Bool { mode == .idiom }
+    private var draftKind: Components.Schemas.DraftKind { isIdiom ? .idiom : .translation }
+    private var cardKind: Components.Schemas.CardKind { isIdiom ? .idiom : .translation }
+
     /// The condition of the button and of the Return key. The field shows also without the AI consent.
-    private var canRequest: Bool { profile.me?.aiConsentAt != nil && fitsWord(text, 200) && !waiting }
+    private var canRequest: Bool {
+        profile.me?.aiConsentAt != nil && (isIdiom ? fits(text, 200) : fitsWord(text, 200)) && !waiting
+    }
 
     /// The grammar text as `GrammarCheck` sends it: line breaks become spaces.
     private var normalizedGrammarText: String {
@@ -84,8 +91,8 @@ struct AddView: View {
                 grammarSaved = true
             }
         }
-        .task(id: SearchKey(groupId: profile.me?.groupId, query: query)) {
-            guard !query.isEmpty else {
+        .task(id: SearchKey(groupId: profile.me?.groupId, query: query, mode: mode)) {
+            guard mode != .grammar, !query.isEmpty else {
                 similar = nil
                 return
             }
@@ -93,7 +100,7 @@ struct AddView: View {
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
             do {
-                let found = try await cards.similar(to: query)
+                let found = try await cards.similar(to: query, kind: cardKind)
                 guard !Task.isCancelled else { return }
                 similar = .cards(found)
             } catch {
@@ -112,20 +119,25 @@ struct AddView: View {
             error = nil
             if !new.isEmpty { grammarSaved = false }
         }
-        .onChange(of: mode) { error = nil }
+        .onChange(of: mode) {
+            draft.reset()
+            error = nil
+            saved = nil
+        }
     }
 
     private var form: some View {
         ThemedForm {
             Picker("Dodaj", selection: $mode) {
                 Text("Słówko").tag(Mode.word)
+                Text("Idiom").tag(Mode.idiom)
                 Text("Gramatyka").tag(Mode.grammar)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .disabled(waiting || check.waiting)
             switch mode {
-            case .word:
+            case .word, .idiom:
                 wordSections
             case .grammar:
                 grammarSections
@@ -135,15 +147,19 @@ struct AddView: View {
 
     @ViewBuilder private var wordSections: some View {
         Section {
-            TextField("Słowo", text: $text)
+            TextField(isIdiom ? "Idiom lub wyrażenie" : "Słowo", text: $text)
                 // The keyboard applies a pending correction when a card form opens, and that changes the text and its similar cards.
                 .autocorrectionDisabled()
                 .disabled(waiting)
                 .onSubmit { if canRequest { request() } }
         } header: {
-            Text("Słowo")
+            Text(isIdiom ? "Idiom" : "Słowo")
         } footer: {
-            Text("Wpisz słowo po polsku albo po rosyjsku. Dozwolone są też czasowniki z „się” i krótkie terminy dwuwyrazowe.")
+            if isIdiom {
+                Text("Wpisz idiom lub wyrażenie wielowyrazowe po polsku albo po rosyjsku.")
+            } else {
+                Text("Wpisz słowo po polsku albo po rosyjsku. Dozwolone są też czasowniki z „się” i krótkie terminy dwuwyrazowe.")
+            }
         }
         Section {
             if profile.me?.aiConsentAt == nil {
@@ -242,11 +258,15 @@ struct AddView: View {
             }
         case .cards:
             Section {
-                Text("Brak podobnych słówek.").foregroundStyle(.secondary)
+                Text(isIdiom ? "Brak podobnych idiomów." : "Brak podobnych słówek.").foregroundStyle(.secondary)
             }
         case .failed:
             Section {
-                Text("Nie udało się wyszukać podobnych słówek. Sprawdź kolekcję na karcie „Słówka”.").foregroundStyle(.secondary)
+                Text(
+                    isIdiom
+                        ? "Nie udało się wyszukać podobnych idiomów. Sprawdź kolekcję „Idiomy” na karcie „Słówka”."
+                        : "Nie udało się wyszukać podobnych słówek. Sprawdź kolekcję na karcie „Słówka”."
+                ).foregroundStyle(.secondary)
             }
         case nil:
             EmptyView()
@@ -257,7 +277,7 @@ struct AddView: View {
         error = nil
         Task {
             do {
-                try await draft.request(text: text, meaning: meaning)
+                try await draft.request(text: text, kind: draftKind, meaning: meaning)
             } catch {
                 self.error = errorMessage(error)
             }

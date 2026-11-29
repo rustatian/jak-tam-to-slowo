@@ -1,18 +1,66 @@
 import SwiftUI
 
-/// The cards of the group with a search field, or the text for a user with no group.
+/// The cards of the group with a search field and a Słówka / Idiomy switch, or the text for a user with no group.
 struct WordsView: View {
     let profile: Profile
     let cards: Cards
 
+    @State private var collection = CollectionTab.words
     @State private var search = ""
     @State private var failed = false
     @State private var moreFailed = false
     @State private var error: String?
 
+    private enum CollectionTab: Equatable {
+        case words, idioms
+
+        var kinds: [Components.Schemas.CardKind] {
+            switch self {
+            case .words: [.translation, .grammar]
+            case .idioms: [.idiom]
+            }
+        }
+
+        var title: LocalizedStringKey {
+            switch self {
+            case .words: "Słówka"
+            case .idioms: "Idiomy"
+            }
+        }
+
+        var searchPrompt: LocalizedStringKey {
+            switch self {
+            case .words: "Szukaj słówek"
+            case .idioms: "Szukaj idiomów"
+            }
+        }
+
+        var emptyTitle: LocalizedStringKey {
+            switch self {
+            case .words: "Nie ma jeszcze słówek."
+            case .idioms: "Nie ma jeszcze idiomów."
+            }
+        }
+
+        var emptyDescription: LocalizedStringKey {
+            switch self {
+            case .words: "Dodaj pierwsze słówko na karcie „Dodaj”."
+            case .idioms: "Dodaj pierwszy idiom na karcie „Dodaj”."
+            }
+        }
+
+        var emptyIcon: String {
+            switch self {
+            case .words: "books.vertical"
+            case .idioms: "quote.bubble"
+            }
+        }
+    }
+
     private struct LoadKey: Equatable {
         let groupId: String?
         let query: String
+        let collection: CollectionTab
     }
 
     /// The search text as the model sends it, so that a space at an end does not start a load.
@@ -26,11 +74,25 @@ struct WordsView: View {
             } else {
                 // The search field sits on one container of the list states, so a change of the state does not end the search.
                 ZStack { content }
-                    .searchable(text: $search, prompt: "Szukaj słówek")
+                    .searchable(text: $search, prompt: collection.searchPrompt)
             }
         }
         .groundBackground()
-        .navigationTitle("Słówka")
+        .navigationTitle(collection.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if profile.me?.groupId != nil {
+                ToolbarItem(placement: .principal) {
+                    Picker("Kolekcja", selection: $collection) {
+                        Text("Słówka").tag(CollectionTab.words)
+                        Text("Idiomy").tag(CollectionTab.idioms)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 220)
+                }
+            }
+        }
         // The destination sits outside the List, so the form stays open when a load removes the row of its card.
         .navigationDestination(for: Components.Schemas.Card.self) { card in
             if let grammar = card.grammar {
@@ -39,7 +101,7 @@ struct WordsView: View {
                 CardEditView(card: card, cards: cards)
             }
         }
-        .task(id: LoadKey(groupId: profile.me?.groupId, query: query)) {
+        .task(id: LoadKey(groupId: profile.me?.groupId, query: query, collection: collection)) {
             // A new text cancels this task, so a load starts 300 ms after the last change of the text.
             if !query.isEmpty {
                 try? await Task.sleep(for: .milliseconds(300))
@@ -89,10 +151,10 @@ struct WordsView: View {
                 if list.isEmpty {
                     if cards.query.isEmpty {
                         ContentUnavailableView {
-                            Label("Nie ma jeszcze słówek.", systemImage: "books.vertical")
+                            Label(collection.emptyTitle, systemImage: collection.emptyIcon)
                         } description: {
                             VStack {
-                                Text("Dodaj pierwsze słówko na karcie „Dodaj”.")
+                                Text(collection.emptyDescription)
                                 errorText
                             }
                         }
@@ -127,7 +189,7 @@ struct WordsView: View {
         failed = false
         moreFailed = false
         do {
-            try await cards.load(query: query)
+            try await cards.load(query: query, kinds: collection.kinds)
             error = nil
         } catch {
             // The view went away, or the group ID or the search text changed: the load did not fail.

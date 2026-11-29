@@ -20,36 +20,39 @@ final class Cards {
     private(set) var next: String?
     /// The trimmed search text of the answer in `cards`. It is empty when `cards` is nil.
     private(set) var query = ""
+    /// The card kind filter of the answer in `cards`. It is nil when all kinds were requested.
+    private(set) var kinds: [Components.Schemas.CardKind]?
 
     private let api: any APIProtocol
     private let profile: Profile
-    /// The group ID and the trimmed search text of the last call.
-    private var last: (groupId: String, query: String)?
+    /// The group ID, trimmed search text, and card kind filter of the last call.
+    private var last: (groupId: String, query: String, kinds: [Components.Schemas.CardKind]?)?
 
     init(api: any APIProtocol, profile: Profile) {
         self.api = api
         self.profile = profile
     }
 
-    func load(query: String) async throws {
-        // After a move to another group the old cards do not show while the new group loads.
-        if profile.me?.groupId != last?.groupId {
+    func load(query: String, kinds: [Components.Schemas.CardKind]? = nil) async throws {
+        // After a move to another group or a switch of collection, old cards do not show while the new list loads.
+        if profile.me?.groupId != last?.groupId || kinds != last?.kinds {
             clear()
         }
         guard let groupId = profile.me?.groupId else { return }
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        last = (groupId, query)
-        // A reload keeps the length of the list, and a new search text starts with one page.
-        let limit = query == self.query ? max(Self.pageSize, cards?.count ?? 0) : Self.pageSize
-        let output = try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: query.isEmpty ? nil : query, limit: limit)))
-        // A later call for another group or another search text started, so this answer is old.
-        guard last?.groupId == groupId, last?.query == query else { return }
+        last = (groupId, query, kinds)
+        // A reload keeps the length of the list, and a new search text or kind filter starts with one page.
+        let limit = (query == self.query && kinds == self.kinds) ? max(Self.pageSize, cards?.count ?? 0) : Self.pageSize
+        let output = try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: query.isEmpty ? nil : query, kind: kinds, limit: limit)))
+        // A later call for another group, search text, or kind filter started, so this answer is old.
+        guard last?.groupId == groupId, last?.query == query, last?.kinds == kinds else { return }
         switch output {
         case let .ok(ok):
             let page = try ok.body.json
             cards = page.cards
             next = page.next
             self.query = query
+            self.kinds = kinds
         case .forbidden:
             try await dropGroup()
         default:
@@ -61,9 +64,10 @@ final class Cards {
     func loadMore() async throws {
         guard let after = next, let groupId = last?.groupId else { return }
         let query = self.query
-        let output = try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: query.isEmpty ? nil : query, limit: Self.pageSize, after: after)))
-        // Another call changed `next` or the search text while this call ran, so this answer is old.
-        guard next == after, self.query == query else { return }
+        let kinds = self.kinds
+        let output = try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: query.isEmpty ? nil : query, kind: kinds, limit: Self.pageSize, after: after)))
+        // Another call changed `next`, the search text, or the kind filter while this call ran, so this answer is old.
+        guard next == after, self.query == query, self.kinds == kinds else { return }
         switch output {
         case let .ok(ok):
             let page = try ok.body.json
@@ -78,13 +82,13 @@ final class Cards {
         }
     }
 
-    /// The first 5 translation cards of the group for a search text. A 200 or a thrown error keeps `cards`, `next`, `query` and `last`, so the list of Słówka does not change and an answer of a running `load` stays valid.
-    func similar(to text: String) async throws -> [Components.Schemas.Card] {
+    /// The first 5 cards of `kind` for a search text. A 200 or a thrown error keeps `cards`, `next`, `query`, `kinds` and `last`, so the list does not change and an answer of a running `load` stays valid.
+    func similar(to text: String, kind: Components.Schemas.CardKind = .translation) async throws -> [Components.Schemas.Card] {
         guard let groupId = profile.me?.groupId else { return [] }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        switch try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: text))) {
+        switch try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: text, kind: [kind]))) {
         case let .ok(ok):
-            return try Array(ok.body.json.cards.filter { $0.kind == .translation }.prefix(5))
+            return try Array(ok.body.json.cards.filter { $0.kind == kind }.prefix(5))
         case .forbidden:
             try await dropGroup()
             return []
@@ -93,7 +97,7 @@ final class Cards {
         }
     }
 
-    /// Existing translation cards matching a draft by Polish or Russian term (including alternatives) that can absorb it as a synonym.
+    /// Existing cards of the same kind matching a draft by Polish or Russian term (including alternatives) that can absorb it as a synonym.
     func synonymProposals(for fields: CardFields) async throws -> [SynonymProposal] {
         guard let groupId = profile.me?.groupId else { return [] }
         let queries = [trimmed(fields.pl), trimmed(fields.ru)].reduce(into: [String]()) { list, q in
@@ -103,7 +107,7 @@ final class Cards {
         var seen = Set<String>()
         var proposals: [SynonymProposal] = []
         for q in queries {
-            switch try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: q))) {
+            switch try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: q, kind: [fields.kind]))) {
             case let .ok(ok):
                 for card in try ok.body.json.cards where seen.insert(card.id).inserted {
                     if let proposal = fields.synonymProposal(for: card) {
@@ -127,16 +131,16 @@ final class Cards {
         case let .ok(ok):
             let updated = try ok.body.json
             // The edit is stored, so a failed reload does not report an error of the edit.
-            try? await load(query: query)
+            try? await load(query: query, kinds: kinds)
             return updated
         case .badRequest:
             throw CardError.rejected
         case .notFound:
             // Another member archived the card, so its row goes away.
-            try? await load(query: query)
+            try? await load(query: query, kinds: kinds)
             throw CardError.gone
         case .conflict:
-            try? await load(query: query)
+            try? await load(query: query, kinds: kinds)
             throw CardError.unexpected
         case .forbidden:
             try await dropGroup()
@@ -153,7 +157,7 @@ final class Cards {
         case let .created(created):
             // The card is stored. An error of this load makes the learner save again, and a second save makes a second card.
             if cards != nil {
-                try? await load(query: query)
+                try? await load(query: query, kinds: kinds)
             }
             return try created.body.json
         case .badRequest:
@@ -172,7 +176,7 @@ final class Cards {
         switch try await api.archiveCard(.init(path: .init(groupId: groupId, cardId: id))) {
         case .noContent, .notFound:
             // The card is archived, so a failed reload does not report an error of the archive.
-            try? await load(query: query)
+            try? await load(query: query, kinds: kinds)
         case .forbidden:
             try await dropGroup()
         default:
@@ -190,5 +194,6 @@ final class Cards {
         cards = nil
         next = nil
         query = ""
+        kinds = nil
     }
 }

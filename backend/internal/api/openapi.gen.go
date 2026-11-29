@@ -10,6 +10,7 @@ import (
 // Defines values for CardKind.
 const (
 	CardKindGrammar     CardKind = "grammar"
+	CardKindIdiom       CardKind = "idiom"
 	CardKindTranslation CardKind = "translation"
 )
 
@@ -17,6 +18,8 @@ const (
 func (e CardKind) Valid() bool {
 	switch e {
 	case CardKindGrammar:
+		return true
+	case CardKindIdiom:
 		return true
 	case CardKindTranslation:
 		return true
@@ -82,6 +85,24 @@ func (e DraftStatus) Valid() bool {
 	case DraftStatusQueued:
 		return true
 	case DraftStatusRunning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DraftKind.
+const (
+	DraftKindIdiom       DraftKind = "idiom"
+	DraftKindTranslation DraftKind = "translation"
+)
+
+// Valid indicates whether the value is a known member of the DraftKind enum.
+func (e DraftKind) Valid() bool {
+	switch e {
+	case DraftKindIdiom:
+		return true
+	case DraftKindTranslation:
 		return true
 	default:
 		return false
@@ -204,7 +225,7 @@ type Card struct {
 	Grammar *Grammar `json:"grammar,omitempty"`
 	Id      string   `json:"id"`
 
-	// Kind translation: a card with a Polish and a Russian side. grammar: a card with a gap sentence in examplePl, the answer in pl, the object grammar, and empty Russian texts.
+	// Kind translation: a word card with a Polish and a Russian side. idiom: a multi-word idiom or expression card with a Polish and a Russian side. grammar: a card with a gap sentence in examplePl, the answer in pl, the object grammar, and empty Russian texts.
 	Kind      CardKind `json:"kind"`
 	MeaningRu string   `json:"meaningRu"`
 	Pl        string   `json:"pl"`
@@ -228,7 +249,7 @@ type CardCreate struct {
 	// Grammar The grammar part of a grammar card. Spaces at the ends of each text are removed; then each text has the length of its field, and no control, line-break or text-direction character. The table is optional.
 	Grammar *Grammar `json:"grammar,omitempty"`
 
-	// Kind translation: a card with a Polish and a Russian side. grammar: a card with a gap sentence in examplePl, the answer in pl, the object grammar, and empty Russian texts.
+	// Kind translation: a word card with a Polish and a Russian side. idiom: a multi-word idiom or expression card with a Polish and a Russian side. grammar: a card with a gap sentence in examplePl, the answer in pl, the object grammar, and empty Russian texts.
 	Kind *CardKind `json:"kind,omitempty"`
 
 	// MeaningRu The meaning in Russian, or the empty text for a grammar card. Spaces at the ends are removed; then the meaning of a translation card has 1 to 200 characters, and no control, line-break or text-direction character.
@@ -241,7 +262,7 @@ type CardCreate struct {
 	Ru string `json:"ru"`
 }
 
-// CardKind translation: a card with a Polish and a Russian side. grammar: a card with a gap sentence in examplePl, the answer in pl, the object grammar, and empty Russian texts.
+// CardKind translation: a word card with a Polish and a Russian side. idiom: a multi-word idiom or expression card with a Polish and a Russian side. grammar: a card with a gap sentence in examplePl, the answer in pl, the object grammar, and empty Russian texts.
 type CardKind string
 
 // CardUpdate defines model for CardUpdate.
@@ -261,7 +282,7 @@ type CardUpdate struct {
 	// MeaningRu The meaning in Russian. Spaces at the ends are removed; then it has 1 to 200 characters, and no control, line-break or text-direction character.
 	MeaningRu *string `json:"meaningRu,omitempty"`
 
-	// Pl The Polish word (or reflexive verb with się, or two-word compound term). Spaces at the ends are removed; then it has 1 to 200 characters, at most 2 words, and no control, line-break or text-direction character.
+	// Pl The Polish term. Spaces at the ends are removed; then it has 1 to 200 characters and no control, line-break or text-direction character. A translation card has at most 2 words; an idiom card can have more.
 	Pl *string `json:"pl,omitempty"`
 
 	// Ru The Russian term. Spaces at the ends are removed; then it has 1 to 200 characters, and no control, line-break or text-direction character.
@@ -301,12 +322,18 @@ type DraftStatus string
 
 // DraftCreate defines model for DraftCreate.
 type DraftCreate struct {
+	// Kind translation: a single-word or two-word card. idiom: a multi-word Polish and Russian idiom or expression card.
+	Kind *DraftKind `json:"kind,omitempty"`
+
 	// MeaningRu The Russian meaning that the learner picked from choices. Spaces at the ends are removed; then it has 1 to 200 characters, and no control, line-break or text-direction character.
 	MeaningRu *string `json:"meaningRu,omitempty"`
 
-	// Text The word (or reflexive verb with się, or two-word compound term), in Polish or in Russian. Spaces at the ends are removed; then it has 1 to 200 characters, at most 2 words, and no control, line-break or text-direction character.
+	// Text The Polish or Russian text to draft. Spaces at the ends are removed; then it has 1 to 200 characters and no control, line-break or text-direction character. A translation draft has at most 2 words; an idiom draft can have more.
 	Text string `json:"text"`
 }
+
+// DraftKind translation: a single-word or two-word card. idiom: a multi-word Polish and Russian idiom or expression card.
+type DraftKind string
 
 // Error defines model for Error.
 type Error struct {
@@ -709,6 +736,9 @@ type Unauthorized = Error
 type ListCardsParams struct {
 	// Q A part of the Polish or Russian term, or one of their alternatives. Upper and lower case, the marks of the Polish letters, and ё and е are equal in the search. Without q, or with a q of spaces only, the search keeps all cards.
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// Kind Keep only cards of the named kinds. Omitted keeps all kinds.
+	Kind *[]CardKind `form:"kind,omitempty" json:"kind,omitempty"`
 
 	// Limit The largest number of cards in the answer. With limit, the answer has next when more cards follow. Without limit, the answer has all cards.
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
