@@ -237,6 +237,15 @@ let freshStored = Tokens(accessToken: "a1", refreshToken: "r1", expiresAt: start
         stored: nil
     ),
     DeleteAccountCase(
+        name: "delete account signs out when the access token is no longer authorized",
+        expiresIn: 3600,
+        steps: [FakeCognito.Step(status: 400, answer: #"{"__type":"NotAuthorizedException"}"#)],
+        targets: ["DeleteUser"],
+        outcome: .cognito(.service("NotAuthorizedException")),
+        signedIn: false,
+        stored: nil
+    ),
+    DeleteAccountCase(
         name: "delete account keeps the session on network failure",
         expiresIn: 3600,
         steps: [.offline],

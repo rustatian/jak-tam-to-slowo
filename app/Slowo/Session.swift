@@ -127,6 +127,9 @@ final class Session {
             try await cognito.deleteUser(accessToken: token)
         } catch CognitoError.service("UserNotFoundException") {
             // A previous try may have deleted the Cognito user before clearing the local tokens.
+        } catch CognitoError.service("NotAuthorizedException") {
+            signOut()
+            throw CognitoError.service("NotAuthorizedException")
         }
         signOut()
     }
