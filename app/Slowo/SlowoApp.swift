@@ -56,6 +56,7 @@ struct SignedInView: View {
     @State private var reminder: Reminder
     @State private var draft: CardDraft
     @State private var check: GrammarCheck
+    @State private var races: Races
     @State private var failed = false
     @State private var offeringConsent = false
     @State private var tab = AppTab.study
@@ -78,6 +79,7 @@ struct SignedInView: View {
         _study = State(initialValue: Study(api: api, profile: profile, reminder: reminder))
         _draft = State(initialValue: CardDraft(api: api, profile: profile))
         _check = State(initialValue: GrammarCheck(api: api, profile: profile, collection: cards))
+        _races = State(initialValue: Races(api: api, profile: profile, reminder: reminder, notifications: UNUserNotificationCenter.current()))
     }
 
     var body: some View {
@@ -99,7 +101,9 @@ struct SignedInView: View {
                     }
                 }
                 Tab("Zawody", systemImage: "flag.checkered", value: .contests) {
-                    placeholder("Zawody", systemImage: "flag.checkered")
+                    NavigationStack {
+                        RacesView(profile: profile, races: races)
+                    }
                 }
                 Tab("Grupa", systemImage: "person.3", value: .group) {
                     NavigationStack {
@@ -151,9 +155,5 @@ struct SignedInView: View {
             // After a 401 AuthMiddleware has signed out, and the sign-in screen replaces this view.
             failed = true
         }
-    }
-
-    private func placeholder(_ title: LocalizedStringKey, systemImage: String) -> some View {
-        ContentUnavailableView(title, systemImage: systemImage, description: Text("Wkrótce")).groundBackground()
     }
 }

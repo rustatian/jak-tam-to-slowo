@@ -22,5 +22,10 @@ filter:
     - /v1/groups/{groupId}/drafts/{draftId}
     - /v1/groups/{groupId}/grammar-checks
     - /v1/groups/{groupId}/grammar-checks/{checkId}
+    - /v1/groups/{groupId}/races
+    - /v1/groups/{groupId}/races/current
+    - /v1/groups/{groupId}/races/{raceId}
+    - /v1/groups/{groupId}/races/{raceId}/participants
+    - /v1/groups/{groupId}/races/{raceId}/study
     - /v1/invitations/{token}
     - /v1/invitations/{token}/acceptance
