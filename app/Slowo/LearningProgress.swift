@@ -87,7 +87,6 @@ final class LearningProgress {
         var todayDay: String?
         var todayCount: Int = 0
         var todayCorrect: Int = 0
-        var todayXP: Int = 0
         var totalReviews: Int = 0
         var goalsMetCount: Int = 0
         var allTimeBestCombo: Int = 0
@@ -104,7 +103,6 @@ final class LearningProgress {
             todayDay = try c.decodeIfPresent(String.self, forKey: .todayDay)
             todayCount = try c.decodeIfPresent(Int.self, forKey: .todayCount) ?? 0
             todayCorrect = try c.decodeIfPresent(Int.self, forKey: .todayCorrect) ?? 0
-            todayXP = try c.decodeIfPresent(Int.self, forKey: .todayXP) ?? 0
             let decodedBestStreak = try c.decodeIfPresent(Int.self, forKey: .bestStreak) ?? 0
             bestStreak = max(storedStreak, decodedBestStreak)
             let decodedReviews = try c.decodeIfPresent(Int.self, forKey: .totalReviews) ?? 0
@@ -126,7 +124,6 @@ final class LearningProgress {
     private(set) var sessionXP = 0
     private(set) var currentCombo = 0
     private(set) var bestCombo = 0
-    private(set) var lastReward: ReviewReward?
 
     init(
         defaults: UserDefaults = .standard,
@@ -161,12 +158,7 @@ final class LearningProgress {
 
     /// Updates date-sensitive counters when a new calendar day starts.
     func refreshDay() {
-        let today = dayKey(for: now())
-        if snapshot.todayDay != today {
-            snapshot.todayDay = today
-            snapshot.todayCount = 0
-            snapshot.todayCorrect = 0
-            snapshot.todayXP = 0
+        if rolloverDayIfNeeded(today: dayKey(for: now())) {
             save()
         }
     }
@@ -177,7 +169,6 @@ final class LearningProgress {
         sessionXP = 0
         currentCombo = 0
         bestCombo = 0
-        lastReward = nil
     }
 
     var totalXP: Int { snapshot.totalXP }
@@ -208,10 +199,6 @@ final class LearningProgress {
 
     var todayCorrect: Int {
         snapshot.todayDay == dayKey(for: now()) ? snapshot.todayCorrect : 0
-    }
-
-    var todayXP: Int {
-        snapshot.todayDay == dayKey(for: now()) ? snapshot.todayXP : 0
     }
 
     var goalProgress: Double {
@@ -300,12 +287,7 @@ final class LearningProgress {
     @discardableResult
     func recordReview(grade: Components.Schemas.Grade) -> ReviewReward {
         let today = dayKey(for: now())
-        if snapshot.todayDay != today {
-            snapshot.todayDay = today
-            snapshot.todayCount = 0
-            snapshot.todayCorrect = 0
-            snapshot.todayXP = 0
-        }
+        _ = rolloverDayIfNeeded(today: today)
 
         let oldLevel = levelInfo.level
         let oldTodayCount = snapshot.todayCount
@@ -345,7 +327,6 @@ final class LearningProgress {
 
         snapshot.totalXP += earnedXP
         snapshot.todayCount += 1
-        snapshot.todayXP += earnedXP
         snapshot.totalReviews += 1
         sessionCount += 1
         sessionXP += earnedXP
@@ -365,7 +346,6 @@ final class LearningProgress {
             level: newLevelInfo.level,
             rankTitle: newLevelInfo.title
         )
-        lastReward = reward
         save()
         return reward
     }
@@ -374,26 +354,21 @@ final class LearningProgress {
     @discardableResult
     func recordRaceWin(raceId: String) -> Int {
         guard !snapshot.rewardedRaceIDs.contains(raceId) else { return 0 }
-        let today = dayKey(for: now())
-        if snapshot.todayDay != today {
-            snapshot.todayDay = today
-            snapshot.todayCount = 0
-            snapshot.todayCorrect = 0
-            snapshot.todayXP = 0
-        }
+        _ = rolloverDayIfNeeded(today: dayKey(for: now()))
         snapshot.totalXP += Self.raceWinBonusXP
-        snapshot.todayXP += Self.raceWinBonusXP
         sessionXP += Self.raceWinBonusXP
         snapshot.rewardedRaceIDs.append(raceId)
-        if snapshot.rewardedRaceIDs.count > 50 {
-            snapshot.rewardedRaceIDs.removeFirst(snapshot.rewardedRaceIDs.count - 50)
-        }
         save()
         return Self.raceWinBonusXP
     }
 
-    func clearLastReward() {
-        lastReward = nil
+    @discardableResult
+    private func rolloverDayIfNeeded(today: String) -> Bool {
+        guard snapshot.todayDay != today else { return false }
+        snapshot.todayDay = today
+        snapshot.todayCount = 0
+        snapshot.todayCorrect = 0
+        return true
     }
 
     private func storageKey(for userId: String) -> String {

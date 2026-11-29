@@ -89,54 +89,32 @@ enum BackgroundMood {
     case group
     case neutral
 
-    fileprivate var topOrb: Color {
+    fileprivate var palette: (top: Color, mid: Color, bottom: Color) {
         switch self {
-        case .study: Theme.accent
-        case .words: Theme.idiom
-        case .add: Theme.grammar
-        case .races: Theme.flame
-        case .group: Theme.accent
-        case .neutral: Theme.accent
-        }
-    }
-
-    fileprivate var midOrb: Color {
-        switch self {
-        case .study: Theme.gold
-        case .words: Theme.accent
-        case .add: Theme.idiom
-        case .races: Theme.gold
-        case .group: Theme.good
-        case .neutral: Theme.idiom
-        }
-    }
-
-    fileprivate var bottomOrb: Color {
-        switch self {
-        case .study: Theme.good
-        case .words: Theme.grammar
-        case .add: Theme.gold
-        case .races: Theme.accent
-        case .group: Theme.flame
-        case .neutral: Theme.grammar
+        case .study: (Theme.accent, Theme.gold, Theme.good)
+        case .words: (Theme.idiom, Theme.accent, Theme.grammar)
+        case .add: (Theme.grammar, Theme.idiom, Theme.gold)
+        case .races: (Theme.flame, Theme.gold, Theme.accent)
+        case .group: (Theme.accent, Theme.good, Theme.flame)
+        case .neutral: (Theme.accent, Theme.idiom, Theme.grammar)
         }
     }
 
     fileprivate var glyphs: [String] {
         switch self {
-        case .study: ["Ł", "Ж", "Ą", "Ś", "Я", "Ó"]
+        case .study, .neutral: ["Ł", "Ж", "Ą", "Ś", "Я", "Ó"]
         case .words: ["Ł", "Ś", "Ź", "Я", "Ę", "Ж"]
         case .add: ["✦", "Ł", "Ж", "Ó", "★", "Ą"]
         case .races: ["★", "Ł", "Ж", "✦", "Ś", "Я"]
         case .group: ["Ł", "Ж", "Ś", "Я", "Ó", "✦"]
-        case .neutral: ["Ł", "Ж", "Ą", "Ś", "Я", "Ó"]
         }
     }
 }
 
-/// Playful ambient backdrop with soft glowing color clouds, floating Polish/Russian letter tiles, and confetti sparkles.
-struct PlayfulBackground: View {
+/// Transparent floating clouds, Polish/Russian letter tiles, and confetti sparkles layered over screen backdrops.
+struct PlayfulDecorOverlay: View {
     var mood: BackgroundMood = .study
+    var includeOrbs: Bool = true
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var floatPhase = false
@@ -182,41 +160,21 @@ struct PlayfulBackground: View {
 
     var body: some View {
         let isDark = colorScheme == .dark
-        let palette = [mood.topOrb, mood.midOrb, mood.bottomOrb]
+        let colors = mood.palette
+        let palette = [colors.top, colors.mid, colors.bottom]
         GeometryReader { proxy in
             let w = proxy.size.width
             let h = proxy.size.height
             ZStack {
-                LinearGradient(
-                    colors: [
-                        Theme.ground.mix(with: mood.topOrb, by: isDark ? 0.09 : 0.045),
-                        Theme.ground,
-                        Theme.ground.mix(with: mood.bottomOrb, by: isDark ? 0.08 : 0.04),
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
+                if includeOrbs {
+                    orb(color: colors.top, opacity: isDark ? 0.24 : 0.17, radius: w * 0.72)
+                        .position(x: w * 0.14 + (floatPhase ? 14 : -10), y: h * 0.08 + (floatPhase ? 10 : -8))
+                    orb(color: colors.mid, opacity: isDark ? 0.19 : 0.15, radius: w * 0.64)
+                        .position(x: w * 0.88 + (floatPhase ? -14 : 10), y: h * 0.40 + (floatPhase ? -12 : 10))
+                    orb(color: colors.bottom, opacity: isDark ? 0.20 : 0.15, radius: w * 0.68)
+                        .position(x: w * 0.22 + (floatPhase ? 12 : -12), y: h * 0.86 + (floatPhase ? -10 : 12))
+                }
 
-                // Soft glowing ambient color clouds.
-                orb(color: mood.topOrb, opacity: isDark ? 0.24 : 0.17, radius: w * 0.72)
-                    .position(
-                        x: w * 0.14 + (floatPhase ? 14 : -10),
-                        y: h * 0.08 + (floatPhase ? 10 : -8)
-                    )
-
-                orb(color: mood.midOrb, opacity: isDark ? 0.19 : 0.15, radius: w * 0.64)
-                    .position(
-                        x: w * 0.88 + (floatPhase ? -14 : 10),
-                        y: h * 0.40 + (floatPhase ? -12 : 10)
-                    )
-
-                orb(color: mood.bottomOrb, opacity: isDark ? 0.20 : 0.15, radius: w * 0.68)
-                    .position(
-                        x: w * 0.22 + (floatPhase ? 12 : -12),
-                        y: h * 0.86 + (floatPhase ? -10 : 12)
-                    )
-
-                // Subtle floating Polish/Russian sticker tiles around the margins.
                 ForEach(Array(Self.tileSpecs.enumerated()), id: \.offset) { index, spec in
                     let glyph = mood.glyphs[index % mood.glyphs.count]
                     let accent = palette[index % palette.count]
@@ -228,7 +186,6 @@ struct PlayfulBackground: View {
                         )
                 }
 
-                // Playful geometric confetti & 4-point sparkles.
                 ForEach(Array(Self.confettiSpecs.enumerated()), id: \.offset) { index, spec in
                     let accent = palette[spec.colorIndex % palette.count]
                     Group {
@@ -281,14 +238,35 @@ struct PlayfulBackground: View {
             .font(.system(size: size * 0.48, weight: .black, design: .rounded))
             .foregroundStyle(accent.opacity(isDark ? 0.32 : 0.26))
             .frame(width: size, height: size)
-            .background(
-                Theme.surface.opacity(isDark ? 0.28 : 0.52),
-                in: shape
-            )
-            .overlay {
-                shape.strokeBorder(accent.opacity(isDark ? 0.22 : 0.18), lineWidth: 1.5)
-            }
+            .background(Theme.surface.opacity(isDark ? 0.28 : 0.52), in: shape)
+            .overlay { shape.strokeBorder(accent.opacity(isDark ? 0.22 : 0.18), lineWidth: 1.5) }
             .shadow(color: accent.opacity(isDark ? 0.10 : 0.07), radius: 4, y: 2)
+    }
+}
+
+/// Full-screen playful ambient backdrop combining a tinted ground gradient with floating clouds, tiles, and sparkles.
+struct PlayfulBackground: View {
+    var mood: BackgroundMood = .study
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let isDark = colorScheme == .dark
+        let colors = mood.palette
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Theme.ground.mix(with: colors.top, by: isDark ? 0.09 : 0.045),
+                    Theme.ground,
+                    Theme.ground.mix(with: colors.bottom, by: isDark ? 0.08 : 0.04),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            PlayfulDecorOverlay(mood: mood)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -318,12 +296,13 @@ extension Components.Schemas.CardKind {
     }
 }
 
-/// A form with the playful ambient background behind it and the surface color behind each row.
+/// A form with an optional playful ambient background behind it and the surface color behind each row.
+/// Pass `mood: nil` when embedded inside a container that already applies `groundBackground(mood:)`.
 struct ThemedForm<Content: View>: View {
-    let mood: BackgroundMood
+    let mood: BackgroundMood?
     @ViewBuilder let content: Content
 
-    init(mood: BackgroundMood = .neutral, @ViewBuilder content: () -> Content) {
+    init(mood: BackgroundMood? = .neutral, @ViewBuilder content: () -> Content) {
         self.mood = mood
         self.content = content()
     }
@@ -333,16 +312,21 @@ struct ThemedForm<Content: View>: View {
             Group { content }.listRowBackground(Theme.surface)
         }
         .scrollContentBackground(.hidden)
-        .background { PlayfulBackground(mood: mood) }
+        .background {
+            if let mood {
+                PlayfulBackground(mood: mood)
+            }
+        }
     }
 }
 
-/// A list with the playful ambient background behind it and the surface color behind each row.
+/// A list with an optional playful ambient background behind it and the surface color behind each row.
+/// Pass `mood: nil` when embedded inside a container that already applies `groundBackground(mood:)`.
 struct ThemedList<Content: View>: View {
-    let mood: BackgroundMood
+    let mood: BackgroundMood?
     @ViewBuilder let content: Content
 
-    init(mood: BackgroundMood = .neutral, @ViewBuilder content: () -> Content) {
+    init(mood: BackgroundMood? = .neutral, @ViewBuilder content: () -> Content) {
         self.mood = mood
         self.content = content()
     }
@@ -352,44 +336,98 @@ struct ThemedList<Content: View>: View {
             Group { content }.listRowBackground(Theme.surface)
         }
         .scrollContentBackground(.hidden)
-        .background { PlayfulBackground(mood: mood) }
+        .background {
+            if let mood {
+                PlayfulBackground(mood: mood)
+            }
+        }
+    }
+}
+
+/// Specular candy top highlight shared by glossy 3D buttons and selected pills.
+private struct GlossySheen: View {
+    var height: CGFloat = 11
+    var horizontalInset: CGFloat = 14
+    var topInset: CGFloat = 5
+    var topOpacity: Double = 0.36
+
+    var body: some View {
+        VStack {
+            Capsule()
+                .fill(
+                    LinearGradient(
+                        colors: [.white.opacity(topOpacity), .white.opacity(0.04)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .frame(height: height)
+                .padding(.horizontal, horizontalInset)
+                .padding(.top, topInset)
+            Spacer(minLength: 0)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+private extension View {
+    /// Shared chunky 3D lip, press-down squish, disabled fade, and soft haptic click for all tactile buttons.
+    func tactile3D(
+        cornerRadius: CGFloat,
+        edge: CGFloat,
+        lipColor: Color,
+        pressed: Bool,
+        isEnabled: Bool,
+        shadowTint: Color? = nil,
+        hapticIntensity: Double = 0.6
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius)
+        return offset(y: pressed ? edge : 0)
+            .scaleEffect(x: pressed ? 1.016 : 1, y: pressed ? 0.968 : 1, anchor: .bottom)
+            .background {
+                shape
+                    .fill(lipColor)
+                    .offset(y: edge)
+                    .shadow(
+                        color: isEnabled ? (shadowTint?.opacity(pressed ? 0.10 : 0.28) ?? .clear) : .clear,
+                        radius: pressed ? 2 : 9,
+                        y: pressed ? 2 : 5
+                    )
+            }
+            .padding(.bottom, edge)
+            // One layer, so the label keeps its contrast on the face when the button is not active.
+            .compositingGroup()
+            .opacity(isEnabled ? 1 : 0.45)
+            .animation(.spring(response: 0.22, dampingFraction: 0.56), value: pressed)
+            .sensoryFeedback(.impact(flexibility: .soft, intensity: hapticIntensity), trigger: pressed) { _, isNowPressed in
+                isNowPressed
+            }
+            .contentShape(shape)
     }
 }
 
 /// The main action of a screen: a glossy 3D arcade face on a chunky lower lip with squishy bounce and haptic click.
 struct PrimaryButtonStyle: ButtonStyle {
     var tint: Color = Theme.accent
-    var gradient: LinearGradient? = nil
 
     func makeBody(configuration: Configuration) -> some View {
-        Face(configuration: configuration, tint: tint, gradient: gradient)
+        Face(configuration: configuration, tint: tint)
     }
 
     /// A view, because a button style cannot read `isEnabled` from the environment.
     private struct Face: View {
         let configuration: Configuration
         let tint: Color
-        let gradient: LinearGradient?
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.colorScheme) private var colorScheme
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: 18)
-            let edge: CGFloat = 6
-            let pressed = configuration.isPressed
             let isLight = colorScheme == .light
-            let faceGradient = gradient ?? LinearGradient(
+            let faceGradient = LinearGradient(
                 colors: isLight
-                    ? [
-                        tint.mix(with: .white, by: 0.08),
-                        tint.mix(with: .black, by: 0.05),
-                        tint.mix(with: .black, by: 0.14),
-                    ]
-                    : [
-                        tint.mix(with: .white, by: 0.14),
-                        tint,
-                        tint.mix(with: .black, by: 0.06),
-                    ],
+                    ? [tint.mix(with: .white, by: 0.08), tint.mix(with: .black, by: 0.05), tint.mix(with: .black, by: 0.14)]
+                    : [tint.mix(with: .white, by: 0.14), tint, tint.mix(with: .black, by: 0.06)],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -401,24 +439,7 @@ struct PrimaryButtonStyle: ButtonStyle {
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: 56)
                 .background(faceGradient, in: shape)
-                .overlay {
-                    // Glossy candy top sheen.
-                    VStack {
-                        Capsule()
-                            .fill(
-                                LinearGradient(
-                                    colors: [.white.opacity(0.36), .white.opacity(0.04)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                            .frame(height: 11)
-                            .padding(.horizontal, 14)
-                            .padding(.top, 5)
-                        Spacer(minLength: 0)
-                    }
-                    .allowsHitTesting(false)
-                }
+                .overlay { GlossySheen() }
                 .overlay {
                     shape.strokeBorder(
                         LinearGradient(
@@ -429,27 +450,15 @@ struct PrimaryButtonStyle: ButtonStyle {
                         lineWidth: 1.5
                     )
                 }
-                .offset(y: pressed ? edge : 0)
-                .scaleEffect(x: pressed ? 1.016 : 1, y: pressed ? 0.968 : 1, anchor: .bottom)
-                .background {
-                    shape
-                        .fill(tint.mix(with: .black, by: 0.34))
-                        .offset(y: edge)
-                        .shadow(
-                            color: isEnabled ? tint.opacity(pressed ? 0.10 : 0.28) : .clear,
-                            radius: pressed ? 2 : 9,
-                            y: pressed ? 2 : 5
-                        )
-                }
-                .padding(.bottom, edge)
-                // One layer, so the label keeps its contrast on the face when the button is not active.
-                .compositingGroup()
-                .opacity(isEnabled ? 1 : 0.45)
-                .animation(.spring(response: 0.22, dampingFraction: 0.56), value: pressed)
-                .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.75), trigger: pressed) { _, isNowPressed in
-                    isNowPressed
-                }
-                .contentShape(shape)
+                .tactile3D(
+                    cornerRadius: 18,
+                    edge: 6,
+                    lipColor: tint.mix(with: .black, by: 0.34),
+                    pressed: configuration.isPressed,
+                    isEnabled: isEnabled,
+                    shadowTint: tint,
+                    hapticIntensity: 0.75
+                )
         }
     }
 }
@@ -471,10 +480,6 @@ struct SecondaryButtonStyle: ButtonStyle {
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: 16)
-            let edge: CGFloat = 4
-            let pressed = configuration.isPressed
-            let border = tint.opacity(0.45)
-            let lip = tint.mix(with: Theme.line, by: 0.42).mix(with: .black, by: 0.14)
             configuration.label
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(tint)
@@ -489,24 +494,15 @@ struct SecondaryButtonStyle: ButtonStyle {
                     ),
                     in: shape
                 )
-                .overlay {
-                    shape.strokeBorder(border, lineWidth: 2)
-                }
-                .offset(y: pressed ? edge : 0)
-                .scaleEffect(x: pressed ? 1.012 : 1, y: pressed ? 0.975 : 1, anchor: .bottom)
-                .background {
-                    shape
-                        .fill(lip)
-                        .offset(y: edge)
-                }
-                .padding(.bottom, edge)
-                .compositingGroup()
-                .opacity(isEnabled ? 1 : 0.45)
-                .animation(.spring(response: 0.22, dampingFraction: 0.58), value: pressed)
-                .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.55), trigger: pressed) { _, isNowPressed in
-                    isNowPressed
-                }
-                .contentShape(shape)
+                .overlay { shape.strokeBorder(tint.opacity(0.45), lineWidth: 2) }
+                .tactile3D(
+                    cornerRadius: 16,
+                    edge: 4,
+                    lipColor: tint.mix(with: Theme.line, by: 0.42).mix(with: .black, by: 0.14),
+                    pressed: configuration.isPressed,
+                    isEnabled: isEnabled,
+                    hapticIntensity: 0.55
+                )
         }
     }
 }
@@ -539,8 +535,6 @@ struct TactilePillButtonStyle: ButtonStyle {
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: cornerRadius)
-            let edge: CGFloat = 3
-            let pressed = configuration.isPressed
             let isLight = colorScheme == .light
             configuration.label
                 .font(.subheadline.weight(.bold))
@@ -552,39 +546,21 @@ struct TactilePillButtonStyle: ButtonStyle {
                 .background(faceFill(isLight: isLight), in: shape)
                 .overlay {
                     if isSelected {
-                        VStack {
-                            Capsule()
-                                .fill(.white.opacity(0.30))
-                                .frame(height: 6)
-                                .padding(.horizontal, 10)
-                                .padding(.top, 3)
-                            Spacer(minLength: 0)
-                        }
-                        .allowsHitTesting(false)
+                        GlossySheen(height: 6, horizontalInset: 10, topInset: 3, topOpacity: 0.30)
                     }
                 }
                 .overlay {
-                    shape.strokeBorder(
-                        isSelected ? .white.opacity(0.28) : Theme.line,
-                        lineWidth: 1.5
-                    )
+                    shape.strokeBorder(isSelected ? .white.opacity(0.28) : Theme.line, lineWidth: 1.5)
                 }
-                .offset(y: pressed ? edge : 0)
-                .scaleEffect(x: pressed ? 1.02 : 1, y: pressed ? 0.96 : 1, anchor: .bottom)
-                .background {
-                    shape
-                        .fill(isSelected ? tint.mix(with: .black, by: 0.34) : Theme.line.mix(with: .black, by: 0.18))
-                        .offset(y: edge)
-                }
-                .padding(.bottom, edge)
-                .compositingGroup()
-                .opacity(isEnabled ? 1 : 0.45)
-                .animation(.spring(response: 0.2, dampingFraction: 0.56), value: pressed)
+                .tactile3D(
+                    cornerRadius: cornerRadius,
+                    edge: 3,
+                    lipColor: isSelected ? tint.mix(with: .black, by: 0.34) : Theme.line.mix(with: .black, by: 0.18),
+                    pressed: configuration.isPressed,
+                    isEnabled: isEnabled,
+                    hapticIntensity: 0.55
+                )
                 .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isSelected)
-                .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.55), trigger: pressed) { _, isNowPressed in
-                    isNowPressed
-                }
-                .contentShape(shape)
         }
 
         private func faceFill(isLight: Bool) -> LinearGradient {
@@ -604,6 +580,32 @@ struct TactilePillButtonStyle: ButtonStyle {
                 )
             }
         }
+    }
+}
+
+/// Reusable animated horizontal capsule progress bar used for XP and race scores.
+struct CapsuleProgressBar: View {
+    let progress: Double
+    var gradient: LinearGradient = Theme.goldGradient
+    var height: CGFloat = 7
+    var minFillWidth: CGFloat = 6
+    var hideWhenZero: Bool = false
+
+    var body: some View {
+        let clamped = min(1, max(0, progress))
+        GeometryReader { proxy in
+            let width = hideWhenZero && clamped <= 0 ? 0 : max(minFillWidth, proxy.size.width * clamped)
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.line.opacity(0.68))
+                if width > 0 {
+                    Capsule()
+                        .fill(gradient)
+                        .frame(width: width)
+                        .animation(.spring(duration: 0.45, bounce: 0.2), value: clamped)
+                }
+            }
+        }
+        .frame(height: height)
     }
 }
 
@@ -755,17 +757,10 @@ struct CelebrationBurstView: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .onChange(of: trigger) { _, newValue in
+        .onChange(of: trigger, initial: true) { _, newValue in
             guard newValue > 0, !reduceMotion else { return }
             animating = false
             withAnimation(.easeOut(duration: 0.85)) {
-                animating = true
-            }
-        }
-        .onAppear {
-            guard trigger > 0, !reduceMotion else { return }
-            animating = false
-            withAnimation(.easeOut(duration: 0.9)) {
                 animating = true
             }
         }
@@ -930,8 +925,8 @@ extension View {
     }
 
     /// For a button that is the only row of its section: the primary style, with no row background and no row insets.
-    func primaryButtonRow(tint: Color = Theme.accent, gradient: LinearGradient? = nil) -> some View {
-        buttonStyle(PrimaryButtonStyle(tint: tint, gradient: gradient))
+    func primaryButtonRow(tint: Color = Theme.accent) -> some View {
+        buttonStyle(PrimaryButtonStyle(tint: tint))
             .padding(.vertical, 2)
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)

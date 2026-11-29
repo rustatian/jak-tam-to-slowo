@@ -122,8 +122,7 @@ struct SignInView: View {
             )
             .background(.background)
 
-            PlayfulBackground(mood: .study)
-                .opacity(0.65)
+            PlayfulDecorOverlay(mood: .study, includeOrbs: false)
         }
         .ignoresSafeArea()
     }

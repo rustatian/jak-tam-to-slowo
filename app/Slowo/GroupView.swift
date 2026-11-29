@@ -23,7 +23,7 @@ struct GroupView: View {
         if profile.me?.groupId == nil {
             CreateGroupView(membership: membership)
         } else if let group = membership.group {
-            ThemedList(mood: .group) {
+            ThemedList(mood: nil) {
                 Section {
                     HeroBannerCard(
                         systemImage: "person.3.fill",
@@ -151,7 +151,7 @@ private struct CreateGroupView: View {
     @State private var error: String?
 
     var body: some View {
-        ThemedForm(mood: .group) {
+        ThemedForm(mood: nil) {
             Section {
                 TextField("Nazwa grupy", text: $name)
                     .textInputAutocapitalization(.words)

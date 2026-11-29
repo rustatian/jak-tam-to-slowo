@@ -153,7 +153,7 @@ struct AddView: View {
     }
 
     private var form: some View {
-        ThemedForm(mood: .add) {
+        ThemedForm(mood: nil) {
             Section {
                 HStack(spacing: 8) {
                     ForEach(Mode.allCases, id: \.self) { option in
