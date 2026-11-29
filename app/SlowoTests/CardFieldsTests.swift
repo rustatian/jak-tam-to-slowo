@@ -86,6 +86,10 @@ let validCases: [CardValidCase] = [
     CardValidCase(name: "a term with an inner line break is refused", change: { $0.pl = "Dom\nKot" }, valid: false),
     CardValidCase(name: "a term with a control character is refused", change: { $0.ru = "Дом\u{0007}" }, valid: false),
     CardValidCase(name: "a term with a bidi override is refused", change: { $0.meaningRu = "дом\u{202E}" }, valid: false),
+    CardValidCase(name: "a two-word Polish reflexive verb passes", change: { $0.pl = "Angażować się" }, valid: true),
+    CardValidCase(name: "a two-word compound term passes", change: { $0.pl = "Kwas foliowy" }, valid: true),
+    CardValidCase(name: "a three-word Polish phrase is refused", change: { $0.pl = "Nie podejmuję się" }, valid: false),
+    CardValidCase(name: "a multi-word Russian translation passes", change: { $0.ru = "Контрольная на листочке" }, valid: true),
 ]
 
 @Test(arguments: validCases)
@@ -169,4 +173,109 @@ func cardFieldsCreate(_ c: CardCreateCase) {
     c.change(&fields)
 
     #expect(fields.create == c.create)
+}
+
+struct FitsWordCase: Sendable, CustomTestStringConvertible {
+    let name: String
+    let text: String
+    let valid: Bool
+
+    var testDescription: String { name }
+}
+
+let fitsWordCases: [FitsWordCase] = [
+    FitsWordCase(name: "a single word passes", text: "Sztama", valid: true),
+    FitsWordCase(name: "a Polish reflexive verb passes", text: "  Angażować się  ", valid: true),
+    FitsWordCase(name: "a two-word compound term passes", text: "Kwas foliowy", valid: true),
+    FitsWordCase(name: "two words with extra inner space pass", text: "Kwas   foliowy", valid: true),
+    FitsWordCase(name: "three words are refused", text: "Nie podejmuję się", valid: false),
+    FitsWordCase(name: "an idiom is refused", text: "Być w czarnej dupie", valid: false),
+    FitsWordCase(name: "a blank text is refused", text: "   ", valid: false),
+    FitsWordCase(name: "201 letters are refused", text: String(repeating: "ż", count: 201), valid: false),
+]
+
+@Test(arguments: fitsWordCases)
+func fitsWordRule(_ c: FitsWordCase) {
+    #expect(fitsWord(c.text, 200) == c.valid)
+}
+
+struct SynonymProposalCase: Sendable, CustomTestStringConvertible {
+    let name: String
+    let draft: CardFields
+    let existing: Components.Schemas.Card
+    let want: SynonymProposal.Outcome?
+
+    var testDescription: String { name }
+}
+
+let fullAlternativesCard = Components.Schemas.Card(
+    id: "c-full", kind: .translation, pl: "Dom", ru: "Дом", examplePl: "To jest dom.", exampleRu: "Это дом.", meaningRu: "здание",
+    alternativesPl: ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8"], alternativesRu: []
+)
+
+let synExistingCard = Components.Schemas.Card(
+    id: "c-syn", kind: .translation, pl: "Bierny", ru: "Пассивный", examplePl: "On jest bierny.", exampleRu: "Он пассивен.", meaningRu: "пассивный",
+    alternativesPl: ["Obojętny"], alternativesRu: ["Бездеятельный"]
+)
+
+let synonymProposalCases: [SynonymProposalCase] = [
+    SynonymProposalCase(
+        name: "same Russian translation proposes adding Polish synonym",
+        draft: CardFields(.init(pl: "Pasywny", ru: "Пассивный", examplePl: "p", exampleRu: "r", meaningRu: "m")),
+        existing: synExistingCard,
+        want: .add(pl: ["Pasywny"], ru: [], update: .init(alternativesPl: ["Obojętny", "Pasywny"]))
+    ),
+    SynonymProposalCase(
+        name: "same Polish word with new Russian meaning proposes adding Russian synonym",
+        draft: CardFields(.init(pl: "bierny", ru: "Инертный", examplePl: "p", exampleRu: "r", meaningRu: "m")),
+        existing: synExistingCard,
+        want: .add(pl: [], ru: ["Инертный"], update: .init(alternativesRu: ["Бездеятельный", "Инертный"]))
+    ),
+    SynonymProposalCase(
+        name: "matching Polish alternative without diacritics adds missing Russian term",
+        draft: CardFields(.init(pl: "Obojetny", ru: "Равнодушный", examplePl: "p", exampleRu: "r", meaningRu: "m")),
+        existing: synExistingCard,
+        want: .add(pl: [], ru: ["Равнодушный"], update: .init(alternativesRu: ["Бездеятельный", "Равнодушный"]))
+    ),
+    SynonymProposalCase(
+        name: "draft alternative matching existing pl adds both new primary terms",
+        draft: CardFields(.init(pl: "Apatyczny", ru: "Апатичный", examplePl: "p", exampleRu: "r", meaningRu: "m", alternativesPl: ["Bierny"])),
+        existing: synExistingCard,
+        want: .add(pl: ["Apatyczny"], ru: ["Апатичный"], update: .init(alternativesPl: ["Obojętny", "Apatyczny"], alternativesRu: ["Бездеятельный", "Апатичный"]))
+    ),
+    SynonymProposalCase(
+        name: "exact duplicate reports already present",
+        draft: CardFields(.init(pl: "Bierny", ru: "Пассивный", examplePl: "p", exampleRu: "r", meaningRu: "m")),
+        existing: synExistingCard,
+        want: .alreadyPresent
+    ),
+    SynonymProposalCase(
+        name: "ё and е count as already present",
+        draft: CardFields(.init(pl: "Jeż", ru: "Еж", examplePl: "p", exampleRu: "r", meaningRu: "m")),
+        existing: .init(id: "c-jez", kind: .translation, pl: "Jeż", ru: "Ёж", examplePl: "p", exampleRu: "r", meaningRu: "m", alternativesPl: [], alternativesRu: []),
+        want: .alreadyPresent
+    ),
+    SynonymProposalCase(
+        name: "8 existing alternatives on the target side reports full",
+        draft: CardFields(.init(pl: "Chata", ru: "Дом", examplePl: "p", exampleRu: "r", meaningRu: "m")),
+        existing: fullAlternativesCard,
+        want: .full
+    ),
+    SynonymProposalCase(
+        name: "a grammar card gives no proposal",
+        draft: CardFields(dom),
+        existing: rule,
+        want: nil
+    ),
+    SynonymProposalCase(
+        name: "an unrelated card gives no proposal",
+        draft: CardFields(cebula),
+        existing: dom,
+        want: nil
+    ),
+]
+
+@Test(arguments: synonymProposalCases)
+func synonymProposalRule(_ c: SynonymProposalCase) {
+    #expect(c.draft.synonymProposal(for: c.existing)?.outcome == c.want)
 }

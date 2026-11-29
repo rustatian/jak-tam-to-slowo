@@ -93,12 +93,42 @@ final class Cards {
         }
     }
 
-    func update(_ id: String, _ change: Components.Schemas.CardUpdate) async throws {
+    /// Existing translation cards matching a draft by Polish or Russian term (including alternatives) that can absorb it as a synonym.
+    func synonymProposals(for fields: CardFields) async throws -> [SynonymProposal] {
+        guard let groupId = profile.me?.groupId else { return [] }
+        let queries = [trimmed(fields.pl), trimmed(fields.ru)].reduce(into: [String]()) { list, q in
+            guard !q.isEmpty, !list.contains(where: { searchKey($0) == searchKey(q) }) else { return }
+            list.append(q)
+        }
+        var seen = Set<String>()
+        var proposals: [SynonymProposal] = []
+        for q in queries {
+            switch try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: q))) {
+            case let .ok(ok):
+                for card in try ok.body.json.cards where seen.insert(card.id).inserted {
+                    if let proposal = fields.synonymProposal(for: card) {
+                        proposals.append(proposal)
+                    }
+                }
+            case .forbidden:
+                try await dropGroup()
+                return []
+            default:
+                throw CardError.unexpected
+            }
+        }
+        return Array(proposals.prefix(5))
+    }
+
+    @discardableResult
+    func update(_ id: String, _ change: Components.Schemas.CardUpdate) async throws -> Components.Schemas.Card? {
         guard let groupId = profile.me?.groupId else { throw CardError.unexpected }
         switch try await api.updateCard(.init(path: .init(groupId: groupId, cardId: id), body: .json(change))) {
-        case .ok:
+        case let .ok(ok):
+            let updated = try ok.body.json
             // The edit is stored, so a failed reload does not report an error of the edit.
             try? await load(query: query)
+            return updated
         case .badRequest:
             throw CardError.rejected
         case .notFound:
@@ -110,6 +140,7 @@ final class Cards {
             throw CardError.unexpected
         case .forbidden:
             try await dropGroup()
+            return nil
         default:
             throw CardError.unexpected
         }

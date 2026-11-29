@@ -14,6 +14,7 @@ import (
 
 const (
 	plRule        = `{"message":"pl must have 1 to 200 characters"}`
+	plWordRule    = `{"message":"pl must have at most 2 words"}`
 	ruRule        = `{"message":"ru must have 1 to 200 characters"}`
 	examplePlRule = `{"message":"examplePl must have 1 to 500 characters"}`
 	exampleRuRule = `{"message":"exampleRu must have 1 to 500 characters"}`
@@ -188,6 +189,19 @@ func TestCreateCard(t *testing.T) {
 		{name: "a pl with a right-to-left override is rejected", sub: subOla, group: "rodzina",
 			body:       `{"pl":"dom\u202emod","ru":"дом","examplePl":"To jest dom.","exampleRu":"Это дом.","meaningRu":"здание"}`,
 			wantStatus: 400, wantBody: plRule},
+		{name: "a two-word Polish reflexive verb passes", sub: subOla, group: "rodzina",
+			body:       `{"pl":"Angażować się","ru":"Вовлекаться","examplePl":"Angażuję się w projekt.","exampleRu":"Я вовлекаюсь в проект.","meaningRu":"активно участвовать"}`,
+			wantStatus: 201, want: with(func(c *Card) {
+				c.Pl, c.Ru, c.ExamplePl, c.ExampleRu, c.MeaningRu = "Angażować się", "Вовлекаться", "Angażuję się w projekt.", "Я вовлекаюсь в проект.", "активно участвовать"
+			})},
+		{name: "a three-word Polish phrase is rejected", sub: subOla, group: "rodzina",
+			body:       `{"pl":"Nie podejmuję się","ru":"Я не берусь","examplePl":"Nie podejmuję się tego.","exampleRu":"Я за это не берусь.","meaningRu":"отказываться браться"}`,
+			wantStatus: 400, wantBody: plWordRule},
+		{name: "a multi-word Russian translation passes", sub: subOla, group: "rodzina",
+			body:       `{"pl":"Kartkówka","ru":"Контрольная на листочке","examplePl":"Jutro mamy kartkówkę.","exampleRu":"Завтра у нас контрольная на листочке.","meaningRu":"короткая письменная работа"}`,
+			wantStatus: 201, want: with(func(c *Card) {
+				c.Pl, c.Ru, c.ExamplePl, c.ExampleRu, c.MeaningRu = "Kartkówka", "Контрольная на листочке", "Jutro mamy kartkówkę.", "Завтра у нас контрольная на листочке.", "короткая письменная работа"
+			})},
 		{name: "a blank ru is rejected", sub: subOla, group: "rodzina",
 			body:       `{"pl":"dom","ru":"   ","examplePl":"To jest dom.","exampleRu":"Это дом.","meaningRu":"здание"}`,
 			wantStatus: 400, wantBody: ruRule},
@@ -465,16 +479,18 @@ func TestSearchCards(t *testing.T) {
 	}{
 		{name: "an empty q lists all cards", sub: subOla, query: "q=", wantStatus: 200, wantPl: all},
 		{name: "a q of spaces lists all cards", sub: subOla, query: "q=%20%20", wantStatus: 200, wantPl: all},
-		{name: "a query without Polish marks", sub: subOla, query: "q=wieczor", wantStatus: 200, wantPl: []string{"wieczór", "wieczorek", "dobry wieczór"}},
+		{name: "a query without Polish marks", sub: subOla, query: "q=wieczor", wantStatus: 200, wantPl: []string{"wieczór", "wieczorek", "dobry wieczór", "zmierzch"}},
 		// WIECZÓR
 		{name: "a query with Polish marks and upper case", sub: subAdam, query: "q=WIECZ%C3%93R", wantStatus: 200,
-			wantPl: []string{"wieczór", "wieczorek", "dobry wieczór"}},
+			wantPl: []string{"wieczór", "wieczorek", "dobry wieczór", "zmierzch"}},
 		// вечер
-		{name: "a Russian query", sub: subOla, query: "q=%D0%B2%D0%B5%D1%87%D0%B5%D1%80", wantStatus: 200, wantPl: []string{"wieczór", "wieczorek", "dobry wieczór"}},
+		{name: "a Russian query", sub: subOla, query: "q=%D0%B2%D0%B5%D1%87%D0%B5%D1%80", wantStatus: 200, wantPl: []string{"wieczór", "wieczorek", "dobry wieczór", "zmierzch"}},
 		// еж
 		{name: "ё and е are equal", sub: subOla, query: "q=%D0%B5%D0%B6", wantStatus: 200, wantPl: []string{"jeż"}},
 		{name: "cards of one rank are in the order of pl, not of the key", sub: subOla, query: "q=czor", wantStatus: 200,
-			wantPl: []string{"dobry wieczór", "wieczorek", "wieczór"}},
+			wantPl: []string{"dobry wieczór", "wieczorek", "wieczór", "zmierzch"}},
+		{name: "a query matching a prefix of an alternative ranks after primary matches", sub: subOla, query: "q=wieczo", wantStatus: 200,
+			wantPl: []string{"wieczorek", "wieczór", "dobry wieczór", "zmierzch"}},
 		// The ru of "to jest ok" is equal to the query, and "oko" starts with it.
 		{name: "the better rank of the two terms counts", sub: subOla, query: "q=ok", wantStatus: 200, wantPl: []string{"to jest ok", "oko"}},
 		{name: "a grammar card is found by its answer", sub: subOla, query: "q=psy", wantStatus: 200, wantPl: []string{"psy"}},
@@ -668,6 +684,8 @@ func TestPatchCard(t *testing.T) {
 			})},
 		{name: "201 letters in pl are rejected", sub: subOla, group: "rodzina", card: cardK1.Id, body: `{"pl":"` + strings.Repeat("ż", 201) + `"}`,
 			wantStatus: 400, wantBody: plRule},
+		{name: "a three-word Polish phrase is rejected", sub: subOla, group: "rodzina", card: cardK1.Id, body: `{"pl":"Nie podejmuję się"}`,
+			wantStatus: 400, wantBody: plWordRule},
 		{name: "a blank ru is rejected", sub: subOla, group: "rodzina", card: cardK1.Id, body: `{"ru":"   "}`, wantStatus: 400, wantBody: ruRule},
 		{name: "501 letters in examplePl are rejected", sub: subOla, group: "rodzina", card: cardK1.Id, body: `{"examplePl":"` + strings.Repeat("ż", 501) + `"}`,
 			wantStatus: 400, wantBody: examplePlRule},

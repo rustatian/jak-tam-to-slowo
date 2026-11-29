@@ -268,7 +268,7 @@ paths:
       parameters:
         - name: q
           in: query
-          description: A part of the Polish or the Russian term. Upper and lower case, the marks of the Polish letters, and ё and е are equal in the search. Without q, or with a q of spaces only, the search keeps all cards.
+          description: A part of the Polish or Russian term, or one of their alternatives. Upper and lower case, the marks of the Polish letters, and ё and е are equal in the search. Without q, or with a q of spaces only, the search keeps all cards.
           schema:
             type: string
             maxLength: 200
@@ -285,7 +285,7 @@ paths:
             type: string
       responses:
         "200":
-          description: "The cards of the group that are not archived, in the Polish order of pl, then by ID. With q: the cards whose Polish or Russian term contains q. First the cards with a term that is equal to q, then the cards with a term that starts with q, then the others. The search and the order cover all cards of the group, and limit cuts the page after them."
+          description: "The cards of the group that are not archived, in the Polish order of pl, then by ID. With q: the cards whose Polish term, Russian term, or alternative contains q. First primary-term matches (equal, prefix, substring), then alternative matches (equal, prefix, substring). The search and the order cover all cards of the group, and limit cuts the page after them."
           content:
             application/json:
               schema:
@@ -859,7 +859,7 @@ components:
           type: string
           minLength: 1
           maxLength: 200
-          description: "The Polish term, or the answer of a grammar card: the words that fill the gap. Spaces at the ends are removed; then it has 1 to 200 characters, and no control, line-break or text-direction character."
+          description: "The Polish word (or reflexive verb with się, or two-word compound term), or the answer of a grammar card: the words that fill the gap. Spaces at the ends are removed; then it has 1 to 200 characters, at most 2 words for a translation card, and no control, line-break or text-direction character."
         ru:
           type: string
           maxLength: 200
@@ -915,7 +915,7 @@ components:
           type: string
           minLength: 1
           maxLength: 200
-          description: The Polish term. Spaces at the ends are removed; then it has 1 to 200 characters, and no control, line-break or text-direction character.
+          description: The Polish word (or reflexive verb with się, or two-word compound term). Spaces at the ends are removed; then it has 1 to 200 characters, at most 2 words, and no control, line-break or text-direction character.
         ru:
           type: string
           minLength: 1
@@ -1159,7 +1159,7 @@ components:
           type: string
           minLength: 1
           maxLength: 200
-          description: The word or the phrase, in Polish or in Russian. Spaces at the ends are removed; then it has 1 to 200 characters, and no control, line-break or text-direction character.
+          description: The word (or reflexive verb with się, or two-word compound term), in Polish or in Russian. Spaces at the ends are removed; then it has 1 to 200 characters, at most 2 words, and no control, line-break or text-direction character.
         meaningRu:
           type: string
           minLength: 1

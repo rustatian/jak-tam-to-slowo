@@ -31,6 +31,7 @@ const (
 
 func TestCreateDraft(t *testing.T) {
 	const textRule = `{"message":"text must have 1 to 200 characters"}`
+	const textWordRule = `{"message":"text must have at most 2 words"}`
 	tests := []struct {
 		name       string
 		sub        string
@@ -41,6 +42,8 @@ func TestCreateDraft(t *testing.T) {
 		wantInput  string // the JSON object of the stored queued job; empty when no job is stored
 	}{
 		{name: "creates a queued job with the trimmed input", sub: subOla, body: `{"text":"  słowo  "}`, wantStatus: 202, wantInput: `{"text":"słowo"}`},
+		{name: "a two-word reflexive verb passes", sub: subOla, body: `{"text":"  angażować się  "}`, wantStatus: 202, wantInput: `{"text":"angażować się"}`},
+		{name: "a two-word compound term passes", sub: subOla, body: `{"text":"kwas foliowy"}`, wantStatus: 202, wantInput: `{"text":"kwas foliowy"}`},
 		{name: "stores the picked meaning", sub: subOla, body: `{"text":"лук","meaningRu":"  овощ  "}`, wantStatus: 202, wantInput: `{"text":"лук","meaningRu":"овощ"}`},
 		{name: "a null meaningRu is no meaning", sub: subOla, body: `{"text":"лук","meaningRu":null}`, wantStatus: 202, wantInput: `{"text":"лук"}`},
 		{name: "200 letters in text pass", sub: subOla, body: `{"text":"` + strings.Repeat("ż", 200) + `"}`,
@@ -52,6 +55,7 @@ func TestCreateDraft(t *testing.T) {
 		{name: "a body without text is rejected", sub: subOla, body: `{}`, wantStatus: 400, wantBody: textRule},
 		{name: "a blank text is rejected", sub: subOla, body: `{"text":"   "}`, wantStatus: 400, wantBody: textRule},
 		{name: "a text with a line break is rejected", sub: subOla, body: `{"text":"dom\nkot"}`, wantStatus: 400, wantBody: textRule},
+		{name: "three words in text are rejected", sub: subOla, body: `{"text":"nie podejmuję się"}`, wantStatus: 400, wantBody: textWordRule},
 		{name: "201 letters in meaningRu are rejected", sub: subOla, body: `{"text":"лук","meaningRu":"` + strings.Repeat("я", 201) + `"}`,
 			wantStatus: 400, wantBody: meaningRuRule},
 		{name: "an empty meaningRu is rejected", sub: subOla, body: `{"text":"лук","meaningRu":""}`, wantStatus: 400, wantBody: meaningRuRule},
@@ -420,6 +424,8 @@ func TestDraftOutcomeCause(t *testing.T) {
 		{name: "a missing card field", answer: draft(`,"alternativesRu":[]`, ""), wantFail: DraftErrorInvalid, wantCause: "a card field is missing"},
 		{name: "a meaning of 201 letters", answer: draft(`"meaningRu":"Единица речи"`, `"meaningRu":"`+strings.Repeat("я", 201)+`"`), wantFail: DraftErrorInvalid,
 			wantCause: "meaningRu must have 1 to 200 characters"},
+		{name: "a three-word pl", answer: draft(`"pl":"Słowo"`, `"pl":"Nie podejmuję się"`), wantFail: DraftErrorInvalid,
+			wantCause: "pl must have at most 2 words"},
 		{name: "9 alternatives", answer: draft(`["Wyraz"]`, `["w1","w2","w3","w4","w5","w6","w7","w8","w9"]`), wantFail: DraftErrorInvalid,
 			wantCause: "alternativesPl must have at most 8 terms of 1 to 200 characters"},
 		{name: "9 choices", answer: choices(`["м1","м2","м3","м4","м5","м6","м7","м8","м9"]`), wantFail: DraftErrorInvalid,

@@ -39,7 +39,7 @@ struct AddView: View {
     private var waiting: Bool { draft.step == .waiting }
 
     /// The condition of the button and of the Return key. The field shows also without the AI consent.
-    private var canRequest: Bool { profile.me?.aiConsentAt != nil && fits(text, 200) && !waiting }
+    private var canRequest: Bool { profile.me?.aiConsentAt != nil && fitsWord(text, 200) && !waiting }
 
     /// The grammar text as `GrammarCheck` sends it: line breaks become spaces.
     private var normalizedGrammarText: String {
@@ -135,15 +135,15 @@ struct AddView: View {
 
     @ViewBuilder private var wordSections: some View {
         Section {
-            TextField("Słowo lub wyrażenie", text: $text)
+            TextField("Słowo", text: $text)
                 // The keyboard applies a pending correction when a card form opens, and that changes the text and its similar cards.
                 .autocorrectionDisabled()
                 .disabled(waiting)
                 .onSubmit { if canRequest { request() } }
         } header: {
-            Text("Słowo lub wyrażenie")
+            Text("Słowo")
         } footer: {
-            Text("Wpisz słowo po polsku albo po rosyjsku.")
+            Text("Wpisz słowo po polsku albo po rosyjsku. Dozwolone są też czasowniki z „się” i krótkie terminy dwuwyrazowe.")
         }
         Section {
             if profile.me?.aiConsentAt == nil {
