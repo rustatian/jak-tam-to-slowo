@@ -723,6 +723,111 @@ func createResult(_ c: CreateResultCase) async throws {
     #expect(try await cards.create(CardFields(dom).create) == c.result)
 }
 
+struct UpdateResultCase: Sendable, CustomTestStringConvertible {
+    let name: String
+    let answers: FakeAPI.Answers
+    let result: Components.Schemas.Card?
+
+    var testDescription: String { name }
+}
+
+let updateResultCases: [UpdateResultCase] = [
+    UpdateResultCase(
+        name: "the updated card is the result",
+        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], updateCard: [.ok(.init(body: .json(dom)))]),
+        result: dom
+    ),
+    UpdateResultCase(
+        name: "a removal from the group gives no card",
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(alone)))],
+            updateCard: [.forbidden(.init(body: .json(.init(message: "not a member of this group"))))]
+        ),
+        result: nil
+    ),
+]
+
+@MainActor
+@Test(arguments: updateResultCases)
+func updateResult(_ c: UpdateResultCase) async throws {
+    let api = FakeAPI(c.answers)
+    let profile = Profile(api: api)
+    try await profile.load()
+    let cards = Cards(api: api, profile: profile)
+
+    #expect(try await cards.update("c2", .init(alternativesPl: ["Domek", "Chata"])) == c.result)
+}
+
+struct SynonymProposalsCase: Sendable, CustomTestStringConvertible {
+    let name: String
+    let answers: FakeAPI.Answers
+    let fields: CardFields
+    let calls: [String]
+    let inputs: [String]
+    let result: [SynonymProposal]
+
+    var testDescription: String { name }
+}
+
+let synonymProposalsCases: [SynonymProposalsCase] = [
+    SynonymProposalsCase(
+        name: "queries both pl and ru, deduplicates matches, and skips grammar or unrelated prefix hits",
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            listCards: [
+                .ok(.init(body: .json(.init(cards: [rule, zamek])))),
+                .ok(.init(body: .json(.init(cards: [dom, cebula])))),
+            ]
+        ),
+        fields: CardFields(.init(pl: "Chata", ru: "Дом", examplePl: "p", exampleRu: "r", meaningRu: "m")),
+        calls: ["getMe", "listCards", "listCards"],
+        inputs: ["listCards g1 Chata", "listCards g1 Дом"],
+        result: [
+            SynonymProposal(card: dom, outcome: .add(pl: ["Chata"], ru: [], update: .init(alternativesPl: ["Domek", "Chata"]))),
+        ]
+    ),
+    SynonymProposalsCase(
+        name: "a duplicate returned by both pl and ru searches appears once",
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            listCards: [
+                .ok(.init(body: .json(.init(cards: [dom])))),
+                .ok(.init(body: .json(.init(cards: [dom])))),
+            ]
+        ),
+        fields: CardFields(dom),
+        calls: ["getMe", "listCards", "listCards"],
+        inputs: ["listCards g1 Dom", "listCards g1 Дом"],
+        result: [SynonymProposal(card: dom, outcome: .alreadyPresent)]
+    ),
+    SynonymProposalsCase(
+        name: "a forbidden search drops the group and returns no proposals",
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(alone)))],
+            listCards: [.forbidden(.init(body: .json(.init(message: "not a member of this group"))))]
+        ),
+        fields: CardFields(dom),
+        calls: ["getMe", "listCards", "getMe"],
+        inputs: ["listCards g1 Dom"],
+        result: []
+    ),
+]
+
+@MainActor
+@Test(arguments: synonymProposalsCases)
+func synonymProposals(_ c: SynonymProposalsCase) async throws {
+    let api = FakeAPI(c.answers)
+    let profile = Profile(api: api)
+    try await profile.load()
+    let cards = Cards(api: api, profile: profile)
+
+    let got = try await cards.synonymProposals(for: c.fields)
+
+    #expect(got == c.result)
+    #expect(api.calls == c.calls)
+    #expect(api.inputs == c.inputs)
+}
+
 struct DroppedAnswerCase: Sendable, CustomTestStringConvertible {
     let name: String
     let first: String

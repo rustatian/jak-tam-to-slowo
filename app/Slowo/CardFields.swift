@@ -31,10 +31,10 @@ struct CardFields: Hashable {
         alternativesRu = (draft.alternativesRu ?? []).joined(separator: "\n")
     }
 
-    /// The text rules of the server: `pl`, `ru` and `meaningRu` have 1 to 200 code points after the trim,
+    /// The text rules of the server: `pl` has 1 to 200 code points and at most 2 words, `ru` and `meaningRu` have 1 to 200 code points,
     /// the examples have 1 to 500, and each list has at most 8 terms of 1 to 200.
     var isValid: Bool {
-        fits(pl, 200) && fits(ru, 200) && fits(meaningRu, 200) && fits(examplePl, 500) && fits(exampleRu, 500)
+        fitsWord(pl, 200) && fits(ru, 200) && fits(meaningRu, 200) && fits(examplePl, 500) && fits(exampleRu, 500)
             && fitsTerms(alternativesPl) && fitsTerms(alternativesRu)
     }
 
@@ -63,10 +63,68 @@ struct CardFields: Hashable {
             alternativesPl: terms(alternativesPl), alternativesRu: terms(alternativesRu)
         )
     }
+
+    /// Returns a proposal to merge this draft as a synonym into `existing` when the cards share a Polish or Russian term.
+    func synonymProposal(for existing: Components.Schemas.Card) -> SynonymProposal? {
+        guard existing.kind == .translation else { return nil }
+        let draftPl = trimmed(pl)
+        let draftRu = trimmed(ru)
+        let draftPlKey = searchKey(draftPl)
+        let draftRuKey = searchKey(draftRu)
+        let existingPlKeys = Set(([existing.pl] + existing.alternativesPl).map(searchKey))
+        let existingRuKeys = Set(([existing.ru] + existing.alternativesRu).map(searchKey))
+        let draftAltPlKeys = terms(alternativesPl).map(searchKey)
+        let draftAltRuKeys = terms(alternativesRu).map(searchKey)
+        let matches = (!draftPlKey.isEmpty && existingPlKeys.contains(draftPlKey))
+            || (!draftRuKey.isEmpty && existingRuKeys.contains(draftRuKey))
+            || draftAltPlKeys.contains(searchKey(existing.pl))
+            || draftAltRuKeys.contains(searchKey(existing.ru))
+        guard matches else { return nil }
+
+        let addPl = (!draftPlKey.isEmpty && fits(draftPl, 200) && !existingPlKeys.contains(draftPlKey)) ? [draftPl] : []
+        let addRu = (!draftRuKey.isEmpty && fits(draftRu, 200) && !existingRuKeys.contains(draftRuKey)) ? [draftRu] : []
+        if addPl.isEmpty && addRu.isEmpty {
+            return SynonymProposal(card: existing, outcome: .alreadyPresent)
+        }
+        if existing.alternativesPl.count + addPl.count > 8 || existing.alternativesRu.count + addRu.count > 8 {
+            return SynonymProposal(card: existing, outcome: .full)
+        }
+        let update = Components.Schemas.CardUpdate(
+            alternativesPl: addPl.isEmpty ? nil : existing.alternativesPl + addPl,
+            alternativesRu: addRu.isEmpty ? nil : existing.alternativesRu + addRu
+        )
+        return SynonymProposal(card: existing, outcome: .add(pl: addPl, ru: addRu, update: update))
+    }
+}
+
+/// Proposal to add a drafted card's term(s) as synonyms to an existing translation card instead of creating a duplicate.
+struct SynonymProposal: Sendable, Equatable, Identifiable {
+    enum Outcome: Sendable, Equatable {
+        case add(pl: [String], ru: [String], update: Components.Schemas.CardUpdate)
+        case alreadyPresent
+        case full
+    }
+
+    let card: Components.Schemas.Card
+    let outcome: Outcome
+
+    var id: String { card.id }
 }
 
 func trimmed(_ text: String) -> String {
     text.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// Normalized lookup key matching the backend searchKey: NFC, lowercase, ё -> е, collapsed whitespace, no Polish marks.
+func searchKey(_ text: String) -> String {
+    let polish: [Character: Character] = [
+        "ą": "a", "ć": "c", "ę": "e", "ł": "l", "ń": "n", "ó": "o", "ś": "s", "ź": "z", "ż": "z", "ё": "е",
+    ]
+    let collapsed = text.precomposedStringWithCanonicalMapping
+        .lowercased()
+        .split(whereSeparator: \.isWhitespace)
+        .joined(separator: " ")
+    return String(collapsed.map { polish[$0] ?? $0 })
 }
 
 /// The trimmed lines that are not empty. `Character.isNewline` also matches a pasted CR LF.
@@ -87,6 +145,11 @@ func isDisallowedScalar(_ scalar: Unicode.Scalar) -> Bool {
 func fits(_ text: String, _ max: Int) -> Bool {
     let scalars = trimmed(text).unicodeScalars
     return (1...max).contains(scalars.count) && !scalars.contains(where: isDisallowedScalar)
+}
+
+/// Single word, Polish reflexive verb (`<verb> się`), or two-word compound term (1 to `max` code points, at most 2 words).
+func fitsWord(_ text: String, _ max: Int) -> Bool {
+    fits(text, max) && trimmed(text).split(whereSeparator: \.isWhitespace).count <= 2
 }
 
 private func fitsTerms(_ text: String) -> Bool {

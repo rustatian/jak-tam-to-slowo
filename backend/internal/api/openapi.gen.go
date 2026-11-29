@@ -213,7 +213,7 @@ type CardCreate struct {
 	// MeaningRu The meaning in Russian, or the empty text for a grammar card. Spaces at the ends are removed; then the meaning of a translation card has 1 to 200 characters, and no control, line-break or text-direction character.
 	MeaningRu string `json:"meaningRu"`
 
-	// Pl The Polish term, or the answer of a grammar card: the words that fill the gap. Spaces at the ends are removed; then it has 1 to 200 characters, and no control, line-break or text-direction character.
+	// Pl The Polish word (or reflexive verb with się, or two-word compound term), or the answer of a grammar card: the words that fill the gap. Spaces at the ends are removed; then it has 1 to 200 characters, at most 2 words for a translation card, and no control, line-break or text-direction character.
 	Pl string `json:"pl"`
 
 	// Ru The Russian term, or the empty text for a grammar card. Spaces at the ends are removed; then the term of a translation card has 1 to 200 characters, and no control, line-break or text-direction character.
@@ -240,7 +240,7 @@ type CardUpdate struct {
 	// MeaningRu The meaning in Russian. Spaces at the ends are removed; then it has 1 to 200 characters, and no control, line-break or text-direction character.
 	MeaningRu *string `json:"meaningRu,omitempty"`
 
-	// Pl The Polish term. Spaces at the ends are removed; then it has 1 to 200 characters, and no control, line-break or text-direction character.
+	// Pl The Polish word (or reflexive verb with się, or two-word compound term). Spaces at the ends are removed; then it has 1 to 200 characters, at most 2 words, and no control, line-break or text-direction character.
 	Pl *string `json:"pl,omitempty"`
 
 	// Ru The Russian term. Spaces at the ends are removed; then it has 1 to 200 characters, and no control, line-break or text-direction character.
@@ -283,7 +283,7 @@ type DraftCreate struct {
 	// MeaningRu The Russian meaning that the learner picked from choices. Spaces at the ends are removed; then it has 1 to 200 characters, and no control, line-break or text-direction character.
 	MeaningRu *string `json:"meaningRu,omitempty"`
 
-	// Text The word or the phrase, in Polish or in Russian. Spaces at the ends are removed; then it has 1 to 200 characters, and no control, line-break or text-direction character.
+	// Text The word (or reflexive verb with się, or two-word compound term), in Polish or in Russian. Spaces at the ends are removed; then it has 1 to 200 characters, at most 2 words, and no control, line-break or text-direction character.
 	Text string `json:"text"`
 }
 
@@ -595,7 +595,7 @@ type Unauthorized = Error
 
 // ListCardsParams defines parameters for ListCards.
 type ListCardsParams struct {
-	// Q A part of the Polish or the Russian term. Upper and lower case, the marks of the Polish letters, and ё and е are equal in the search. Without q, or with a q of spaces only, the search keeps all cards.
+	// Q A part of the Polish or Russian term, or one of their alternatives. Upper and lower case, the marks of the Polish letters, and ё and е are equal in the search. Without q, or with a q of spaces only, the search keeps all cards.
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
 	// Limit The largest number of cards in the answer. With limit, the answer has next when more cards follow. Without limit, the answer has all cards.

@@ -86,12 +86,14 @@ struct CardEditView: View {
     }
 }
 
-/// The form of an AI draft: the save makes a new card.
+/// The form of an AI draft: proposes adding a synonym to an existing matching card, or saves a new card.
 struct CardCheckView: View {
     let cards: Cards
     let saved: (Components.Schemas.Card?) -> Void
 
     @State private var fields: CardFields
+    @State private var proposals: [SynonymProposal] = []
+    @State private var checkedProposals = false
     @State private var working = false
     @State private var error = ""
     @State private var failed = false
@@ -102,9 +104,51 @@ struct CardCheckView: View {
         _fields = State(initialValue: fields)
     }
 
+    private var proposalKey: String { "\(trimmed(fields.pl))\0\(trimmed(fields.ru))\0\(fields.alternativesPl)\0\(fields.alternativesRu)" }
+
     var body: some View {
         ThemedForm {
+            if !proposals.isEmpty {
+                Section {
+                    ForEach(proposals) { proposal in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("\(proposal.card.pl) / \(proposal.card.ru)")
+                            Text(proposal.card.meaningRu)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            switch proposal.outcome {
+                            case let .add(pl, ru, update):
+                                Button("Dodaj jako synonim (\((pl + ru).joined(separator: ", ")))") {
+                                    Task { await merge(proposal.card.id, update) }
+                                }
+                                .disabled(working)
+                            case .alreadyPresent:
+                                Text("To słowo jest już na tej fiszce.")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            case .full:
+                                Text("Ta fiszka ma już 8 innych odpowiedzi.")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                } header: {
+                    Text("Już w kolekcji")
+                } footer: {
+                    Text("Możesz dodać słowo jako synonim do istniejącej fiszki albo zapisać nową fiszkę przyciskiem „Zapisz”.")
+                }
+            }
             CardFieldsForm(fields: $fields)
+        }
+        .task(id: proposalKey) {
+            if checkedProposals {
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+            }
+            checkedProposals = true
+            proposals = (try? await cards.synonymProposals(for: fields)) ?? []
         }
         .alert(error, isPresented: $failed) {}
         .navigationTitle("Sprawdź fiszkę")
@@ -123,6 +167,17 @@ struct CardCheckView: View {
         defer { working = false }
         do {
             saved(try await cards.create(fields.create))
+        } catch {
+            self.error = errorMessage(error)
+            failed = true
+        }
+    }
+
+    private func merge(_ id: String, _ change: Components.Schemas.CardUpdate) async {
+        working = true
+        defer { working = false }
+        do {
+            saved(try await cards.update(id, change))
         } catch {
             self.error = errorMessage(error)
             failed = true

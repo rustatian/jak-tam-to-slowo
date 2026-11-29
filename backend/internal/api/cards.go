@@ -86,11 +86,11 @@ type cardKey struct {
 	ID   string `json:"id"`
 }
 
-// listCards answers the cards of the group in the path that are not archived and whose pl or ru key contains the key
-// of q. The order is the rank of the match, then the Polish order of pl, then the ID. When the key of q is empty, each
-// card has the rank 1. With after, the page starts at the first card whose cardKey comes after the cardKey in after.
-// With limit, the page has at most limit cards. When more cards follow, next is the cardKey of the last card of the
-// page, as JSON in base64url.
+// listCards answers the cards of the group in the path that are not archived and whose pl, ru, alternativesPl, or
+// alternativesRu key contains the key of q. The order is the rank of the match (pl/ru matches before alternative
+// matches), then the Polish order of pl, then the ID. When the key of q is empty, each card has the rank 1. With after,
+// the page starts at the first card whose cardKey comes after the cardKey in after. With limit, the page has at most
+// limit cards. When more cards follow, next is the cardKey of the last card of the page, as JSON in base64url.
 func (s *Server) listCards(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
 	me, fail := s.member(ctx, req)
 	if fail != nil {
@@ -128,7 +128,8 @@ func (s *Server) listCards(ctx context.Context, req events.APIGatewayV2HTTPReque
 	}
 	k := searchKey(q)
 	// termRank is the rank of one term for k. An empty term has the same key as an empty query, so the rank 0 needs
-	// a k that is not empty.
+	// a k that is not empty. Primary matches get 0..2, alternative matches get 3..5, and 6 is no match.
+	const noMatch = 6
 	termRank := func(term string) int {
 		key := searchKey(term)
 		switch {
@@ -139,12 +140,25 @@ func (s *Server) listCards(ctx context.Context, req events.APIGatewayV2HTTPReque
 		case strings.Contains(key, k):
 			return 2
 		}
-		return 3
+		return noMatch
 	}
 	rank := make(map[string]int, len(cards))
 	cards = slices.DeleteFunc(cards, func(c Card) bool {
-		rank[c.Id] = min(termRank(c.Pl), termRank(c.Ru))
-		return rank[c.Id] == 3
+		r := min(termRank(c.Pl), termRank(c.Ru))
+		if k != "" && r == noMatch {
+			for _, alt := range c.AlternativesPl {
+				if ar := termRank(alt); ar < noMatch {
+					r = min(r, ar+3)
+				}
+			}
+			for _, alt := range c.AlternativesRu {
+				if ar := termRank(alt); ar < noMatch {
+					r = min(r, ar+3)
+				}
+			}
+		}
+		rank[c.Id] = r
+		return r == noMatch
 	})
 	// Aurora DSQL sorts text only by bytes, so the order is made here with a new Collator, as in listMembers.
 	// https://docs.aws.amazon.com/aurora-dsql/latest/userguide/working-with-postgresql-compatibility-migration-guide.html#working-with-postgresql-compatibility-unsupported-limitations
@@ -270,6 +284,8 @@ func checkCard(u *CardUpdate) (msg string) {
 	switch {
 	case !checkText(u.Pl, 200):
 		return "pl must have 1 to 200 characters"
+	case u.Pl != nil && len(strings.Fields(*u.Pl)) > 2:
+		return "pl must have at most 2 words"
 	case !checkText(u.Ru, 200):
 		return "ru must have 1 to 200 characters"
 	case !checkText(u.ExamplePl, 500):

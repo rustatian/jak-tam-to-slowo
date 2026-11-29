@@ -38,6 +38,9 @@ func (s *Server) createDraft(ctx context.Context, req events.APIGatewayV2HTTPReq
 	if !checkText(&body.Text, 200) {
 		return jsonResponse(http.StatusBadRequest, Error{Message: "text must have 1 to 200 characters"})
 	}
+	if len(strings.Fields(body.Text)) > 2 {
+		return jsonResponse(http.StatusBadRequest, Error{Message: "text must have at most 2 words"})
+	}
 	if !checkText(body.MeaningRu, 200) {
 		return jsonResponse(http.StatusBadRequest, Error{Message: "meaningRu must have 1 to 200 characters"})
 	}
