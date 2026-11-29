@@ -88,7 +88,7 @@ func invitationMail(to, inviter, group, token string) Mail {
 
 // createInvitation stores an invitation and sends its email. The token is only in the email.
 func (s *Server) createInvitation(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub, fail := s.member(ctx, req)
+	me, fail := s.member(ctx, req)
 	if fail != nil {
 		return *fail
 	}
@@ -107,57 +107,60 @@ func (s *Server) createInvitation(ctx context.Context, req events.APIGatewayV2HT
 	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
 		// The limit is in the WHERE clause, so two requests at the same instant cannot both pass at the last one.
 		tag, err := tx.Exec(ctx, "UPDATE users SET invites_count = CASE WHEN invites_day = "+utcDay+" THEN invites_count + 1 ELSE 1 END, invites_day = "+utcDay+
-			" WHERE id = $1 AND (invites_day IS DISTINCT FROM "+utcDay+" OR invites_count < $2)", sub, maxInvitesPerDay)
+			" WHERE id = $1 AND (invites_day IS DISTINCT FROM "+utcDay+" OR invites_count < $2)", me.Id, maxInvitesPerDay)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() == 0 {
 			return errTooManyInvitations
 		}
-		// One pending invitation for an address in a group: a new one replaces it.
-		if _, err := tx.Exec(ctx, "DELETE FROM invitations WHERE group_id = $1 AND email = $2", groupID, email); err != nil {
-			return err
-		}
 		if err := tx.QueryRow(ctx, "INSERT INTO invitations (group_id, email, token_hash, invited_by, expires_at) VALUES ($1, $2, $3, $4, now() + interval '7 days') RETURNING id, created_at, expires_at",
-			groupID, email, tokenHash(token), sub).Scan(&invitation.Id, &invitation.CreatedAt, &invitation.ExpiresAt); err != nil {
+			groupID, email, tokenHash(token), me.Id).Scan(&invitation.Id, &invitation.CreatedAt, &invitation.ExpiresAt); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, "SELECT g.name, u.display_name FROM groups g, users u WHERE g.id = $1 AND u.id = $2", groupID, sub).Scan(&group, &inviter)
+		return tx.QueryRow(ctx, "SELECT g.name, u.display_name FROM groups g, users u WHERE g.id = $1 AND u.id = $2 AND u.group_id = g.id", groupID, me.Id).Scan(&group, &inviter)
 	})
 	if errors.Is(err, errTooManyInvitations) {
 		return jsonResponse(http.StatusTooManyRequests, Error{Message: "too many invitations today"})
 	}
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	// The send is after the commit: db.Tx can run a transaction again, and the email goes out once.
 	m := invitationMail(email, inviter, group, token)
 	m.Invitation = invitation.Id
 	if err := s.Send(ctx, m); err != nil {
-		slog.ErrorContext(ctx, req.RouteKey, "sub", sub, "error", err)
+		slog.ErrorContext(ctx, req.RouteKey, "sub", me.Id, "error", err)
 		err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, "DELETE FROM invitations WHERE id = $1", invitation.Id)
 			return err
 		})
 		if err != nil {
-			return serverError(ctx, req, sub, err)
+			return serverError(ctx, req, me.Id, err)
 		}
 		return jsonResponse(http.StatusBadGateway, Error{Message: "the invitation email was not sent"})
 	}
-	invitation.InvitedBy = &Member{Id: sub, DisplayName: inviter}
+	// One pending invitation for an address in a group: remove older rows after the new email goes out.
+	if err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "DELETE FROM invitations WHERE group_id = $1 AND email = $2 AND id != $3", groupID, email, invitation.Id)
+		return err
+	}); err != nil {
+		slog.ErrorContext(ctx, req.RouteKey, "sub", me.Id, "error", err)
+	}
+	invitation.InvitedBy = &Member{Id: me.Id, DisplayName: inviter}
 	return jsonResponse(http.StatusCreated, invitation)
 }
 
 // listInvitations returns the pending invitations of the group.
 func (s *Server) listInvitations(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub, fail := s.member(ctx, req)
+	me, fail := s.member(ctx, req)
 	if fail != nil {
 		return *fail
 	}
 	rows, err := s.DB.Query(ctx, "SELECT i.id, i.email, i.created_at, i.expires_at, i.failure, u.id, u.display_name FROM invitations i LEFT JOIN users u ON u.id = i.invited_by "+
 		"WHERE i.group_id = $1 AND i.expires_at > now() ORDER BY i.created_at, i.id", req.PathParameters["groupId"])
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	invitations, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Invitation, error) {
 		var invitation Invitation
@@ -171,14 +174,14 @@ func (s *Server) listInvitations(ctx context.Context, req events.APIGatewayV2HTT
 		return invitation, nil
 	})
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	return jsonResponse(http.StatusOK, Invitations{Invitations: invitations})
 }
 
 // cancelInvitation deletes a pending invitation of the group.
 func (s *Server) cancelInvitation(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub, fail := s.member(ctx, req)
+	me, fail := s.member(ctx, req)
 	if fail != nil {
 		return *fail
 	}
@@ -194,7 +197,7 @@ func (s *Server) cancelInvitation(ctx context.Context, req events.APIGatewayV2HT
 		return err
 	})
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	if !cancelled {
 		return jsonResponse(http.StatusNotFound, Error{Message: "invitation not found"})

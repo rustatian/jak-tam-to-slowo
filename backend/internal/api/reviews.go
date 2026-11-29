@@ -29,7 +29,7 @@ var (
 // createReview grades an answer of the signed-in learner to a card of the group in the path, and counts it in the
 // progress row of the learner for the card.
 func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub, fail := s.member(ctx, req)
+	me, fail := s.member(ctx, req)
 	if fail != nil {
 		return *fail
 	}
@@ -50,7 +50,6 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 	case utf8.RuneCountInString(body.Answer) > 500:
 		return jsonResponse(http.StatusBadRequest, Error{Message: "answer must have at most 500 characters"})
 	}
-	now := time.Now()
 	var review Review
 	var status int
 	var model *aiGrade // the grade of the AI model, nil before the call
@@ -60,7 +59,7 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 		var stored Grade
 		var storedCardID pgtype.UUID
 		err := tx.QueryRow(ctx, "SELECT grade, card_id FROM reviews WHERE user_id = $1 AND attempt_id = $2",
-			sub, attempt).Scan(&stored, &storedCardID)
+			me.Id, attempt).Scan(&stored, &storedCardID)
 		switch {
 		case err == nil && (!cardValid || storedCardID != cardID):
 			return errOtherCard
@@ -84,7 +83,7 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 		card, err := scanCard(tx.QueryRow(ctx, "SELECT "+cardColumns+", COALESCE(version, 0) "+
 			"FROM cards LEFT JOIN card_progress ON card_progress.card_id = cards.id AND card_progress.user_id = $3 "+
 			"WHERE group_id = $1 AND cards.id = $2 AND NOT archived",
-			req.PathParameters["groupId"], cardID, sub), &version)
+			req.PathParameters["groupId"], cardID, me.Id), &version)
 		if err != nil {
 			return err
 		}
@@ -97,16 +96,11 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 		// The grade of the model counts only while no term matches the answer.
 		case review.Grade == Again && model != nil:
 			review.Grade, review.Explanation = model.grade, &model.explanation
-		case review.Grade == Again && answerKey(body.Answer) != "":
-			var consent bool
-			if err := tx.QueryRow(ctx, "SELECT ai_consent_at IS NOT NULL FROM users WHERE id = $1", sub).Scan(&consent); err != nil {
-				return err
-			}
-			if consent {
-				asked = card
-				return errAskModel
-			}
+		case review.Grade == Again && answerKey(body.Answer) != "" && me.AiConsentAt != nil:
+			asked = card
+			return errAskModel
 		}
+		now := time.Now()
 		// add is the counts and the time of this answer. Each grade that is not correct counts as a miss.
 		add := progress{incorrect: 1, lastIncorrectAt: &now}
 		if review.Grade == Correct {
@@ -121,12 +115,12 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 			"last_correct_at = COALESCE(EXCLUDED.last_correct_at, card_progress.last_correct_at), "+
 			"last_incorrect_at = COALESCE(EXCLUDED.last_incorrect_at, card_progress.last_incorrect_at), "+
 			"version = card_progress.version + 1",
-			sub, card.Id, add.correct, add.incorrect, add.lastCorrectAt, add.lastIncorrectAt)
+			me.Id, card.Id, add.correct, add.incorrect, add.lastCorrectAt, add.lastIncorrectAt)
 		if err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, "INSERT INTO reviews (user_id, attempt_id, card_id, grade) VALUES ($1, $2, $3, $4)",
-			sub, attempt, card.Id, review.Grade)
+			me.Id, attempt, card.Id, review.Grade)
 		return err
 	}
 	// The reads and the writes use one transaction. When another request writes the progress row after the reads,
@@ -136,7 +130,7 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 	// runs the function one more time after the call. Each run sets review and status.
 	err := db.Tx(ctx, s.DB, count)
 	if errors.Is(err, errAskModel) {
-		g, ok := s.gradeWithAI(ctx, sub, asked, body.Direction, body.Answer)
+		g, ok := s.gradeWithAI(ctx, me.Id, asked, body.Direction, body.Answer)
 		if !ok {
 			return jsonResponse(http.StatusServiceUnavailable, Error{Message: "AI grading is not available"})
 		}
@@ -151,7 +145,7 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 	case errors.Is(err, errOtherCard):
 		return jsonResponse(http.StatusConflict, Error{Message: "attemptId is used for another card"})
 	case err != nil:
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	return jsonResponse(status, review)
 }
@@ -178,7 +172,7 @@ func grade(card Card, direction Direction, answer string) Review {
 	return Review{Grade: Again, Correction: terms[0]}
 }
 
-// gradePrompt is the system prompt of a grade of the AI model: the prompt file of the old app, byte for byte.
+// gradePrompt is the system prompt of a grade of the AI model for a translation card.
 //
 //go:embed grade_prompt.txt
 var gradePrompt string
@@ -189,18 +183,13 @@ var gradePrompt string
 var gradeGrammarPrompt string
 
 // gradeProperties is JSON text, because the model writes the properties of its answer in the order of the schema, and
-// the encoder writes a Go map with sorted keys. The order is the order of the prompt.
+// the encoder writes a Go map with sorted keys. explanation is first, so the model writes the reason before it selects
+// the grade.
 // https://platform.claude.com/docs/en/build-with-claude/structured-outputs#property-ordering
-const gradeProperties = `{"grade":{"type":"string","enum":["correct","almost","again"]},"explanation":{"type":"string"}}`
+const gradeProperties = `{"explanation":{"type":"string"},"grade":{"type":"string","enum":["correct","almost","again"]}}`
 
 // gradeSchema is the JSON schema of the answer of a grade of the AI model.
-var gradeSchema = map[string]any{"type": "object", "properties": jsontext.Value(gradeProperties), "required": []any{"grade", "explanation"}, "additionalProperties": false}
-
-// gradeGrammarProperties has explanation first, so the model writes the reason before it selects the grade.
-const gradeGrammarProperties = `{"explanation":{"type":"string"},"grade":{"type":"string","enum":["correct","almost","again"]}}`
-
-// gradeGrammarSchema is the JSON schema of the answer of a grade of the AI model for a grammar card.
-var gradeGrammarSchema = map[string]any{"type": "object", "properties": jsontext.Value(gradeGrammarProperties), "required": []any{"explanation", "grade"}, "additionalProperties": false}
+var gradeSchema = map[string]any{"type": "object", "properties": jsontext.Value(gradeProperties), "required": []any{"explanation", "grade"}, "additionalProperties": false}
 
 // aiGrade is the grade of the AI model for one answer.
 type aiGrade struct {
@@ -244,7 +233,7 @@ func gradeOutcome(resp AIResponse, callErr error) (g aiGrade, cause string) {
 // grammar card gets the grammar prompt, the grammar schema and an input without the direction, because it always asks
 // for the Polish text of the gap. ok is false when the call failed or the answer broke a rule of gradeOutcome.
 func (s *Server) gradeWithAI(ctx context.Context, sub string, card Card, direction Direction, answer string) (g aiGrade, ok bool) {
-	system, schema, input := gradePrompt, gradeSchema, any(nil)
+	system, input := gradePrompt, any(nil)
 	if card.Kind == CardKindGrammar {
 		// The input has no slots and no topic, because they name the form of pl, and the grade must accept each
 		// correct form of the word of pl.
@@ -263,7 +252,7 @@ func (s *Server) gradeWithAI(ctx context.Context, sub string, card Card, directi
 		c.Pl = card.Pl
 		c.AlternativesPl = card.AlternativesPl
 		grammar.Answer = answer
-		system, schema, input = gradeGrammarPrompt, gradeGrammarSchema, grammar
+		system, input = gradeGrammarPrompt, grammar
 	} else {
 		// The members have the names and the order of the input of the old app.
 		var translation struct {
@@ -294,7 +283,7 @@ func (s *Server) gradeWithAI(ctx context.Context, sub string, card Card, directi
 	text, _ := json.Marshal(input)
 	callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	start := time.Now()
-	resp, callErr := s.AI(callCtx, AIRequest{Model: "claude-sonnet-5-5", Effort: "low", MaxTokens: 16000, System: system, Schema: schema, Input: string(text)})
+	resp, callErr := s.AI(callCtx, AIRequest{Model: "claude-sonnet-5-5", Effort: "low", MaxTokens: 16000, System: system, Schema: gradeSchema, Input: string(text)})
 	duration := time.Since(start)
 	cancel()
 	g, cause := gradeOutcome(resp, callErr)

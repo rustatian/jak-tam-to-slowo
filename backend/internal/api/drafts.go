@@ -24,13 +24,9 @@ import (
 // the AI consent. The stored input is the body with the trimmed texts and without unknown members. A job that did not
 // start stays queued.
 func (s *Server) createDraft(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub, fail := s.member(ctx, req)
+	me, fail := s.member(ctx, req)
 	if fail != nil {
 		return *fail
-	}
-	me, _, err := readUser(ctx, s.DB, sub)
-	if err != nil {
-		return serverError(ctx, req, sub, err)
 	}
 	if me.AiConsentAt == nil {
 		return jsonResponse(http.StatusForbidden, Error{Message: "AI consent is required"})
@@ -46,15 +42,15 @@ func (s *Server) createDraft(ctx context.Context, req events.APIGatewayV2HTTPReq
 		return jsonResponse(http.StatusBadRequest, Error{Message: "meaningRu must have 1 to 200 characters"})
 	}
 	draft := Draft{Status: DraftStatusQueued}
-	err = db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, "INSERT INTO jobs (user_id, kind, input) VALUES ($1, 'draft', $2) RETURNING id", sub, body).Scan(&draft.Id)
+	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, "INSERT INTO jobs (user_id, kind, input) VALUES ($1, 'draft', $2) RETURNING id", me.Id, body).Scan(&draft.Id)
 	})
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	// The start is after the commit: db.Tx can run its function again, and the job function reads the committed row.
-	if err := s.StartJob(ctx, sub, draft.Id); err != nil {
-		slog.ErrorContext(ctx, req.RouteKey, "sub", sub, "error", err)
+	if err := s.StartJob(ctx, me.Id, draft.Id); err != nil {
+		slog.ErrorContext(ctx, req.RouteKey, "sub", me.Id, "error", err)
 		return jsonResponse(http.StatusBadGateway, Error{Message: "the draft job did not start"})
 	}
 	return jsonResponse(http.StatusAccepted, draft)
@@ -62,25 +58,26 @@ func (s *Server) createDraft(ctx context.Context, req events.APIGatewayV2HTTPReq
 
 // getDraft returns the state of a draft job of the signed-in user. It writes nothing.
 func (s *Server) getDraft(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub, fail := s.member(ctx, req)
+	me, fail := s.member(ctx, req)
 	if fail != nil {
 		return *fail
 	}
-	// A job that did not end in 120 seconds reads as failed with unavailable, by the clock of the database.
-	const late = "status IN ('queued', 'running') AND created_at < now() - interval '120 seconds'"
+	// A job that did not end in 180 seconds reads as failed with unavailable, by the clock of the database. The job
+	// function claims a draft only in its first 60 seconds and makes at most two calls of 50 seconds each.
+	const late = "status IN ('queued', 'running') AND created_at < now() - interval '180 seconds'"
 	draft := Draft{Id: req.PathParameters["draftId"]}
 	draftID, ok := parseUUID(draft.Id)
 	if !ok {
 		return jsonResponse(http.StatusNotFound, Error{Message: "draft not found"})
 	}
 	err := s.DB.QueryRow(ctx, "SELECT CASE WHEN "+late+" THEN 'failed' ELSE status END, CASE WHEN "+late+" THEN 'unavailable' ELSE error END, "+
-		"result->'card', result->'choices' FROM jobs WHERE user_id = $1 AND id = $2 AND kind = 'draft'", sub, draftID).
+		"result->'card', result->'choices' FROM jobs WHERE user_id = $1 AND id = $2 AND kind = 'draft'", me.Id, draftID).
 		Scan(&draft.Status, &draft.Error, &draft.Card, &draft.Choices)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return jsonResponse(http.StatusNotFound, Error{Message: "draft not found"})
 	}
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	return jsonResponse(http.StatusOK, draft)
 }
@@ -92,7 +89,7 @@ func (s *Server) getDraft(ctx context.Context, req events.APIGatewayV2HTTPReques
 // https://platform.claude.com/docs/en/build-with-claude/structured-outputs#property-ordering
 const (
 	choicesForm = `{"type":"object","properties":{"kind":{"type":"string","enum":["choices"]},"choices":{"type":"array","items":{"type":"string"}}},"required":["kind","choices"],"additionalProperties":false}`
-	draftForm   = `{"type":"object","properties":{"kind":{"type":"string","enum":["draft"]},"card":{"type":"object","properties":{"pl":{"type":"string"},"ru":{"type":"string"},"examplePl":{"type":"string"},"exampleRu":{"type":"string"},"meaningRu":{"type":"string"},"alternativesPl":{"type":"array","items":{"type":"string"},"minItems":1},"alternativesRu":{"type":"array","items":{"type":"string"}}},"required":["pl","ru","examplePl","exampleRu","meaningRu","alternativesPl","alternativesRu"],"additionalProperties":false}},"required":["kind","card"],"additionalProperties":false}`
+	draftForm   = `{"type":"object","properties":{"kind":{"type":"string","enum":["draft"]},"card":{"type":"object","properties":{"pl":{"type":"string"},"ru":{"type":"string"},"examplePl":{"type":"string"},"exampleRu":{"type":"string"},"meaningRu":{"type":"string"},"alternativesPl":{"type":"array","items":{"type":"string"}},"alternativesRu":{"type":"array","items":{"type":"string"}}},"required":["pl","ru","examplePl","exampleRu","meaningRu","alternativesPl","alternativesRu"],"additionalProperties":false}},"required":["kind","card"],"additionalProperties":false}`
 )
 
 // draftSchema is the JSON schema of the answer of a draft job for the input. An input with a picked meaning allows
@@ -118,7 +115,7 @@ type JobEvent struct {
 }
 
 // claimJob sets a queued job of the user to running, reports whether it did, and returns the kind and the input of
-// the job. A job of 60 seconds or more stays queued, so no job ends after the poll shows it as failed (at 120 seconds
+// the job. A job of 60 seconds or more stays queued, so no job ends after the poll shows it as failed (at 180 seconds
 // for a draft, at 320 seconds for a grammar check).
 func (s *Server) claimJob(ctx context.Context, userID, jobID string) (kind string, input []byte, claimed bool, err error) {
 	id, ok := parseUUID(jobID)
@@ -155,7 +152,7 @@ func (s *Server) RunJob(ctx context.Context, event JobEvent) error {
 }
 
 // runDraft asks the AI model for a draft for the input of a claimed draft job, and ends the job as done with the
-// checked answer or as failed with the cause.
+// checked answer or as failed with the cause. An invalid first answer gets a second call with the same request.
 func (s *Server) runDraft(ctx context.Context, event JobEvent, input []byte) error {
 	var body DraftCreate
 	if err := json.Unmarshal(input, &body); err != nil {
@@ -163,15 +160,27 @@ func (s *Server) runDraft(ctx context.Context, event JobEvent, input []byte) err
 	}
 	// The input of a stored job always marshals.
 	text, _ := json.Marshal(body)
-	callCtx, cancel := context.WithTimeout(ctx, 50*time.Second)
-	start := time.Now()
-	resp, callErr := s.AI(callCtx, AIRequest{Model: "claude-opus-5-5", Effort: "high", MaxTokens: 16000, System: draftPrompt, Schema: draftSchema(body), Input: string(text)})
-	duration := time.Since(start)
-	cancel()
-	result, fail, cause := draftOutcome(body, resp, callErr)
-	err := s.endJob(ctx, event, result, string(fail))
-	logCall(ctx, "draft job", event, string(fail), cause, resp, duration, callErr)
-	if err != nil {
+	req := AIRequest{Model: "claude-opus-5-5", Effort: "high", MaxTokens: 16000, System: draftPrompt, Schema: draftSchema(body), Input: string(text)}
+	var (
+		result  map[string]any
+		fail    DraftError
+		callErr error
+	)
+	for n := 1; n <= 2; n++ {
+		callCtx, cancel := context.WithTimeout(ctx, 50*time.Second)
+		start := time.Now()
+		var resp AIResponse
+		resp, callErr = s.AI(callCtx, req)
+		duration := time.Since(start)
+		cancel()
+		var cause string
+		result, fail, cause = draftOutcome(body, resp, callErr)
+		logCall(ctx, "draft job", event, string(fail), cause, resp, duration, callErr, "call", n)
+		if fail != DraftErrorInvalid {
+			break
+		}
+	}
+	if err := s.endJob(ctx, event, result, string(fail)); err != nil {
 		return err
 	}
 	if needsOperator(callErr) {

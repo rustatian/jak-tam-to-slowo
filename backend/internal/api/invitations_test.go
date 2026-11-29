@@ -167,6 +167,10 @@ func TestCreateInvitation(t *testing.T) {
 			wantStatus: 403, wantBody: notMember},
 		{name: "a failed send removes the invitation and still counts", sub: subOla, body: `{"email":"nowy@example.com"}`, sendErr: errors.New("the email service is down"),
 			wantStatus: 502, wantBody: `{"message":"the invitation email was not sent"}`, wantCount: 1},
+		{name: "a failed replacement keeps the prior invitation", sub: subOla, body: `{"email":"nowy@example.com"}`,
+			setup:      `INSERT INTO invitations (group_id, email, token_hash, expires_at) SELECT id, 'nowy@example.com', 'old', now() + interval '1 day' FROM groups WHERE name = 'Rodzina'`,
+			sendErr:    errors.New("the email service is down"),
+			wantStatus: 502, wantBody: `{"message":"the invitation email was not sent"}`, wantPending: 1, wantCount: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -647,6 +651,9 @@ func TestInviteToNewGroup(t *testing.T) {
 			wantNew: 1, wantGroup: 1},
 		{name: "an address that is not valid is rejected", email: "Ola <ola@example.com>", wantErr: ErrEmail},
 		{name: "a failed send removes the invitation", email: "nowy@example.com", sendErr: sendFailed, wantErr: sendFailed},
+		{name: "a failed replacement keeps the prior invitation", email: "nowy@example.com",
+			setup:   `INSERT INTO invitations (email, token_hash, expires_at) VALUES ('nowy@example.com', 'old', now() + interval '1 day')`,
+			sendErr: sendFailed, wantErr: sendFailed, wantNew: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

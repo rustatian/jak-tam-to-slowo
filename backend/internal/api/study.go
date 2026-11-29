@@ -72,7 +72,7 @@ func studyQueue(rows []studyRow, now time.Time) StudyQueue {
 
 // getStudyQueue answers the study queue of the signed-in learner in the group in the path.
 func (s *Server) getStudyQueue(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub, fail := s.member(ctx, req)
+	me, fail := s.member(ctx, req)
 	if fail != nil {
 		return *fail
 	}
@@ -80,9 +80,9 @@ func (s *Server) getStudyQueue(ctx context.Context, req events.APIGatewayV2HTTPR
 	rows, err := s.DB.Query(ctx, "SELECT "+cardColumns+", created_at, COALESCE(correct, 0), COALESCE(incorrect, 0), last_correct_at, last_incorrect_at, COALESCE(version, 0) "+
 		"FROM cards LEFT JOIN card_progress ON card_progress.card_id = cards.id AND card_progress.user_id = $2 "+
 		"WHERE group_id = $1 AND NOT archived",
-		req.PathParameters["groupId"], sub)
+		req.PathParameters["groupId"], me.Id)
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (studyRow, error) {
 		var r studyRow
@@ -92,7 +92,7 @@ func (s *Server) getStudyQueue(ctx context.Context, req events.APIGatewayV2HTTPR
 		return r, err
 	})
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	return jsonResponse(http.StatusOK, studyQueue(list, time.Now()))
 }

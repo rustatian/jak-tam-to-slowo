@@ -21,13 +21,9 @@ import (
 // must have the AI consent. The stored input is the body with the trimmed text and without unknown members. A check
 // that did not start stays queued.
 func (s *Server) createGrammarCheck(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub, fail := s.member(ctx, req)
+	me, fail := s.member(ctx, req)
 	if fail != nil {
 		return *fail
-	}
-	me, _, err := readUser(ctx, s.DB, sub)
-	if err != nil {
-		return serverError(ctx, req, sub, err)
 	}
 	if me.AiConsentAt == nil {
 		return jsonResponse(http.StatusForbidden, Error{Message: "AI consent is required"})
@@ -40,15 +36,15 @@ func (s *Server) createGrammarCheck(ctx context.Context, req events.APIGatewayV2
 		return jsonResponse(http.StatusBadRequest, Error{Message: "text must have 1 to 500 characters"})
 	}
 	check := GrammarCheck{Status: GrammarCheckStatusQueued}
-	err = db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, "INSERT INTO jobs (user_id, kind, input) VALUES ($1, 'grammar', $2) RETURNING id", sub, body).Scan(&check.Id)
+	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, "INSERT INTO jobs (user_id, kind, input) VALUES ($1, 'grammar', $2) RETURNING id", me.Id, body).Scan(&check.Id)
 	})
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	// The start is after the commit: db.Tx can run its function again, and the job function reads the committed row.
-	if err := s.StartJob(ctx, sub, check.Id); err != nil {
-		slog.ErrorContext(ctx, req.RouteKey, "sub", sub, "error", err)
+	if err := s.StartJob(ctx, me.Id, check.Id); err != nil {
+		slog.ErrorContext(ctx, req.RouteKey, "sub", me.Id, "error", err)
 		return jsonResponse(http.StatusBadGateway, Error{Message: "the grammar check did not start"})
 	}
 	return jsonResponse(http.StatusAccepted, check)
@@ -56,7 +52,7 @@ func (s *Server) createGrammarCheck(ctx context.Context, req events.APIGatewayV2
 
 // getGrammarCheck returns the state of a grammar check of the signed-in user. It writes nothing.
 func (s *Server) getGrammarCheck(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub, fail := s.member(ctx, req)
+	me, fail := s.member(ctx, req)
 	if fail != nil {
 		return *fail
 	}
@@ -69,13 +65,13 @@ func (s *Server) getGrammarCheck(ctx context.Context, req events.APIGatewayV2HTT
 		return jsonResponse(http.StatusNotFound, Error{Message: "grammar check not found"})
 	}
 	err := s.DB.QueryRow(ctx, "SELECT CASE WHEN "+late+" THEN 'failed' ELSE status END, CASE WHEN "+late+" THEN 'unavailable' ELSE error END, "+
-		"result->'cards' FROM jobs WHERE user_id = $1 AND id = $2 AND kind = 'grammar'", sub, checkID).
+		"result->'cards' FROM jobs WHERE user_id = $1 AND id = $2 AND kind = 'grammar'", me.Id, checkID).
 		Scan(&check.Status, &check.Error, &check.Cards)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return jsonResponse(http.StatusNotFound, Error{Message: "grammar check not found"})
 	}
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	return jsonResponse(http.StatusOK, check)
 }
@@ -174,7 +170,7 @@ func grammarOutcome(resp AIResponse, callErr error) (cards []CardCreate, fail Gr
 	for i, a := range answer.Cards {
 		cards[i] = CardCreate{Kind: new(CardKindGrammar), Pl: a.Answer, ExamplePl: a.Sentence, AlternativesPl: a.Alternatives, Grammar: &Grammar{
 			Topic: a.Topic, Used: a.Used, Right: a.Right, Hint: a.Hint, Facts: a.Facts, Slots: a.Slots, Rule: a.Rule, Examples: a.Examples, Table: a.Table}}
-		if msg := CheckGrammarCard(&cards[i]); msg != "" {
+		if msg := checkGrammarCard(&cards[i]); msg != "" {
 			return nil, GrammarCheckErrorInvalid, fmt.Sprintf("card %d: %s", i+1, msg)
 		}
 	}

@@ -21,26 +21,26 @@ var (
 	errNotMember = errors.New("the user is not a member of the group")
 )
 
-// member returns the ID of the signed-in user when the user is a member of the group in the path.
+// member returns the signed-in user when the user is a member of the group in the path.
 // Otherwise fail holds the answer. A handler passes the path's group ID to SQL only after this check:
 // PostgreSQL refuses a uuid parameter that is not a UUID (SQLSTATE 22P02, invalid_text_representation).
 // https://www.postgresql.org/docs/16/errcodes-appendix.html
-func (s *Server) member(ctx context.Context, req events.APIGatewayV2HTTPRequest) (sub string, fail *events.APIGatewayV2HTTPResponse) {
-	sub = subject(req)
+func (s *Server) member(ctx context.Context, req events.APIGatewayV2HTTPRequest) (me Me, fail *events.APIGatewayV2HTTPResponse) {
+	sub := subject(req)
 	if sub == "" {
 		resp := jsonResponse(http.StatusUnauthorized, Error{Message: "unauthorized"})
-		return "", &resp
+		return Me{}, &resp
 	}
 	me, _, err := readUser(ctx, s.DB, sub)
 	if err != nil {
 		resp := serverError(ctx, req, sub, err)
-		return "", &resp
+		return Me{}, &resp
 	}
 	if me.GroupId == nil || *me.GroupId != req.PathParameters["groupId"] {
 		resp := jsonResponse(http.StatusForbidden, Error{Message: "not a member of this group"})
-		return "", &resp
+		return Me{}, &resp
 	}
-	return sub, nil
+	return me, nil
 }
 
 // createGroup makes a group with the signed-in user as its first member.
@@ -87,21 +87,21 @@ func (s *Server) createGroup(ctx context.Context, req events.APIGatewayV2HTTPReq
 }
 
 func (s *Server) getGroup(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub, fail := s.member(ctx, req)
+	me, fail := s.member(ctx, req)
 	if fail != nil {
 		return *fail
 	}
 	var group Group
 	if err := s.DB.QueryRow(ctx, "SELECT id, name, created_at FROM groups WHERE id = $1", req.PathParameters["groupId"]).
 		Scan(&group.Id, &group.Name, &group.CreatedAt); err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	return jsonResponse(http.StatusOK, group)
 }
 
 // patchGroup changes the group fields that the body names. A field that the body leaves out keeps its value.
 func (s *Server) patchGroup(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub, fail := s.member(ctx, req)
+	me, fail := s.member(ctx, req)
 	if fail != nil {
 		return *fail
 	}
@@ -122,19 +122,19 @@ func (s *Server) patchGroup(ctx context.Context, req events.APIGatewayV2HTTPRequ
 			Scan(&group.Id, &group.Name, &group.CreatedAt)
 	})
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	return jsonResponse(http.StatusOK, group)
 }
 
 func (s *Server) listMembers(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub, fail := s.member(ctx, req)
+	me, fail := s.member(ctx, req)
 	if fail != nil {
 		return *fail
 	}
 	rows, err := s.DB.Query(ctx, "SELECT id, display_name FROM users WHERE group_id = $1", req.PathParameters["groupId"])
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	members, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Member, error) {
 		var m Member
@@ -142,7 +142,7 @@ func (s *Server) listMembers(ctx context.Context, req events.APIGatewayV2HTTPReq
 		return m, err
 	})
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	// Aurora DSQL has only the C collation, which sorts by bytes, so the order for readers is made here.
 	// https://docs.aws.amazon.com/aurora-dsql/latest/userguide/working-with-postgresql-compatibility-migration-guide.html#working-with-postgresql-compatibility-unsupported-limitations
@@ -156,7 +156,7 @@ func (s *Server) listMembers(ctx context.Context, req events.APIGatewayV2HTTPReq
 
 // removeMember takes a user out of the group. A member who names their own ID leaves.
 func (s *Server) removeMember(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub, fail := s.member(ctx, req)
+	me, fail := s.member(ctx, req)
 	if fail != nil {
 		return *fail
 	}
@@ -171,7 +171,7 @@ func (s *Server) removeMember(ctx context.Context, req events.APIGatewayV2HTTPRe
 		return jsonResponse(http.StatusNotFound, Error{Message: "member not found"})
 	}
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		return serverError(ctx, req, me.Id, err)
 	}
 	return noContent()
 }
