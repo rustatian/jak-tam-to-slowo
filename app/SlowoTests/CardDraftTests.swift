@@ -171,13 +171,13 @@ let draftCases: [DraftCase] = [
         calls: ["getMe", "createDraft", "getDraft"], inputs: ["createDraft g1 лук -", "getDraft g1 d1"], error: .unavailable, step: .idle
     ),
     DraftCase(
-        name: "a draft that does not end stops after 120 reads",
+        name: "a draft that does not end stops after 147 reads",
         answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createDraft: [accepted(queued)], getDraft: Array(repeating: read(running), count: 121)
+            getMe: [.ok(.init(body: .json(grouped)))], createDraft: [accepted(queued)], getDraft: Array(repeating: read(running), count: 148)
         ),
         action: { try await $0.request(text: "лук") },
-        calls: ["getMe", "createDraft"] + Array(repeating: "getDraft", count: 120),
-        inputs: ["createDraft g1 лук -"] + Array(repeating: "getDraft g1 d1", count: 120),
+        calls: ["getMe", "createDraft"] + Array(repeating: "getDraft", count: 147),
+        inputs: ["createDraft g1 лук -"] + Array(repeating: "getDraft g1 d1", count: 147),
         error: .unavailable, step: .idle
     ),
     DraftCase(

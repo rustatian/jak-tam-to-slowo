@@ -14,7 +14,7 @@ struct ConsentView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     Text("Aplikacja korzysta z AI, gdy dodajesz fiszki i sprawdzasz odpowiedzi.")
                     Label {
-                        Text("Tekst: słowa, zdania i Twoje odpowiedzi wysyłamy do firmy Anthropic w USA. Ten tekst jest przetwarzany poza Unią Europejską.")
+                        Text("Tekst: słowa, zdania i Twoje odpowiedzi wysyłamy do usługi Google Cloud Vertex AI w Unii Europejskiej.")
                     } icon: {
                         Image(systemName: "text.bubble")
                     }

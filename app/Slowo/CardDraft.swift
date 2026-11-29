@@ -77,8 +77,8 @@ final class CardDraft {
             }
         }
 
-        // 120 reads with the pause of 1.5 seconds match the limit of 180 seconds for a draft.
-        for _ in 0..<120 {
+        // 147 reads with the pause of 1.5 seconds are longer than the limit of 220 seconds for a draft.
+        for _ in 0..<147 {
             try await Task.sleep(for: pause)
             switch try await api.getDraft(.init(path: .init(groupId: groupId, draftId: id))) {
             case let .ok(ok):
