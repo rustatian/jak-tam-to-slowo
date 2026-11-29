@@ -165,7 +165,7 @@ func (s *Server) runDraft(ctx context.Context, event JobEvent, input []byte) err
 	}
 	// The input of a stored job always marshals.
 	text, _ := json.Marshal(body)
-	req := AIRequest{Model: "gemini-4-neon", Effort: "XHIGH", MaxTokens: 64000, System: draftPrompt, Schema: draftSchema(body), Input: string(text)}
+	req := AIRequest{Model: "gemini-4-neon", Effort: "HIGH", MaxTokens: 64000, System: draftPrompt, Schema: draftSchema(body), Input: string(text)}
 	var (
 		result  map[string]any
 		fail    DraftError
