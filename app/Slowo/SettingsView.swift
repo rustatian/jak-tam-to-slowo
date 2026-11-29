@@ -5,6 +5,7 @@ struct SettingsView: View {
     let session: Session
     let reminder: Reminder
     let push: PushRegistration
+    let progress: LearningProgress
 
     @State private var pendingDirection: Components.Schemas.Direction?
     @State private var pendingReminder: Bool?
@@ -16,9 +17,25 @@ struct SettingsView: View {
     @State private var deletingAccount = false
     @Environment(\.scenePhase) private var scenePhase
 
+    private var dailyGoalBinding: Binding<Int> {
+        Binding {
+            progress.dailyGoal
+        } set: {
+            progress.dailyGoal = $0
+        }
+    }
+
     var body: some View {
         ThemedForm {
             if let me = profile.me {
+                Section("Postęp") {
+                    ProgressSummaryCard(progress: progress)
+                    Picker("Cel dzienny", selection: dailyGoalBinding) {
+                        ForEach(LearningProgress.goalPresets, id: \.self) { count in
+                            Text("\(count) fiszek").tag(count)
+                        }
+                    }
+                }
                 Section("Profil") {
                     NavigationLink {
                         NameView(title: "Nazwa w grupie", name: me.displayName) { try await profile.update(.init(displayName: $0)) }

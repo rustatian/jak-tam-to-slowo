@@ -1,11 +1,14 @@
 import SwiftUI
 
-/// Training screen for an open race: live scoreboard, translation card, answer field, and end-of-race summary.
+/// Training screen for an open race: live scoreboard, translation card, answer field, and end-of-race celebration.
 struct RaceStudyView: View {
     let profile: Profile
     let races: Races
+    let progress: LearningProgress
 
     @State private var text = ""
+    @State private var cardReward: ReviewReward?
+    @State private var burst = 0
     @State private var working = false
     @State private var failed = false
     @State private var error: String?
@@ -78,6 +81,14 @@ struct RaceStudyView: View {
                 await loadStudy()
             }
         }
+        .task(id: races.endedRace?.id) {
+            if let ended = races.endedRace,
+               ended.status == .finished,
+               ended.winnerId != nil,
+               ended.winnerId == profile.me?.id {
+                progress.recordRaceWin(raceId: ended.id)
+            }
+        }
         .task(id: PollKey(groupId: profile.me?.groupId, raceId: races.current?.id, active: visible && scenePhase == .active)) {
             guard visible, scenePhase == .active, profile.me?.groupId != nil, races.current != nil else { return }
             while !Task.isCancelled {
@@ -88,16 +99,22 @@ struct RaceStudyView: View {
         }
         .onChange(of: races.card) {
             text = ""
+            cardReward = nil
         }
         .sensoryFeedback(.success, trigger: races.review) { _, new in new?.grade == .correct }
+        .sensoryFeedback(.warning, trigger: races.review) { _, new in new?.grade == .almost }
+        .sensoryFeedback(.error, trigger: races.review) { _, new in new?.grade == .again }
     }
 
     private func trainingContent(_ race: Components.Schemas.Race) -> some View {
         let header: LocalizedStringKey = race.direction == .ruPl ? "Odpowiedź po polsku" : "Odpowiedź po rosyjsku"
         let fieldShape = RoundedRectangle(cornerRadius: 16)
         return ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 RaceScoreboardCard(race: race, meId: profile.me?.id, delta: races.review?.race?.delta)
+                if let reward = cardReward, reward.didLevelUp || reward.didCompleteGoal {
+                    RewardToastView(reward: reward)
+                }
                 if let card = races.card {
                     StudyCardView(
                         card: card,
@@ -105,9 +122,14 @@ struct RaceStudyView: View {
                         review: races.review,
                         answer: text,
                         edges: min(2, max(0, (races.queue?.count ?? 1) - 1)),
-                        canSwipe: races.review != nil && !working
+                        canSwipe: races.review != nil && !working,
+                        rewardXP: cardReward?.xp,
+                        comboBonus: cardReward?.comboBonus ?? false
                     ) { advance() }
                     .id(card.card.id)
+                    .overlay(alignment: .top) {
+                        CelebrationBurstView(trigger: burst)
+                    }
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text(header).font(.footnote.bold()).foregroundStyle(.secondary)
@@ -138,8 +160,11 @@ struct RaceStudyView: View {
                             ProgressView("Sprawdzanie odpowiedzi…").frame(maxWidth: .infinity)
                         }
                     } else {
-                        Label("Przesuń fiszkę, aby przejść dalej", systemImage: "arrow.left.arrow.right")
-                            .font(.subheadline)
+                        Button("Dalej") { advance() }
+                            .buttonStyle(PrimaryButtonStyle(tint: nextButtonTint))
+                            .disabled(working)
+                        Label("Możesz też przesunąć fiszkę", systemImage: "arrow.left.arrow.right")
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity)
                     }
@@ -163,10 +188,19 @@ struct RaceStudyView: View {
                 }
             }
             .padding(16)
+            .animation(.spring(duration: 0.35, bounce: 0.25), value: cardReward)
         }
         .refreshable {
             await races.poll()
             await loadStudy()
+        }
+    }
+
+    private var nextButtonTint: Color {
+        switch races.review?.grade {
+        case .correct: Theme.good
+        case .almost: Theme.almost
+        case .again, nil: Theme.accent
         }
     }
 
@@ -201,6 +235,13 @@ struct RaceStudyView: View {
             defer { working = false }
             do {
                 try await races.answer(answer)
+                if let grade = races.review?.grade {
+                    let reward = progress.recordReview(grade: grade)
+                    cardReward = reward
+                    if reward.didCompleteGoal || reward.didLevelUp || (reward.combo >= 3 && reward.combo.isMultiple(of: 3)) {
+                        burst += 1
+                    }
+                }
             } catch {
                 if races.endedRace == nil {
                     self.error = errorMessage(error)
@@ -223,19 +264,36 @@ private struct RaceScoreboardCard: View {
     let meId: String?
     let delta: Int?
 
+    private var topScore: Int {
+        race.participants.map(\.score).max() ?? 0
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Chip(race.directionBadge)
+                Chip(race.directionBadge, color: Theme.accent, systemImage: "arrow.left.arrow.right")
                 Spacer()
                 if let delta {
                     deltaBadge(delta)
                 } else if race.isWaiting {
-                    Chip("Czekamy")
+                    Chip("Czekamy", color: Theme.almost, systemImage: "hourglass")
+                } else {
+                    HStack(spacing: 5) {
+                        Circle().fill(Theme.good).frame(width: 7, height: 7)
+                        Text("Na żywo")
+                            .font(.caption.bold())
+                            .foregroundStyle(Theme.good)
+                    }
                 }
             }
             ForEach(race.participants, id: \.id) { participant in
-                RaceProgressBarRow(participant: participant, isMe: participant.userId == meId, target: race.target, isWinner: race.winnerId != nil && participant.userId == race.winnerId)
+                RaceProgressBarRow(
+                    participant: participant,
+                    isMe: participant.userId == meId,
+                    target: race.target,
+                    isWinner: race.winnerId != nil && participant.userId == race.winnerId,
+                    isLeader: topScore > 0 && participant.score == topScore
+                )
             }
             if race.isWaiting {
                 Text("Czekamy na drugą osobę. Punkty zaczną się liczyć po dołączeniu.")
@@ -263,6 +321,8 @@ private struct RaceEndedView: View {
     let meId: String?
     let done: () -> Void
 
+    @State private var burst = 0
+
     private var didWin: Bool {
         race.status == .finished && race.winnerId != nil && race.winnerId == meId
     }
@@ -270,22 +330,7 @@ private struct RaceEndedView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                VStack(spacing: 10) {
-                    Image(systemName: race.status == .finished ? "trophy.fill" : "flag.slash")
-                        .font(.system(size: 44))
-                        .foregroundStyle(didWin ? Theme.good : Theme.accent)
-                    Text(title)
-                        .font(.title2.bold())
-                        .multilineTextAlignment(.center)
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .cardStyle(border: didWin ? Theme.good : Theme.line)
+                heroCard
 
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Wyniki").font(.headline)
@@ -301,9 +346,78 @@ private struct RaceEndedView: View {
                 .cardStyle()
 
                 Button("Wróć do zawodów", action: done)
-                    .buttonStyle(PrimaryButtonStyle())
+                    .buttonStyle(PrimaryButtonStyle(tint: didWin ? Theme.good : Theme.accent))
             }
             .padding(16)
+        }
+        .onAppear {
+            if didWin {
+                burst += 1
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var heroCard: some View {
+        if didWin {
+            let shape = RoundedRectangle(cornerRadius: 24)
+            VStack(spacing: 10) {
+                ZStack {
+                    CelebrationBurstView(trigger: burst)
+                    Circle()
+                        .fill(.white.opacity(0.22))
+                        .frame(width: 72, height: 72)
+                    Image(systemName: "trophy.fill")
+                        .font(.system(size: 34, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                Text(title)
+                    .font(.title2.bold())
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .multilineTextAlignment(.center)
+                }
+                HStack(spacing: 5) {
+                    Image(systemName: "star.fill")
+                        .font(.caption.bold())
+                        .foregroundStyle(Theme.gold)
+                    Text(verbatim: "+\(LearningProgress.raceWinBonusXP) XP za wygraną")
+                        .font(.caption.bold())
+                        .foregroundStyle(.white)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(.white.opacity(0.2), in: Capsule())
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 24)
+            .frame(maxWidth: .infinity)
+            .background(Theme.victoryGradient, in: shape)
+            .background {
+                shape.fill(Theme.good.mix(with: .black, by: 0.32)).offset(y: 6)
+            }
+            .padding(.bottom, 6)
+        } else {
+            VStack(spacing: 10) {
+                Image(systemName: race.status == .finished ? "trophy.fill" : "flag.slash")
+                    .font(.system(size: 44))
+                    .foregroundStyle(race.status == .finished ? Theme.gold : Theme.accent)
+                Text(title)
+                    .font(.title2.bold())
+                    .multilineTextAlignment(.center)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .cardStyle()
         }
     }
 
@@ -324,35 +438,68 @@ private struct RaceEndedView: View {
     }
 }
 
-/// One participant row with name, score fraction, and progress bar.
+/// One participant row with avatar badge, name, score fraction, and animated gradient progress bar.
 struct RaceProgressBarRow: View {
     let participant: Components.Schemas.RaceParticipant
     let isMe: Bool
     let target: Int
     let isWinner: Bool
+    var isLeader: Bool = false
+
+    private var fraction: Double {
+        guard target > 0 else { return 0 }
+        return min(1, max(0, Double(participant.score) / Double(target)))
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                if isWinner {
-                    Image(systemName: "trophy.fill")
-                        .font(.caption)
-                        .foregroundStyle(Theme.good)
+        HStack(spacing: 10) {
+            AvatarBadge(name: participant.label, size: 30, isLeader: isWinner || isLeader)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Text(participant.label)
+                        .font(isMe ? .subheadline.bold() : .subheadline)
+                        .lineLimit(1)
+                    if isMe {
+                        Text("Ty")
+                            .font(.caption2.bold())
+                            .foregroundStyle(Theme.accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Theme.accent.opacity(0.14), in: Capsule())
+                    }
+                    Spacer()
+                    Text(verbatim: "\(participant.score)/\(target)")
+                        .font(.subheadline.bold().monospacedDigit())
+                        .foregroundStyle(isWinner ? Theme.good : .primary)
                 }
-                Text(participant.label)
-                    .font(isMe ? .subheadline.bold() : .subheadline)
-                if isMe {
-                    Text("Ty")
-                        .font(.caption.bold())
-                        .foregroundStyle(.secondary)
+                GeometryReader { proxy in
+                    let fillWidth = fraction > 0 ? max(8, proxy.size.width * fraction) : 0
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Theme.line.opacity(0.65))
+                        if fillWidth > 0 {
+                            Capsule()
+                                .fill(barGradient)
+                                .frame(width: fillWidth)
+                                .animation(.spring(duration: 0.45, bounce: 0.2), value: fraction)
+                        }
+                    }
                 }
-                Spacer()
-                Text(verbatim: "\(participant.score)/\(target)")
-                    .font(.subheadline.bold().monospacedDigit())
-                    .foregroundStyle(isWinner ? Theme.good : .primary)
+                .frame(height: 8)
             }
-            ProgressView(value: Double(min(participant.score, target)), total: Double(max(1, target)))
-                .tint(isWinner ? Theme.good : (isMe ? Theme.accent : Theme.waiting))
         }
+    }
+
+    private var barGradient: LinearGradient {
+        if isWinner {
+            return Theme.victoryGradient
+        }
+        if isMe {
+            return Theme.heroGradient
+        }
+        return LinearGradient(
+            colors: [Theme.waiting.mix(with: .white, by: 0.1), Theme.waiting],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
     }
 }

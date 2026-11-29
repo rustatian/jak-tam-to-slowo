@@ -7,12 +7,15 @@ struct QueueStripView: View {
     var body: some View {
         HStack(spacing: 4) {
             ForEach(Array(strip.segments.enumerated()), id: \.offset) { _, segment in
-                Capsule().fill(color(segment)).frame(height: 10)
+                Capsule()
+                    .fill(color(segment))
+                    .frame(height: segment == .current ? 12 : 9)
             }
             if strip.more > 0 {
                 Text(verbatim: "+\(strip.more)").font(.caption.bold()).foregroundStyle(.secondary)
             }
         }
+        .animation(.spring(duration: 0.3, bounce: 0.25), value: strip.segments)
         // The count in the top bar gives the same fact.
         .accessibilityHidden(true)
     }
@@ -39,22 +42,32 @@ struct StudyCardView: View {
     /// The number of card edges under the card: 0, 1 or 2.
     let edges: Int
     let canSwipe: Bool
+    var rewardXP: Int? = nil
+    var comboBonus: Bool = false
     let next: () -> Void
 
     /// The horizontal offset of the card during a swipe.
     @State private var offset: CGFloat = 0
     @State private var dismissed = false
+    @State private var shakeTrigger: CGFloat = 0
+    @State private var popScale: CGFloat = 1
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(spacing: 8) {
                 switch review?.grade {
-                case .correct: gradeLabel("Dobrze", systemImage: "checkmark.circle.fill", color: Theme.good)
+                case .correct: gradeLabel(praiseLabel, systemImage: "checkmark.circle.fill", color: Theme.good)
                 case .almost: gradeLabel("Prawie dobrze", systemImage: "exclamationmark.circle.fill", color: Theme.almost)
                 case .again: gradeLabel("Powtórz", systemImage: "xmark.circle.fill", color: Theme.miss)
-                case nil: Chip(kindLabel)
+                case nil:
+                    Chip(
+                        card.card.kind.displayLabel,
+                        color: card.card.kind.badgeColor,
+                        systemImage: card.card.kind.systemImage
+                    )
                 }
-                Spacer()
+                Spacer(minLength: 4)
                 if review?.grade == .almost || review?.grade == .again {
                     Label(card.weightText, systemImage: "scalemass")
                         .font(.caption.bold())
@@ -62,13 +75,42 @@ struct StudyCardView: View {
                         .padding(.vertical, 3)
                         .background(border.opacity(0.15), in: Capsule())
                 }
+                if review != nil, let rewardXP, rewardXP > 0 {
+                    Chip(
+                        "+\(rewardXP) XP",
+                        color: comboBonus ? Theme.flame : Theme.gold,
+                        systemImage: comboBonus ? "bolt.fill" : "star.fill"
+                    )
+                    .transition(.scale(scale: 0.7).combined(with: .opacity))
+                }
             }
             content
         }
         .cardStyle(border: border)
+        .scaleEffect(popScale)
+        .modifier(ShakeEffect(shakes: shakeTrigger))
         .offset(x: offset)
         .rotationEffect(.degrees(offset / 20))
         .simultaneousGesture(swipe, isEnabled: canSwipe && !dismissed)
+        .onChange(of: review?.grade) { _, grade in
+            guard !reduceMotion, let grade else { return }
+            switch grade {
+            case .correct:
+                withAnimation(.spring(duration: 0.18, bounce: 0.45)) {
+                    popScale = 1.03
+                } completion: {
+                    withAnimation(.spring(duration: 0.25)) {
+                        popScale = 1
+                    }
+                }
+            case .again:
+                withAnimation(.easeInOut(duration: 0.36)) {
+                    shakeTrigger += 3
+                }
+            case .almost:
+                break
+            }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityActions {
             if canSwipe && !dismissed {
@@ -114,12 +156,11 @@ struct StudyCardView: View {
             }
     }
 
-    private var kindLabel: String {
-        switch card.card.kind {
-        case .translation: "Słówko"
-        case .idiom: "Idiom"
-        case .grammar: "Gramatyka"
-        }
+    /// Deterministic gender-neutral praise picked per card so it stays stable while the review is on screen.
+    private var praiseLabel: LocalizedStringKey {
+        let phrases: [LocalizedStringKey] = ["Świetnie!", "Brawo!", "Celnie!", "Idealnie!"]
+        let hash = card.card.id.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
+        return phrases[abs(hash) % phrases.count]
     }
 
     private var border: Color {

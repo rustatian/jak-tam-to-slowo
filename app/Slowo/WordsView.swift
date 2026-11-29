@@ -117,18 +117,33 @@ struct WordsView: View {
                 Section {
                     ForEach(list, id: \.id) { card in
                         NavigationLink(value: card) {
-                            VStack(alignment: .leading) {
-                                HStack {
-                                    Text(card.pl)
-                                    if card.grammar != nil { Chip("Gramatyka") }
-                                }
-                                if let grammar = card.grammar {
-                                    Text(grammar.topic + " · " + card.examplePl)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(2)
-                                } else {
-                                    Text(card.ru + " · " + card.meaningRu)
-                                        .foregroundStyle(.secondary)
+                            HStack(spacing: 12) {
+                                RoundedRectangle(cornerRadius: 10)
+                                    .fill(card.kind.badgeColor.opacity(0.14))
+                                    .frame(width: 34, height: 34)
+                                    .overlay {
+                                        Image(systemName: card.kind.systemImage)
+                                            .font(.subheadline.bold())
+                                            .foregroundStyle(card.kind.badgeColor)
+                                    }
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(card.pl).font(.headline)
+                                        if card.grammar != nil {
+                                            Chip("Gramatyka", color: Theme.grammar)
+                                        }
+                                    }
+                                    if let grammar = card.grammar {
+                                        Text(grammar.topic + " · " + card.examplePl)
+                                            .font(.subheadline)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(2)
+                                    } else {
+                                        Text(card.ru + " · " + card.meaningRu)
+                                            .font(.subheadline)
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
                             }
                         }

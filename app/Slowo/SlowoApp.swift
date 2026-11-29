@@ -112,6 +112,7 @@ struct SignedInView: View {
     @State private var draft: CardDraft
     @State private var check: GrammarCheck
     @State private var races: Races
+    @State private var progress = LearningProgress()
     @State private var failed = false
     @State private var offeringConsent = false
     @State private var tab = AppTab.study
@@ -149,7 +150,13 @@ struct SignedInView: View {
             TabView(selection: $tab) {
                 Tab("Nauka", systemImage: "graduationcap", value: .study) {
                     NavigationStack {
-                        StudyView(profile: profile, study: study)
+                        StudyView(
+                            profile: profile,
+                            study: study,
+                            progress: progress,
+                            openRaces: { tab = .contests },
+                            openAdd: { tab = .add }
+                        )
                     }
                 }
                 Tab("Słówka", systemImage: "books.vertical", value: .words) {
@@ -164,7 +171,7 @@ struct SignedInView: View {
                 }
                 Tab("Zawody", systemImage: "flag.checkered", value: .contests) {
                     NavigationStack {
-                        RacesView(profile: profile, races: races)
+                        RacesView(profile: profile, races: races, progress: progress)
                     }
                 }
                 Tab("Grupa", systemImage: "person.3", value: .group) {
@@ -173,7 +180,13 @@ struct SignedInView: View {
                             .toolbar {
                                 ToolbarItem(placement: .topBarTrailing) {
                                     NavigationLink {
-                                        SettingsView(profile: profile, session: session, reminder: reminder, push: push)
+                                        SettingsView(
+                                            profile: profile,
+                                            session: session,
+                                            reminder: reminder,
+                                            push: push,
+                                            progress: progress
+                                        )
                                     } label: {
                                         Label("Ustawienia", systemImage: "gearshape")
                                     }
@@ -186,6 +199,7 @@ struct SignedInView: View {
             .scrollDismissesKeyboard(.immediately)
             // A new group has its own due time. The next queue answer schedules the notification again.
             .onChange(of: profile.me?.groupId) { reminder.clear() }
+            .onChange(of: profile.me?.id) { _, id in progress.bind(userId: id) }
             // SwiftUI calls each setter with false also when the code closes the sheet.
             // The invitation setter forgets the token only while the model still shows the invitation.
             // The consent setter ends the offer only when no invitation takes the place of the consent sheet.
@@ -209,6 +223,7 @@ struct SignedInView: View {
     private func load() async {
         do {
             try await profile.load()
+            progress.bind(userId: profile.me?.id)
             offeringConsent = session.signedInThisRun && profile.me?.aiConsentAt == nil
             if link.token != nil {
                 link.isPresented = true

@@ -252,6 +252,11 @@ private struct MemberRow: View {
         if isMe {
             LabeledContent {
                 Text("Ty")
+                    .font(.caption.bold())
+                    .foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Theme.accent.opacity(0.14), in: Capsule())
             } label: {
                 label(name)
             }
@@ -268,21 +273,10 @@ private struct MemberRow: View {
         }
     }
 
-    /// The name after a circle with its first letter.
+    /// The name after a colorful avatar badge with its first letter.
     private func label(_ name: String) -> some View {
         HStack(spacing: 12) {
-            // The letter is in an overlay, so the row separator starts at the name.
-            Circle().fill(Theme.accent)
-                .frame(width: 36, height: 36)
-                .overlay {
-                    if let first = member.displayName.first {
-                        Text(first.uppercased()).font(.headline)
-                    } else {
-                        Image(systemName: "person.fill")
-                    }
-                }
-                .foregroundStyle(Theme.onAccent)
-                .accessibilityHidden(true)
+            AvatarBadge(name: member.displayName.isEmpty ? "?" : member.displayName, size: 36)
             Text(name)
         }
     }
