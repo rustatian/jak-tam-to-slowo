@@ -149,7 +149,7 @@ func TestGradeRequest(t *testing.T) {
 				t.Errorf("schema = %s, want %s", gotSchema, tt.wantSchema)
 			}
 			req.Schema = nil
-			if want := (AIRequest{Model: "gemini-4-neon", Effort: "XHIGH", MaxTokens: 64000, System: tt.wantSystem, Input: tt.wantInput}); !reflect.DeepEqual(req, want) {
+			if want := (AIRequest{Model: "gemini-4-neon", Effort: "HIGH", MaxTokens: 64000, System: tt.wantSystem, Input: tt.wantInput}); !reflect.DeepEqual(req, want) {
 				t.Errorf("request = %+v, want %+v", req, want)
 			}
 			if earliest, latest := before.Add(25*time.Second), after.Add(25*time.Second); !hasDeadline || deadline.Before(earliest) || deadline.After(latest) {
