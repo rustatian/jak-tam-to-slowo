@@ -62,9 +62,9 @@ func (s *Server) getDraft(ctx context.Context, req events.APIGatewayV2HTTPReques
 	if fail != nil {
 		return *fail
 	}
-	// A job that did not end in 180 seconds reads as failed with unavailable, by the clock of the database. The job
-	// function claims a draft only in its first 60 seconds and makes at most two calls of 50 seconds each.
-	const late = "status IN ('queued', 'running') AND created_at < now() - interval '180 seconds'"
+	// A job that did not end in 220 seconds reads as failed with unavailable, by the clock of the database. The job
+	// function claims a draft only in its first 60 seconds and makes at most two calls of 80 seconds each.
+	const late = "status IN ('queued', 'running') AND created_at < now() - interval '220 seconds'"
 	draft := Draft{Id: req.PathParameters["draftId"]}
 	draftID, ok := parseUUID(draft.Id)
 	if !ok {
@@ -83,24 +83,26 @@ func (s *Server) getDraft(ctx context.Context, req events.APIGatewayV2HTTPReques
 }
 
 // choicesForm and draftForm are the two forms of the result of a draft job: the meanings of the text, or a draft of
-// a card. They are JSON text because the model writes the properties of its answer in the order of the schema, and
-// the encoder writes a Go map with sorted keys. kind is first, so the model names the form before it writes the
-// content. The card has its properties in the order of the prompt.
-// https://platform.claude.com/docs/en/build-with-claude/structured-outputs#property-ordering
+// a card. propertyOrdering puts kind before the payload and keeps card fields in prompt order.
 const (
-	choicesForm = `{"type":"object","properties":{"kind":{"type":"string","enum":["choices"]},"choices":{"type":"array","items":{"type":"string"}}},"required":["kind","choices"],"additionalProperties":false}`
-	draftForm   = `{"type":"object","properties":{"kind":{"type":"string","enum":["draft"]},"card":{"type":"object","properties":{"pl":{"type":"string"},"ru":{"type":"string"},"examplePl":{"type":"string"},"exampleRu":{"type":"string"},"meaningRu":{"type":"string"},"alternativesPl":{"type":"array","items":{"type":"string"}},"alternativesRu":{"type":"array","items":{"type":"string"}}},"required":["pl","ru","examplePl","exampleRu","meaningRu","alternativesPl","alternativesRu"],"additionalProperties":false}},"required":["kind","card"],"additionalProperties":false}`
+	choicesForm = `{"type":"object","properties":{"kind":{"type":"string","enum":["choices"]},"choices":{"type":"array","items":{"type":"string"}}},"propertyOrdering":["kind","choices"],"required":["kind","choices"],"additionalProperties":false}`
+	draftForm   = `{"type":"object","properties":{"kind":{"type":"string","enum":["draft"]},"card":{"type":"object","properties":{"pl":{"type":"string"},"ru":{"type":"string"},"examplePl":{"type":"string"},"exampleRu":{"type":"string"},"meaningRu":{"type":"string"},"alternativesPl":{"type":"array","items":{"type":"string"}},"alternativesRu":{"type":"array","items":{"type":"string"}}},"propertyOrdering":["pl","ru","examplePl","exampleRu","meaningRu","alternativesPl","alternativesRu"],"required":["pl","ru","examplePl","exampleRu","meaningRu","alternativesPl","alternativesRu"],"additionalProperties":false}},"propertyOrdering":["kind","card"],"required":["kind","card"],"additionalProperties":false}`
 )
 
 // draftSchema is the JSON schema of the answer of a draft job for the input. An input with a picked meaning allows
 // only a draft: in some calls the model answers with meanings again when the schema allows them.
-// https://platform.claude.com/docs/en/build-with-claude/structured-outputs
 func draftSchema(input DraftCreate) map[string]any {
 	result := `{"anyOf":[` + choicesForm + `,` + draftForm + `]}`
 	if input.MeaningRu != nil {
 		result = draftForm
 	}
-	return map[string]any{"type": "object", "properties": map[string]any{"result": jsontext.Value(result)}, "required": []any{"result"}, "additionalProperties": false}
+	return map[string]any{
+		"type":                 "object",
+		"properties":           map[string]any{"result": jsontext.Value(result)},
+		"propertyOrdering":     []any{"result"},
+		"required":             []any{"result"},
+		"additionalProperties": false,
+	}
 }
 
 // draftPrompt is the system prompt of a draft job.
@@ -115,7 +117,7 @@ type JobEvent struct {
 }
 
 // claimJob sets a queued job of the user to running, reports whether it did, and returns the kind and the input of
-// the job. A job of 60 seconds or more stays queued, so no job ends after the poll shows it as failed (at 180 seconds
+// the job. A job of 60 seconds or more stays queued, so no job ends after the poll shows it as failed (at 220 seconds
 // for a draft, at 320 seconds for a grammar check).
 func (s *Server) claimJob(ctx context.Context, userID, jobID string) (kind string, input []byte, claimed bool, err error) {
 	id, ok := parseUUID(jobID)
@@ -160,14 +162,14 @@ func (s *Server) runDraft(ctx context.Context, event JobEvent, input []byte) err
 	}
 	// The input of a stored job always marshals.
 	text, _ := json.Marshal(body)
-	req := AIRequest{Model: "claude-opus-5-5", Effort: "high", MaxTokens: 16000, System: draftPrompt, Schema: draftSchema(body), Input: string(text)}
+	req := AIRequest{Model: "gemini-4-neon", Effort: "XHIGH", MaxTokens: 64000, System: draftPrompt, Schema: draftSchema(body), Input: string(text)}
 	var (
 		result  map[string]any
 		fail    DraftError
 		callErr error
 	)
 	for n := 1; n <= 2; n++ {
-		callCtx, cancel := context.WithTimeout(ctx, 50*time.Second)
+		callCtx, cancel := context.WithTimeout(ctx, 80*time.Second)
 		start := time.Now()
 		var resp AIResponse
 		resp, callErr = s.AI(callCtx, req)
@@ -208,19 +210,19 @@ func (s *Server) endJob(ctx context.Context, event JobEvent, result map[string]a
 }
 
 // logCall writes the log line msg for one call of the AI model in the job of the event, with the pairs of more after
-// attempts. The line has no text of the learner and no text of the answer: cause names the broken rule or gives counts.
+// usage. The line has no text of the learner and no text of the answer: cause names the broken rule or gives counts.
 func logCall(ctx context.Context, msg string, event JobEvent, fail, cause string, resp AIResponse, duration time.Duration, callErr error, more ...any) {
 	level, args := slog.LevelInfo, append([]any{"jobId", event.JobID, "userId", event.UserID, "outcome", cmp.Or(fail, "done"), "cause", cause, "model", resp.Model,
-		"stopReason", resp.StopReason, "duration", duration, "requestId", resp.RequestID, "inferenceGeo", resp.InferenceGeo, "attempts", resp.Attempts}, more...)
+		"finishReason", resp.FinishReason, "blockedReason", resp.BlockedReason, "duration", duration, "requestId", resp.RequestID, "location", resp.Location, "usage", resp.Usage}, more...)
 	if callErr != nil {
 		level, args = slog.LevelError, append(args, "error", callErr)
 	}
 	slog.Log(ctx, level, msg, args...)
 }
 
-// needsOperator reports that the API answered the call with a status of 400 to 404: a bad request, the spend limit,
-// the API key, the billing, the permission or the model. The error of the function makes its alarm send an email.
-// https://platform.claude.com/docs/en/api/errors#http-errors
+// needsOperator reports that Vertex AI answered the call with a status of 400 to 404: an invalid request, bad
+// credentials, missing IAM permission, or unknown model. The error of the function makes its alarm send an email.
+// https://pkg.go.dev/google.golang.org/genai#APIError
 func needsOperator(callErr error) bool {
 	apiErr, ok := errors.AsType[*AIError](callErr)
 	return ok && apiErr.Status >= 400 && apiErr.Status <= 404
@@ -229,16 +231,15 @@ func needsOperator(callErr error) bool {
 // draftOutcome checks the answer of the call for the input of a draft job. fail is the cause of a failed job; when it
 // is empty, the job is done with result. cause tells the log what an invalid answer broke: the rule of a card, or the
 // counts of a list of meanings.
-// https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons
 func draftOutcome(input DraftCreate, resp AIResponse, callErr error) (result map[string]any, fail DraftError, cause string) {
 	switch {
 	case callErr != nil:
 		return nil, DraftErrorUnavailable, ""
-	// A refusal can come with a text, so the stop reason is read first.
-	case resp.StopReason == "refusal":
+	// A blocked prompt or safety stop can still carry text, so refusal is checked first.
+	case isRefusal(resp):
 		return nil, DraftErrorRefused, ""
-	case resp.StopReason != "end_turn":
-		return nil, DraftErrorInvalid, "stop reason"
+	case resp.FinishReason != "STOP":
+		return nil, DraftErrorInvalid, "finish reason"
 	}
 	var answer struct {
 		Result struct {

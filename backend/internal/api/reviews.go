@@ -182,14 +182,18 @@ var gradePrompt string
 //go:embed grade_grammar_prompt.txt
 var gradeGrammarPrompt string
 
-// gradeProperties is JSON text, because the model writes the properties of its answer in the order of the schema, and
-// the encoder writes a Go map with sorted keys. explanation is first, so the model writes the reason before it selects
-// the grade.
-// https://platform.claude.com/docs/en/build-with-claude/structured-outputs#property-ordering
+// gradeProperties is the JSON schema properties for an AI grade.
 const gradeProperties = `{"explanation":{"type":"string"},"grade":{"type":"string","enum":["correct","almost","again"]}}`
 
-// gradeSchema is the JSON schema of the answer of a grade of the AI model.
-var gradeSchema = map[string]any{"type": "object", "properties": jsontext.Value(gradeProperties), "required": []any{"explanation", "grade"}, "additionalProperties": false}
+// gradeSchema is the JSON schema of the answer of a grade of the AI model. propertyOrdering puts explanation before
+// grade so the model writes the reason before it selects the grade.
+var gradeSchema = map[string]any{
+	"type":                 "object",
+	"properties":           jsontext.Value(gradeProperties),
+	"propertyOrdering":     []any{"explanation", "grade"},
+	"required":             []any{"explanation", "grade"},
+	"additionalProperties": false,
+}
 
 // aiGrade is the grade of the AI model for one answer.
 type aiGrade struct {
@@ -199,16 +203,15 @@ type aiGrade struct {
 
 // gradeOutcome checks the answer of the call for a grade. cause names the first broken rule for the log, and it is
 // empty for a valid answer.
-// https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons
 func gradeOutcome(resp AIResponse, callErr error) (g aiGrade, cause string) {
 	switch {
 	case callErr != nil:
 		return aiGrade{}, "call"
-	// A refusal can come with a text, so the stop reason is read first.
-	case resp.StopReason == "refusal":
+	// A blocked prompt or safety stop can still carry text, so refusal is checked first.
+	case isRefusal(resp):
 		return aiGrade{}, "refusal"
-	case resp.StopReason != "end_turn":
-		return aiGrade{}, "stop reason"
+	case resp.FinishReason != "STOP":
+		return aiGrade{}, "finish reason"
 	}
 	var answer struct {
 		Grade       string `json:"grade"`
@@ -217,8 +220,6 @@ func gradeOutcome(resp AIResponse, callErr error) (g aiGrade, cause string) {
 	if err := json.Unmarshal([]byte(resp.Text), &answer); err != nil {
 		return aiGrade{}, "not the JSON of the schema"
 	}
-	// Structured outputs do not guarantee the capital letters of an enum value.
-	// https://platform.claude.com/docs/en/build-with-claude/structured-outputs#invalid-outputs
 	g = aiGrade{grade: Grade(strings.ToLower(answer.Grade)), explanation: strings.TrimSpace(answer.Explanation)}
 	if !g.grade.Valid() {
 		return aiGrade{}, "grade"
@@ -281,15 +282,15 @@ func (s *Server) gradeWithAI(ctx context.Context, sub string, card Card, directi
 	}
 	// The texts of a stored card and of a decoded body are valid UTF-8, so the input always marshals.
 	text, _ := json.Marshal(input)
-	callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	callCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	start := time.Now()
-	resp, callErr := s.AI(callCtx, AIRequest{Model: "claude-sonnet-5-5", Effort: "low", MaxTokens: 16000, System: system, Schema: gradeSchema, Input: string(text)})
+	resp, callErr := s.AI(callCtx, AIRequest{Model: "gemini-4-neon", Effort: "XHIGH", MaxTokens: 64000, System: system, Schema: gradeSchema, Input: string(text)})
 	duration := time.Since(start)
 	cancel()
 	g, cause := gradeOutcome(resp, callErr)
 	// The line has no text of the card, of the answer or of the explanation.
-	level, args := slog.LevelInfo, []any{"sub", sub, "cause", cause, "model", resp.Model, "stopReason", resp.StopReason, "duration", duration,
-		"requestId", resp.RequestID, "inferenceGeo", resp.InferenceGeo, "attempts", resp.Attempts}
+	level, args := slog.LevelInfo, []any{"sub", sub, "cause", cause, "model", resp.Model, "finishReason", resp.FinishReason,
+		"blockedReason", resp.BlockedReason, "duration", duration, "requestId", resp.RequestID, "location", resp.Location, "usage", resp.Usage}
 	if callErr != nil {
 		level, args = slog.LevelError, append(args, "error", callErr)
 	}

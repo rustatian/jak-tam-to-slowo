@@ -159,14 +159,14 @@ func TestGetDraft(t *testing.T) {
 			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'done', '{"text":"słowo"}', '` + choicesResult + `', NULL, now())`},
 		{name: "a failed job", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusFailed, Error: new(DraftErrorInvalid)},
 			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'failed', '{"text":"słowo"}', NULL, 'invalid', now())`},
-		{name: "a queued job of 181 seconds reads as failed", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusFailed, Error: new(DraftErrorUnavailable)},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now() - interval '181 seconds')`},
-		{name: "a running job of 181 seconds reads as failed", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusFailed, Error: new(DraftErrorUnavailable)},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'running', '{"text":"słowo"}', NULL, NULL, now() - interval '181 seconds')`},
-		{name: "a queued job of 170 seconds is queued", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusQueued},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now() - interval '170 seconds')`},
-		{name: "a done job of 181 seconds stays done", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusDone, Choices: choices},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'done', '{"text":"słowo"}', '` + choicesResult + `', NULL, now() - interval '181 seconds')`},
+		{name: "a queued job of 221 seconds reads as failed", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusFailed, Error: new(DraftErrorUnavailable)},
+			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now() - interval '221 seconds')`},
+		{name: "a running job of 221 seconds reads as failed", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusFailed, Error: new(DraftErrorUnavailable)},
+			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'running', '{"text":"słowo"}', NULL, NULL, now() - interval '221 seconds')`},
+		{name: "a queued job of 210 seconds is queued", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusQueued},
+			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now() - interval '210 seconds')`},
+		{name: "a done job of 221 seconds stays done", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusDone, Choices: choices},
+			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'done', '{"text":"słowo"}', '` + choicesResult + `', NULL, now() - interval '221 seconds')`},
 		{name: "a user without AI consent reads a draft", sub: subAdam, draftID: j2, wantStatus: 200, want: Draft{Status: DraftStatusQueued},
 			setup: addJob + `('sub-adam', '` + j2 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now())`},
 		{name: "the job of another member is not found", sub: subOla, draftID: j2, wantStatus: 404, wantBody: draftNotFound,
@@ -251,7 +251,7 @@ func TestRunJob(t *testing.T) {
 	const input = `'{"text":"słowo"}'`
 	// reply is an answer of the model that ends normally, with the result of the schema.
 	reply := func(result string) AIResponse {
-		return AIResponse{StopReason: "end_turn", Text: `{"result":` + result + `}`}
+		return AIResponse{FinishReason: "STOP", Text: `{"result":` + result + `}`}
 	}
 	draft := func(card string) AIResponse { return reply(`{"kind":"draft","card":` + card + `}`) }
 	choices := func(list string) AIResponse { return reply(`{"kind":"choices","choices":` + list + `}`) }
@@ -334,10 +334,12 @@ func TestRunJob(t *testing.T) {
 		{name: "a choice that is not a text is invalid", input: `{"text":"лук"}`, answer: choices(`["Овощ",1]`), wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
 		{name: "choices for an input with a meaning are invalid", input: `{"text":"лук","meaningRu":"Овощ"}`, answer: choices(`["Овощ","Оружие"]`),
 			wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
-		{name: "a text that is not JSON is invalid", answer: AIResponse{StopReason: "end_turn", Text: "Słowo"}, wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
-		{name: "the output limit is invalid", answer: AIResponse{StopReason: "max_tokens", Text: draft(draftCard).Text}, wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
-		{name: "a refusal", answer: AIResponse{StopReason: "refusal"}, wantCalls: 1, wantStatus: "failed", wantError: "refused"},
-		{name: "status 529 is unavailable", callErr: &AIError{Status: 529}, wantCalls: 1, wantStatus: "failed", wantError: "unavailable"},
+		{name: "a text that is not JSON is invalid", answer: AIResponse{FinishReason: "STOP", Text: "Słowo"}, wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
+		{name: "the output limit is invalid", answer: AIResponse{FinishReason: "MAX_TOKENS", Text: draft(draftCard).Text}, wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
+		{name: "a continuation stop is invalid", answer: AIResponse{FinishReason: "CONTINUATION", Text: draft(draftCard).Text}, wantCalls: 2, wantStatus: "failed", wantError: "invalid"},
+		{name: "a safety refusal", answer: AIResponse{FinishReason: "SAFETY"}, wantCalls: 1, wantStatus: "failed", wantError: "refused"},
+		{name: "a blocked prompt", answer: AIResponse{BlockedReason: "PROHIBITED_CONTENT"}, wantCalls: 1, wantStatus: "failed", wantError: "refused"},
+		{name: "status 503 is unavailable", callErr: &AIError{Status: 503}, wantCalls: 1, wantStatus: "failed", wantError: "unavailable"},
 		{name: "status 429 is unavailable", callErr: &AIError{Status: 429}, wantCalls: 1, wantStatus: "failed", wantError: "unavailable"},
 		{name: "a network error is unavailable", callErr: errors.New("connection reset by peer"), wantCalls: 1, wantStatus: "failed", wantError: "unavailable"},
 		{name: "the time limit is unavailable", callErr: context.DeadlineExceeded, wantCalls: 1, wantStatus: "failed", wantError: "unavailable"},
@@ -396,7 +398,7 @@ func TestRunJob(t *testing.T) {
 // TestDraftOutcomeCause checks the cause that the log line of a draft job gets for an answer of the model.
 func TestDraftOutcomeCause(t *testing.T) {
 	answer := func(result string) AIResponse {
-		return AIResponse{StopReason: "end_turn", Text: `{"result":` + result + `}`}
+		return AIResponse{FinishReason: "STOP", Text: `{"result":` + result + `}`}
 	}
 	draft := func(oldNew ...string) AIResponse {
 		return answer(`{"kind":"draft","card":` + strings.NewReplacer(oldNew...).Replace(draftCard) + `}`)
@@ -411,9 +413,10 @@ func TestDraftOutcomeCause(t *testing.T) {
 		wantCause string
 	}{
 		{name: "a card has no cause", answer: draft(), wantFail: "", wantCause: ""},
-		{name: "a refusal has no cause", answer: AIResponse{StopReason: "refusal"}, wantFail: DraftErrorRefused, wantCause: ""},
-		{name: "the output limit", answer: AIResponse{StopReason: "max_tokens", Text: draft().Text}, wantFail: DraftErrorInvalid, wantCause: "stop reason"},
-		{name: "a text that is not JSON", answer: AIResponse{StopReason: "end_turn", Text: "Słowo"}, wantFail: DraftErrorInvalid, wantCause: "not the JSON of the schema"},
+		{name: "a safety refusal has no cause", answer: AIResponse{FinishReason: "SAFETY"}, wantFail: DraftErrorRefused, wantCause: ""},
+		{name: "a blocked prompt has no cause", answer: AIResponse{BlockedReason: "SAFETY"}, wantFail: DraftErrorRefused, wantCause: ""},
+		{name: "the output limit", answer: AIResponse{FinishReason: "MAX_TOKENS", Text: draft().Text}, wantFail: DraftErrorInvalid, wantCause: "finish reason"},
+		{name: "a text that is not JSON", answer: AIResponse{FinishReason: "STOP", Text: "Słowo"}, wantFail: DraftErrorInvalid, wantCause: "not the JSON of the schema"},
 		{name: "a missing card field", answer: draft(`,"alternativesRu":[]`, ""), wantFail: DraftErrorInvalid, wantCause: "a card field is missing"},
 		{name: "a meaning of 201 letters", answer: draft(`"meaningRu":"Единица речи"`, `"meaningRu":"`+strings.Repeat("я", 201)+`"`), wantFail: DraftErrorInvalid,
 			wantCause: "meaningRu must have 1 to 200 characters"},
@@ -446,14 +449,13 @@ func TestDraftOutcomeCause(t *testing.T) {
 }
 
 func TestRunJobRequest(t *testing.T) {
-	// The two forms of the result, and the schema of an answer with the result form. The forms keep the order of
-	// their properties on the wire. The top level is a Go map, so Deterministic writes its keys sorted.
+	// The two forms of the result declare propertyOrdering so Vertex AI writes kind before the payload and card fields in prompt order.
 	const (
-		choicesForm = `{"type":"object","properties":{"kind":{"type":"string","enum":["choices"]},"choices":{"type":"array","items":{"type":"string"}}},"required":["kind","choices"],"additionalProperties":false}`
-		draftForm   = `{"type":"object","properties":{"kind":{"type":"string","enum":["draft"]},"card":{"type":"object","properties":{"pl":{"type":"string"},"ru":{"type":"string"},"examplePl":{"type":"string"},"exampleRu":{"type":"string"},"meaningRu":{"type":"string"},"alternativesPl":{"type":"array","items":{"type":"string"}},"alternativesRu":{"type":"array","items":{"type":"string"}}},"required":["pl","ru","examplePl","exampleRu","meaningRu","alternativesPl","alternativesRu"],"additionalProperties":false}},"required":["kind","card"],"additionalProperties":false}`
+		choicesForm = `{"type":"object","properties":{"kind":{"type":"string","enum":["choices"]},"choices":{"type":"array","items":{"type":"string"}}},"propertyOrdering":["kind","choices"],"required":["kind","choices"],"additionalProperties":false}`
+		draftForm   = `{"type":"object","properties":{"kind":{"type":"string","enum":["draft"]},"card":{"type":"object","properties":{"pl":{"type":"string"},"ru":{"type":"string"},"examplePl":{"type":"string"},"exampleRu":{"type":"string"},"meaningRu":{"type":"string"},"alternativesPl":{"type":"array","items":{"type":"string"}},"alternativesRu":{"type":"array","items":{"type":"string"}}},"propertyOrdering":["pl","ru","examplePl","exampleRu","meaningRu","alternativesPl","alternativesRu"],"required":["pl","ru","examplePl","exampleRu","meaningRu","alternativesPl","alternativesRu"],"additionalProperties":false}},"propertyOrdering":["kind","card"],"required":["kind","card"],"additionalProperties":false}`
 	)
 	answerSchema := func(result string) string {
-		return `{"additionalProperties":false,"properties":{"result":` + result + `},"required":["result"],"type":"object"}`
+		return `{"additionalProperties":false,"properties":{"result":` + result + `},"propertyOrdering":["result"],"required":["result"],"type":"object"}`
 	}
 	tests := []struct {
 		name       string
@@ -479,7 +481,7 @@ func TestRunJobRequest(t *testing.T) {
 			srv.AI = func(ctx context.Context, req AIRequest) (AIResponse, error) {
 				calls = append(calls, req)
 				deadline, hasDeadline = ctx.Deadline()
-				return AIResponse{StopReason: "end_turn", Text: `{"result":{"kind":"draft","card":` + draftCard + `}}`}, nil
+				return AIResponse{FinishReason: "STOP", Text: `{"result":{"kind":"draft","card":` + draftCard + `}}`}, nil
 			}
 
 			before := time.Now()
@@ -491,7 +493,6 @@ func TestRunJobRequest(t *testing.T) {
 				t.Fatalf("calls = %d, want 1", len(calls))
 			}
 			got := calls[0]
-			// The schema is compared as text, because the model writes its answer in the order of the schema.
 			gotSchema, err := json.Marshal(got.Schema, json.Deterministic(true))
 			if err != nil {
 				t.Fatal(err)
@@ -500,10 +501,10 @@ func TestRunJobRequest(t *testing.T) {
 				t.Errorf("schema = %s, want %s", gotSchema, tt.wantSchema)
 			}
 			got.Schema = nil
-			if want := (AIRequest{Model: "claude-opus-5-5", Effort: "high", MaxTokens: 16000, System: draftPrompt, Input: tt.wantInput}); !reflect.DeepEqual(got, want) {
+			if want := (AIRequest{Model: "gemini-4-neon", Effort: "XHIGH", MaxTokens: 64000, System: draftPrompt, Input: tt.wantInput}); !reflect.DeepEqual(got, want) {
 				t.Errorf("request = %+v, want %+v", got, want)
 			}
-			if earliest, latest := before.Add(50*time.Second), after.Add(50*time.Second); !hasDeadline || deadline.Before(earliest) || deadline.After(latest) {
+			if earliest, latest := before.Add(80*time.Second), after.Add(80*time.Second); !hasDeadline || deadline.Before(earliest) || deadline.After(latest) {
 				t.Errorf("deadline = %v (set: %t), want from %v to %v", deadline, hasDeadline, earliest, latest)
 			}
 		})
