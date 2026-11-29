@@ -77,7 +77,7 @@ struct WordsView: View {
                     .searchable(text: $search, prompt: collection.searchPrompt)
             }
         }
-        .groundBackground()
+        .groundBackground(mood: .words)
         .navigationTitle(collection.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -113,7 +113,7 @@ struct WordsView: View {
 
     @ViewBuilder private var content: some View {
         if let list = cards.cards {
-            ThemedList {
+            ThemedList(mood: .words) {
                 if !list.isEmpty && cards.query.isEmpty {
                     Section {
                         HeroBannerCard(
@@ -172,7 +172,11 @@ struct WordsView: View {
                     }
                     if cards.next != nil {
                         if moreFailed {
-                            Button("Spróbuj ponownie") { moreFailed = false }
+                            Button { moreFailed = false } label: {
+                                Label("Spróbuj ponownie", systemImage: "arrow.clockwise")
+                            }
+                            .buttonStyle(SecondaryButtonStyle(tint: Theme.accent))
+                            .padding(.vertical, 4)
                         } else {
                             ProgressView()
                                 .frame(maxWidth: .infinity)
@@ -209,7 +213,10 @@ struct WordsView: View {
             ContentUnavailableView {
                 Label("Nie udało się połączyć z serwerem.", systemImage: "wifi.exclamationmark")
             } actions: {
-                Button("Spróbuj ponownie") { Task { await load() } }
+                Button { Task { await load() } } label: {
+                    Label("Spróbuj ponownie", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(SecondaryButtonStyle(tint: Theme.accent, fullWidth: false))
             }
         } else {
             ProgressView()

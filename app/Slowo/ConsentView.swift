@@ -31,14 +31,18 @@ struct ConsentView: View {
                 }
                 .padding()
             }
-            .groundBackground()
+            .groundBackground(mood: .neutral)
             .navigationTitle("Zgoda na AI")
             .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 12) {
-                    Button("Zgadzam się") { Task { await agree() } }
-                        .buttonStyle(PrimaryButtonStyle())
-                        .disabled(working)
+                VStack(spacing: 10) {
+                    Button { Task { await agree() } } label: {
+                        Label("Zgadzam się", systemImage: "checkmark.seal.fill")
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(working)
+
                     Button("Nie teraz") { dismiss() }
+                        .buttonStyle(SecondaryButtonStyle(tint: Theme.accent))
                 }
                 .padding()
             }

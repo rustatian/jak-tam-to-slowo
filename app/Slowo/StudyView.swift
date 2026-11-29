@@ -44,7 +44,7 @@ struct StudyView: View {
                 content
             }
         }
-        .groundBackground()
+        .groundBackground(mood: .study)
         .navigationTitle("Nauka")
         .toolbar {
             if study.card != nil, let due = study.due {
@@ -92,15 +92,18 @@ struct StudyView: View {
                 )
                 .refreshable { await load() }
             } else {
-                ThemedList {}
+                ThemedList(mood: .study) {}
                     .overlay {
                         ContentUnavailableView {
                             Label("Dodaj słówko, aby zacząć.", systemImage: "books.vertical")
                         } description: {
                             errorText
                         } actions: {
-                            Button("Dodaj pierwsze słówko", action: openAdd)
-                                .buttonStyle(.borderedProminent)
+                            Button(action: openAdd) {
+                                Label("Dodaj pierwsze słówko", systemImage: "plus.circle.fill")
+                            }
+                            .buttonStyle(PrimaryButtonStyle())
+                            .frame(maxWidth: 260)
                         }
                     }
                     .refreshable { await load() }
@@ -109,7 +112,10 @@ struct StudyView: View {
             ContentUnavailableView {
                 Label("Nie udało się połączyć z serwerem.", systemImage: "wifi.exclamationmark")
             } actions: {
-                Button("Spróbuj ponownie") { Task { await load() } }
+                Button { Task { await load() } } label: {
+                    Label("Spróbuj ponownie", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(SecondaryButtonStyle(fullWidth: false))
             }
         } else {
             ProgressView()
@@ -175,22 +181,30 @@ struct StudyView: View {
                         .onTapGesture { focused = true }
                 }
                 if study.review == nil {
-                    Button("Sprawdź") { send(text) }
-                        .buttonStyle(PrimaryButtonStyle())
-                        .disabled(!canCheck)
-                    Button("Pokaż odpowiedź") {
+                    Button { send(text) } label: {
+                        Label("Sprawdź", systemImage: "checkmark.circle.fill")
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(!canCheck)
+
+                    Button {
                         text = ""
                         send("")
+                    } label: {
+                        Label("Pokaż odpowiedź", systemImage: "lightbulb.fill")
                     }
+                    .buttonStyle(SecondaryButtonStyle(tint: Theme.idiom))
                     .disabled(working)
-                    .frame(maxWidth: .infinity)
+
                     if working {
                         ProgressView("Sprawdzanie odpowiedzi…").frame(maxWidth: .infinity)
                     }
                 } else {
-                    Button("Dalej") { study.next() }
-                        .buttonStyle(PrimaryButtonStyle(tint: nextButtonTint))
-                        .disabled(working)
+                    Button { study.next() } label: {
+                        Label("Dalej", systemImage: "arrow.right.circle.fill")
+                    }
+                    .buttonStyle(PrimaryButtonStyle(tint: nextButtonTint))
+                    .disabled(working)
                     Label("Możesz też przesunąć fiszkę", systemImage: "arrow.left.arrow.right")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -205,7 +219,11 @@ struct StudyView: View {
     }
 
     private var nextButtonTint: Color {
-        study.review?.grade == .correct ? Theme.good : Theme.accent
+        switch study.review?.grade {
+        case .correct: Theme.good
+        case .almost: Theme.flame
+        case .again, nil: Theme.accent
+        }
     }
 
     @ViewBuilder private var errorText: some View {

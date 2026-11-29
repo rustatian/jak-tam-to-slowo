@@ -31,7 +31,7 @@ struct RacesView: View {
                 content
             }
         }
-        .groundBackground()
+        .groundBackground(mood: .races)
         .navigationTitle("Zawody")
         .navigationDestination(isPresented: $training) {
             RaceStudyView(profile: profile, races: races, progress: progress)
@@ -68,7 +68,7 @@ struct RacesView: View {
 
     @ViewBuilder private var content: some View {
         if races.loaded {
-            ThemedList {
+            ThemedList(mood: .races) {
                 if let race = races.current {
                     openRaceSections(race)
                 } else {
@@ -81,7 +81,10 @@ struct RacesView: View {
             ContentUnavailableView {
                 Label("Nie udało się połączyć z serwerem.", systemImage: "wifi.exclamationmark")
             } actions: {
-                Button("Spróbuj ponownie") { Task { await load() } }
+                Button { Task { await load() } } label: {
+                    Label("Spróbuj ponownie", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(SecondaryButtonStyle(tint: Theme.flame, fullWidth: false))
             }
         } else {
             ProgressView()
@@ -149,19 +152,23 @@ struct RacesView: View {
 
         Section {
             if isParticipant {
-                Button("Trenuj") {
+                Button {
                     if races.endedRace != nil {
                         races.clearEndedRace()
                     }
                     training = true
+                } label: {
+                    Label("Trenuj", systemImage: "bolt.fill")
                 }
-                .primaryButtonRow()
+                .primaryButtonRow(tint: race.isWaiting ? Theme.accent : Theme.flame)
             } else {
-                Button("Dołącz do zawodów") {
+                Button {
                     run { try await races.join() }
+                } label: {
+                    Label("Dołącz do zawodów", systemImage: "figure.run")
                 }
                 .disabled(working)
-                .primaryButtonRow()
+                .primaryButtonRow(tint: Theme.good)
             }
         }
 
@@ -216,11 +223,23 @@ struct RacesView: View {
             Stepper("Cel: \(target) pkt", value: $target, in: 1...100)
             HStack(spacing: 8) {
                 ForEach([5, 10, 20, 50], id: \.self) { preset in
-                    Button("\(preset)") { target = preset }
-                        .buttonStyle(.bordered)
-                        .tint(target == preset ? Theme.accent : .secondary)
+                    Button {
+                        target = preset
+                    } label: {
+                        Text(verbatim: "\(preset)")
+                            .monospacedDigit()
+                    }
+                    .buttonStyle(
+                        TactilePillButtonStyle(
+                            isSelected: target == preset,
+                            tint: Theme.flame,
+                            cornerRadius: 12,
+                            fullWidth: true
+                        )
+                    )
                 }
             }
+            .padding(.vertical, 4)
         } header: {
             Text("Nowe zawody")
         } footer: {
@@ -231,11 +250,13 @@ struct RacesView: View {
         }
 
         Section {
-            Button("Rozpocznij zawody") {
+            Button {
                 run { try await races.start(direction: direction, target: target) }
+            } label: {
+                Label("Rozpocznij zawody", systemImage: "flag.checkered")
             }
             .disabled(working)
-            .primaryButtonRow()
+            .primaryButtonRow(tint: Theme.flame)
         }
     }
 
@@ -252,7 +273,11 @@ struct RacesView: View {
                 }
                 if races.next != nil {
                     if moreFailed {
-                        Button("Spróbuj ponownie") { moreFailed = false }
+                        Button { moreFailed = false } label: {
+                            Label("Spróbuj ponownie", systemImage: "arrow.clockwise")
+                        }
+                        .buttonStyle(SecondaryButtonStyle(tint: Theme.flame))
+                        .padding(.vertical, 4)
                     } else {
                         ProgressView()
                             .frame(maxWidth: .infinity)
@@ -364,7 +389,7 @@ private struct RaceDetailView: View {
     }
 
     var body: some View {
-        ThemedList {
+        ThemedList(mood: .races) {
             Section {
                 HeroBannerCard(
                     systemImage: race.status == .finished ? "trophy.fill" : "flag.slash",
