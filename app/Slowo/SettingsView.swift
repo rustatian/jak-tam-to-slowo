@@ -68,6 +68,7 @@ struct SettingsView: View {
             }
         }
         .disabled(deletingAccount)
+        .navigationBarBackButtonHidden(deletingAccount)
         // SwiftUI runs this task again when a sign-out removes the views. A refresh then adds the removed notification again.
         .task {
             if session.isSignedIn {
