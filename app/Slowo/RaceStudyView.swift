@@ -104,6 +104,9 @@ struct RaceStudyView: View {
         .sensoryFeedback(.success, trigger: races.review) { _, new in new?.grade == .correct }
         .sensoryFeedback(.warning, trigger: races.review) { _, new in new?.grade == .almost }
         .sensoryFeedback(.error, trigger: races.review) { _, new in new?.grade == .again }
+        .sensoryFeedback(.success, trigger: races.endedRace?.id) { _, _ in
+            races.endedRace?.status == .finished && races.endedRace?.winnerId == profile.me?.id
+        }
     }
 
     private func trainingContent(_ race: Components.Schemas.Race) -> some View {
@@ -278,21 +281,22 @@ private struct RaceScoreboardCard: View {
                 } else if race.isWaiting {
                     Chip("Czekamy", color: Theme.almost, systemImage: "hourglass")
                 } else {
-                    HStack(spacing: 5) {
-                        Circle().fill(Theme.good).frame(width: 7, height: 7)
+                    HStack(spacing: 4) {
+                        LiveDotView()
                         Text("Na żywo")
                             .font(.caption.bold())
                             .foregroundStyle(Theme.good)
                     }
                 }
             }
-            ForEach(race.participants, id: \.id) { participant in
+            ForEach(Array(race.participants.enumerated()), id: \.element.id) { index, participant in
                 RaceProgressBarRow(
                     participant: participant,
                     isMe: participant.userId == meId,
                     target: race.target,
                     isWinner: race.winnerId != nil && participant.userId == race.winnerId,
-                    isLeader: topScore > 0 && participant.score == topScore
+                    isLeader: topScore > 0 && participant.score == topScore,
+                    rank: topScore > 0 ? index + 1 : nil
                 )
             }
             if race.isWaiting {
@@ -334,12 +338,13 @@ private struct RaceEndedView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Wyniki").font(.headline)
-                    ForEach(race.participants, id: \.id) { participant in
+                    ForEach(Array(race.participants.enumerated()), id: \.element.id) { index, participant in
                         RaceProgressBarRow(
                             participant: participant,
                             isMe: participant.userId == meId,
                             target: race.target,
-                            isWinner: race.winnerId != nil && participant.userId == race.winnerId
+                            isWinner: race.winnerId != nil && participant.userId == race.winnerId,
+                            rank: index + 1
                         )
                     }
                 }
@@ -438,13 +443,14 @@ private struct RaceEndedView: View {
     }
 }
 
-/// One participant row with avatar badge, name, score fraction, and animated gradient progress bar.
+/// One participant row with optional podium medal, avatar badge, name, score fraction, and animated gradient progress bar.
 struct RaceProgressBarRow: View {
     let participant: Components.Schemas.RaceParticipant
     let isMe: Bool
     let target: Int
     let isWinner: Bool
     var isLeader: Bool = false
+    var rank: Int? = nil
 
     private var fraction: Double {
         guard target > 0 else { return 0 }
@@ -453,6 +459,9 @@ struct RaceProgressBarRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
+            if let rank, (1...3).contains(rank), participant.score > 0 || isWinner {
+                MedalBadge(rank: rank)
+            }
             AvatarBadge(name: participant.label, size: 30, isLeader: isWinner || isLeader)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
@@ -471,6 +480,7 @@ struct RaceProgressBarRow: View {
                     Text(verbatim: "\(participant.score)/\(target)")
                         .font(.subheadline.bold().monospacedDigit())
                         .foregroundStyle(isWinner ? Theme.good : .primary)
+                        .contentTransition(.numericText())
                 }
                 GeometryReader { proxy in
                     let fillWidth = fraction > 0 ? max(8, proxy.size.width * fraction) : 0

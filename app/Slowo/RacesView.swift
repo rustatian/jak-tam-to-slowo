@@ -93,6 +93,22 @@ struct RacesView: View {
         let isParticipant = race.isParticipant(profile.me?.id)
         let topScore = race.participants.map(\.score).max() ?? 0
         Section {
+            HeroBannerCard(
+                systemImage: race.isWaiting ? "hourglass" : "flag.checkered",
+                title: race.isWaiting ? "Czekamy na drugą osobę" : "Zawody trwają!",
+                subtitle: "\(race.directionBadge) · Cel: \(race.target) pkt",
+                gradient: race.isWaiting ? Theme.heroGradient : Theme.flameGradient,
+                edgeColor: race.isWaiting ? Theme.accent : Theme.flame
+            ) {
+                if !race.isWaiting {
+                    LiveDotView(color: .white)
+                }
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+        }
+
+        Section {
             HStack {
                 Chip(race.directionBadge, color: Theme.accent, systemImage: "arrow.left.arrow.right")
                 Chip("Cel: \(race.target) pkt", color: Theme.gold, systemImage: "flag.checkered")
@@ -102,9 +118,9 @@ struct RacesView: View {
                         .font(.caption.bold())
                         .foregroundStyle(.secondary)
                 } else {
-                    HStack(spacing: 5) {
-                        Circle().fill(Theme.good).frame(width: 7, height: 7)
-                        Text("W trakcie")
+                    HStack(spacing: 4) {
+                        LiveDotView()
+                        Text("Na żywo")
                             .font(.caption.bold())
                             .foregroundStyle(Theme.good)
                     }
@@ -115,17 +131,18 @@ struct RacesView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            ForEach(race.participants, id: \.id) { participant in
+            ForEach(Array(race.participants.enumerated()), id: \.element.id) { index, participant in
                 RaceProgressBarRow(
                     participant: participant,
                     isMe: participant.userId == profile.me?.id,
                     target: race.target,
                     isWinner: false,
-                    isLeader: topScore > 0 && participant.score == topScore
+                    isLeader: topScore > 0 && participant.score == topScore,
+                    rank: topScore > 0 ? index + 1 : nil
                 )
             }
         } header: {
-            Text("Trwające zawody")
+            Text("Wyniki na żywo")
         } footer: {
             errorText
         }
@@ -165,6 +182,32 @@ struct RacesView: View {
 
     @ViewBuilder
     private var startRaceSections: some View {
+        Section {
+            HeroBannerCard(
+                systemImage: "trophy.fill",
+                title: "Gotowi na pojedynek?",
+                subtitle: "Wygraj wyścig w grupie i zdobądź +\(LearningProgress.raceWinBonusXP) XP bonusu.",
+                gradient: Theme.heroGradient,
+                edgeColor: Theme.accent
+            ) {
+                if progress.raceWinsCount > 0 {
+                    HStack(spacing: 4) {
+                        Image(systemName: "trophy.fill")
+                            .font(.caption2.bold())
+                            .foregroundStyle(Theme.gold)
+                        Text(verbatim: "\(progress.raceWinsCount)")
+                            .font(.caption.bold().monospacedDigit())
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(.white.opacity(0.2), in: Capsule())
+                }
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+        }
+
         Section {
             Picker("Kierunek", selection: $direction) {
                 Text("Z rosyjskiego na polski").tag(Components.Schemas.Direction.ruPl)
@@ -316,8 +359,34 @@ private struct RaceDetailView: View {
     let race: Components.Schemas.Race
     let meId: String?
 
+    private var iWon: Bool {
+        race.status == .finished && race.winnerId != nil && race.winnerId == meId
+    }
+
     var body: some View {
         ThemedList {
+            Section {
+                HeroBannerCard(
+                    systemImage: race.status == .finished ? "trophy.fill" : "flag.slash",
+                    title: heroTitle,
+                    subtitle: "\(race.directionBadge) · Cel: \(race.target) pkt · \(polishDate(race.finishedAt ?? race.createdAt))",
+                    gradient: iWon ? Theme.victoryGradient : (race.status == .finished ? Theme.heroGradient : Theme.flameGradient),
+                    edgeColor: iWon ? Theme.good : (race.status == .finished ? Theme.accent : Theme.flame)
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
+            Section("Uczestnicy") {
+                ForEach(Array(race.participants.enumerated()), id: \.element.id) { index, participant in
+                    RaceProgressBarRow(
+                        participant: participant,
+                        isMe: participant.userId == meId,
+                        target: race.target,
+                        isWinner: race.status == .finished && race.winnerId != nil && participant.userId == race.winnerId,
+                        rank: race.status == .finished ? index + 1 : nil
+                    )
+                }
+            }
             Section("Szczegóły") {
                 LabeledContent("Status", value: statusText)
                 LabeledContent("Kierunek", value: race.directionLabel)
@@ -327,19 +396,22 @@ private struct RaceDetailView: View {
                 }
                 LabeledContent("Data", value: polishDate(race.finishedAt ?? race.createdAt))
             }
-            Section("Uczestnicy") {
-                ForEach(race.participants, id: \.id) { participant in
-                    RaceProgressBarRow(
-                        participant: participant,
-                        isMe: participant.userId == meId,
-                        target: race.target,
-                        isWinner: race.status == .finished && race.winnerId != nil && participant.userId == race.winnerId
-                    )
-                }
-            }
         }
         .navigationTitle("Wyniki zawodów")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var heroTitle: LocalizedStringKey {
+        if race.status == .cancelled {
+            return "Zawody anulowane"
+        }
+        if iWon {
+            return "Wygrana: Ty!"
+        }
+        if let winner = race.winnerDisplayName(meId: meId) {
+            return "Zwycięzca: \(winner)"
+        }
+        return "Zawody zakończone"
     }
 
     private var statusText: String {

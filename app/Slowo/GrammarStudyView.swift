@@ -38,6 +38,11 @@ struct GrammarAnswer: View {
         let gap = GapSentence(examplePl)
         var filled = AttributedString(text)
         filled.inlinePresentationIntent = .stronglyEmphasized
+        filled.foregroundColor = switch review.grade {
+        case .correct: Theme.good
+        case .almost: Theme.almost
+        case .again: Theme.miss
+        }
         return AttributedString(gap.before) + filled + AttributedString(gap.after)
     }
 }
@@ -52,7 +57,7 @@ struct GrammarRuleBody: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(Array(chips.enumerated()), id: \.offset) { _, label in
-                        Chip(label)
+                        Chip(label, color: Theme.grammar)
                     }
                 }
             }

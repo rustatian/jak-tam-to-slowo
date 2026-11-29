@@ -27,6 +27,7 @@ struct MotivationHeaderCard: View {
                             Text(verbatim: "\(progress.totalXP) XP")
                                 .font(.caption.bold().monospacedDigit())
                                 .foregroundStyle(.secondary)
+                                .contentTransition(.numericText())
                         }
                     }
 
@@ -43,6 +44,7 @@ struct MotivationHeaderCard: View {
                         .foregroundStyle(Theme.flame)
                     Text("Seria \(progress.currentCombo)×")
                         .font(.caption.bold())
+                        .contentTransition(.numericText())
                     if progress.currentCombo >= 3 {
                         Text("+5 XP bonus")
                             .font(.caption2.bold())
@@ -71,6 +73,7 @@ struct MotivationHeaderCard: View {
         .padding(.bottom, 3)
         .animation(.spring(duration: 0.35, bounce: 0.25), value: progress.currentCombo)
         .animation(.spring(duration: 0.35, bounce: 0.25), value: progress.isGoalMet)
+        .animation(.spring(duration: 0.35, bounce: 0.2), value: progress.totalXP)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilitySummary(info))
     }
@@ -89,6 +92,7 @@ struct MotivationHeaderCard: View {
             } else {
                 Text(verbatim: "\(progress.todayCount)/\(progress.dailyGoal)")
                     .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
+                    .contentTransition(.numericText())
                     .minimumScaleFactor(0.7)
                     .lineLimit(1)
                     .padding(.horizontal, 3)
@@ -119,6 +123,7 @@ struct MotivationHeaderCard: View {
             Text(verbatim: "\(progress.streakDays)")
                 .font(.subheadline.bold().monospacedDigit())
                 .foregroundStyle(progress.isActiveToday ? .white : .primary)
+                .contentTransition(.numericText())
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -196,6 +201,7 @@ struct AllDoneCelebrationView: View {
                 heroCard
                 statsRow
                 levelCard(info)
+                BadgesShelfView(progress: progress)
                 nextReviewPill
 
                 VStack(spacing: 10) {
@@ -404,3 +410,85 @@ struct ProgressSummaryCard: View {
         .padding(.vertical, 4)
     }
 }
+/// Horizontal showcase of achievement badges shown in the celebration screen and Settings.
+struct BadgesShelfView: View {
+    let progress: LearningProgress
+    var compact: Bool = false
+
+    var body: some View {
+        let content = VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Odznaki")
+                    .font(compact ? .subheadline.bold() : .headline)
+                Spacer()
+                Text(verbatim: "\(progress.unlockedBadgeCount)/\(progress.badges.count)")
+                    .font(.caption.bold().monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(progress.badges) { badge in
+                        badgeTile(badge)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        if compact {
+            content.padding(.vertical, 4)
+        } else {
+            content.cardStyle()
+        }
+    }
+
+    private func badgeTile(_ badge: AchievementBadge) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16)
+        return VStack(spacing: 6) {
+            ZStack {
+                if badge.unlocked {
+                    Circle().fill(gradient(for: badge.id))
+                } else {
+                    Circle().fill(Theme.line.opacity(0.45))
+                }
+                Image(systemName: badge.unlocked ? badge.systemImage : "lock.fill")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(badge.unlocked ? .white : .secondary)
+            }
+            .frame(width: 40, height: 40)
+
+            Text(badge.title)
+                .font(.caption.bold())
+                .foregroundStyle(badge.unlocked ? .primary : .secondary)
+                .lineLimit(1)
+
+            Text(badge.subtitle)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 10)
+        .frame(width: 112)
+        .background(badge.unlocked ? Theme.ground.opacity(0.55) : Theme.ground.opacity(0.28), in: shape)
+        .overlay {
+            shape.strokeBorder(badge.unlocked ? Theme.line : Theme.line.opacity(0.55), lineWidth: 1)
+        }
+        .opacity(badge.unlocked ? 1 : 0.72)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(badge.title): \(badge.subtitle). \(badge.unlocked ? "Zdobyta" : "Zablokowana").")
+    }
+
+    private func gradient(for id: String) -> LinearGradient {
+        switch id {
+        case "first_review": Theme.heroGradient
+        case "daily_goal": Theme.victoryGradient
+        case "streak_3": Theme.flameGradient
+        case "combo_5": Theme.flameGradient
+        case "race_win": Theme.heroGradient
+        case "xp_100": Theme.idiomGradient
+        default: Theme.heroGradient
+        }
+    }
+}
+

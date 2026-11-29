@@ -25,6 +25,24 @@ struct GroupView: View {
         } else if let group = membership.group {
             ThemedList {
                 Section {
+                    HeroBannerCard(
+                        systemImage: "person.3.fill",
+                        title: "\(group.name)",
+                        subtitle: "\(memberCountText(membership.members.count))",
+                        gradient: Theme.heroGradient,
+                        edgeColor: Theme.accent
+                    ) {
+                        HStack(spacing: -8) {
+                            ForEach(Array(membership.members.prefix(3)), id: \.id) { member in
+                                AvatarBadge(name: member.displayName.isEmpty ? "?" : member.displayName, size: 30)
+                                    .overlay { Circle().strokeBorder(.white, lineWidth: 1.5) }
+                            }
+                        }
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
+                Section {
                     NavigationLink {
                         NameView(title: "Nazwa grupy", name: group.name) { try await membership.rename($0) }
                     } label: {
@@ -107,6 +125,18 @@ struct GroupView: View {
                 self.error = errorMessage(error)
             }
         }
+    }
+
+    private func memberCountText(_ count: Int) -> String {
+        if count == 1 {
+            return "1 osoba w grupie"
+        }
+        let mod10 = count % 10
+        let mod100 = count % 100
+        if (2...4).contains(mod10) && !(12...14).contains(mod100) {
+            return "\(count) osoby w grupie"
+        }
+        return "\(count) osób w grupie"
     }
 }
 

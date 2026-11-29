@@ -12,6 +12,15 @@ struct ReviewReward: Equatable, Sendable {
     let rankTitle: String
 }
 
+/// Unlockable learning milestone displayed in the progress summary and end-of-session celebration.
+struct AchievementBadge: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let subtitle: String
+    let systemImage: String
+    let unlocked: Bool
+}
+
 /// Level ladder computed deterministically from total XP.
 struct LevelInfo: Equatable, Sendable {
     let level: Int
@@ -61,7 +70,7 @@ struct LevelInfo: Equatable, Sendable {
     }
 }
 
-/// Tracks per-learner XP, levels, daily goal progress, daily streak, and session combo.
+/// Tracks per-learner XP, levels, daily goal progress, daily streak, achievement badges, and session combo.
 @MainActor
 @Observable
 final class LearningProgress {
@@ -73,12 +82,37 @@ final class LearningProgress {
         var totalXP: Int = 0
         var dailyGoal: Int = LearningProgress.defaultDailyGoal
         var storedStreak: Int = 0
+        var bestStreak: Int = 0
         var lastActiveDay: String?
         var todayDay: String?
         var todayCount: Int = 0
         var todayCorrect: Int = 0
         var todayXP: Int = 0
+        var totalReviews: Int = 0
+        var goalsMetCount: Int = 0
+        var allTimeBestCombo: Int = 0
         var rewardedRaceIDs: [String] = []
+
+        init() {}
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            totalXP = try c.decodeIfPresent(Int.self, forKey: .totalXP) ?? 0
+            dailyGoal = try c.decodeIfPresent(Int.self, forKey: .dailyGoal) ?? LearningProgress.defaultDailyGoal
+            storedStreak = try c.decodeIfPresent(Int.self, forKey: .storedStreak) ?? 0
+            lastActiveDay = try c.decodeIfPresent(String.self, forKey: .lastActiveDay)
+            todayDay = try c.decodeIfPresent(String.self, forKey: .todayDay)
+            todayCount = try c.decodeIfPresent(Int.self, forKey: .todayCount) ?? 0
+            todayCorrect = try c.decodeIfPresent(Int.self, forKey: .todayCorrect) ?? 0
+            todayXP = try c.decodeIfPresent(Int.self, forKey: .todayXP) ?? 0
+            let decodedBestStreak = try c.decodeIfPresent(Int.self, forKey: .bestStreak) ?? 0
+            bestStreak = max(storedStreak, decodedBestStreak)
+            let decodedReviews = try c.decodeIfPresent(Int.self, forKey: .totalReviews) ?? 0
+            totalReviews = max(todayCount, decodedReviews)
+            goalsMetCount = try c.decodeIfPresent(Int.self, forKey: .goalsMetCount) ?? (todayCount >= dailyGoal ? 1 : 0)
+            allTimeBestCombo = try c.decodeIfPresent(Int.self, forKey: .allTimeBestCombo) ?? 0
+            rewardedRaceIDs = try c.decodeIfPresent([String].self, forKey: .rewardedRaceIDs) ?? []
+        }
     }
 
     private let defaults: UserDefaults
@@ -148,6 +182,14 @@ final class LearningProgress {
 
     var totalXP: Int { snapshot.totalXP }
 
+    var totalReviews: Int { snapshot.totalReviews }
+
+    var bestStreak: Int { max(snapshot.bestStreak, streakDays) }
+
+    var allTimeBestCombo: Int { max(snapshot.allTimeBestCombo, bestCombo) }
+
+    var raceWinsCount: Int { snapshot.rewardedRaceIDs.count }
+
     var levelInfo: LevelInfo { LevelInfo.forXP(snapshot.totalXP) }
 
     var dailyGoal: Int {
@@ -202,6 +244,58 @@ final class LearningProgress {
         return nil
     }
 
+    /// Six deterministic achievement badges unlocked through reviews, streaks, combos, XP, and races.
+    var badges: [AchievementBadge] {
+        [
+            AchievementBadge(
+                id: "first_review",
+                title: "Pierwszy krok",
+                subtitle: "Pierwsza powtórka",
+                systemImage: "sparkles",
+                unlocked: totalReviews >= 1
+            ),
+            AchievementBadge(
+                id: "daily_goal",
+                title: "Cel dnia",
+                subtitle: "Ukończony cel dzienny",
+                systemImage: "checkmark.seal.fill",
+                unlocked: snapshot.goalsMetCount >= 1 || isGoalMet
+            ),
+            AchievementBadge(
+                id: "streak_3",
+                title: "W ogniu",
+                subtitle: "Seria 3 dni",
+                systemImage: "flame.fill",
+                unlocked: bestStreak >= 3
+            ),
+            AchievementBadge(
+                id: "combo_5",
+                title: "Seria 5×",
+                subtitle: "5 poprawnych z rzędu",
+                systemImage: "bolt.fill",
+                unlocked: allTimeBestCombo >= 5
+            ),
+            AchievementBadge(
+                id: "race_win",
+                title: "Mistrz zawodów",
+                subtitle: "Wygrane zawody",
+                systemImage: "trophy.fill",
+                unlocked: raceWinsCount >= 1
+            ),
+            AchievementBadge(
+                id: "xp_100",
+                title: "Setka XP",
+                subtitle: "100 zdobytych XP",
+                systemImage: "star.fill",
+                unlocked: totalXP >= 100
+            ),
+        ]
+    }
+
+    var unlockedBadgeCount: Int {
+        badges.filter(\.unlocked).count
+    }
+
     /// Records one graded card answer and returns the earned XP and milestone flags.
     @discardableResult
     func recordReview(grade: Components.Schemas.Grade) -> ReviewReward {
@@ -226,6 +320,7 @@ final class LearningProgress {
         } else if snapshot.storedStreak == 0 {
             snapshot.storedStreak = 1
         }
+        snapshot.bestStreak = max(snapshot.bestStreak, snapshot.storedStreak)
 
         let earnedXP: Int
         let comboBonus: Bool
@@ -233,6 +328,7 @@ final class LearningProgress {
         case .correct:
             currentCombo += 1
             bestCombo = max(bestCombo, currentCombo)
+            snapshot.allTimeBestCombo = max(snapshot.allTimeBestCombo, currentCombo)
             comboBonus = currentCombo >= 3
             earnedXP = comboBonus ? 15 : 10
             snapshot.todayCorrect += 1
@@ -250,15 +346,21 @@ final class LearningProgress {
         snapshot.totalXP += earnedXP
         snapshot.todayCount += 1
         snapshot.todayXP += earnedXP
+        snapshot.totalReviews += 1
         sessionCount += 1
         sessionXP += earnedXP
+
+        let didCompleteGoal = oldTodayCount < dailyGoal && snapshot.todayCount >= dailyGoal
+        if didCompleteGoal {
+            snapshot.goalsMetCount += 1
+        }
 
         let newLevelInfo = levelInfo
         let reward = ReviewReward(
             xp: earnedXP,
             combo: currentCombo,
             comboBonus: comboBonus,
-            didCompleteGoal: oldTodayCount < dailyGoal && snapshot.todayCount >= dailyGoal,
+            didCompleteGoal: didCompleteGoal,
             didLevelUp: newLevelInfo.level > oldLevel,
             level: newLevelInfo.level,
             rankTitle: newLevelInfo.title

@@ -114,6 +114,28 @@ struct WordsView: View {
     @ViewBuilder private var content: some View {
         if let list = cards.cards {
             ThemedList {
+                if !list.isEmpty && cards.query.isEmpty {
+                    Section {
+                        HeroBannerCard(
+                            systemImage: collection == .words ? "books.vertical.fill" : "quote.bubble.fill",
+                            title: collection == .words ? "Kolekcja słówek" : "Polskie idiomy",
+                            subtitle: collection == .words
+                                ? "Słówka i fiszki gramatyczne Twojej grupy."
+                                : "Wyrażenia wielowyrazowe i potoczne zwroty.",
+                            gradient: collection == .words ? Theme.heroGradient : Theme.idiomGradient,
+                            edgeColor: collection == .words ? Theme.accent : Theme.idiom
+                        ) {
+                            Text(verbatim: "\(list.count)\(cards.next != nil ? "+" : "")")
+                                .font(.subheadline.bold().monospacedDigit())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(.white.opacity(0.22), in: Capsule())
+                        }
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                    }
+                }
                 Section {
                     ForEach(list, id: \.id) { card in
                         NavigationLink(value: card) {
@@ -230,9 +252,33 @@ struct WordsView: View {
     }
 }
 
-/// The text for a user with no group.
+/// The empty card for a user with no group.
 struct NoGroupView: View {
     var body: some View {
-        ContentUnavailableView("Nie należysz do żadnej grupy.", systemImage: "person.3", description: Text("Załóż grupę na karcie „Grupa” lub otwórz link z zaproszenia."))
+        VStack(spacing: 16) {
+            ZStack {
+                Circle()
+                    .fill(Theme.heroGradient)
+                    .frame(width: 72, height: 72)
+                Image(systemName: "person.3.fill")
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+            .accessibilityHidden(true)
+
+            VStack(spacing: 6) {
+                Text("Nie należysz do żadnej grupy.")
+                    .font(.title3.bold())
+                    .multilineTextAlignment(.center)
+                Text("Załóż grupę na karcie „Grupa” lub otwórz link z zaproszenia.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity)
+        .cardStyle()
+        .padding(24)
     }
 }

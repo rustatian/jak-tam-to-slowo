@@ -21,26 +21,40 @@ enum Theme {
     /// A due card in the strip with more misses than correct answers.
     static let heavy = Color(light: 0xE07A7A, dark: 0xC26472)
 
-    /// Gamified accent colors for streaks, XP, idioms, and grammar.
+    /// Gamified accent colors for streaks, XP, idioms, grammar, and podium medals.
     static let flame = Color(light: 0xFF6B1A, dark: 0xFF8840)
     static let gold = Color(light: 0xF0A202, dark: 0xFFD166)
+    static let silver = Color(light: 0x8D99AE, dark: 0xB8C4D9)
+    static let bronze = Color(light: 0xC67D3B, dark: 0xE09B5C)
     static let idiom = Color(light: 0x7C4DFF, dark: 0xB388FF)
     static let grammar = Color(light: 0x009688, dark: 0x4DD0C4)
 
     static let heroGradient = LinearGradient(
-        colors: [accent, idiom],
+        colors: [Color(light: 0x3D5AFE, dark: 0x4E68F5), Color(light: 0x7C4DFF, dark: 0x7A52F5)],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+
+    static let idiomGradient = LinearGradient(
+        colors: [Color(light: 0x6A38F5, dark: 0x6E42EB), Color(light: 0xA23CF5, dark: 0x9C44E8)],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+
+    static let grammarGradient = LinearGradient(
+        colors: [Color(light: 0x00897B, dark: 0x007E72), Color(light: 0x1E9E5A, dark: 0x1A8F52)],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
 
     static let flameGradient = LinearGradient(
-        colors: [flame, gold],
+        colors: [Color(light: 0xE84E1B, dark: 0xE85A24), Color(light: 0xF57C00, dark: 0xE67E17)],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
 
     static let victoryGradient = LinearGradient(
-        colors: [good, grammar],
+        colors: [Color(light: 0x1D9F5B, dark: 0x1A8F52), Color(light: 0x00897B, dark: 0x00796B)],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
@@ -341,6 +355,129 @@ struct ShakeEffect: GeometryEffect {
     func effectValue(size: CGSize) -> ProjectionTransform {
         let translation = sin(shakes * .pi * 2) * 8
         return ProjectionTransform(CGAffineTransform(translationX: translation, y: 0))
+    }
+}
+
+/// Pulsing live indicator dot for active group races.
+struct LiveDotView: View {
+    var color: Color = Theme.good
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulse = false
+
+    var body: some View {
+        ZStack {
+            if !reduceMotion {
+                Circle()
+                    .fill(color.opacity(pulse ? 0 : 0.45))
+                    .frame(width: 14, height: 14)
+                    .scaleEffect(pulse ? 1.35 : 0.65)
+            }
+            Circle()
+                .fill(color)
+                .frame(width: 7, height: 7)
+        }
+        .frame(width: 14, height: 14)
+        .accessibilityHidden(true)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeOut(duration: 1.25).repeatForever(autoreverses: false)) {
+                pulse = true
+            }
+        }
+    }
+}
+
+/// Gold, silver, or bronze rank medal for race podium positions (1...3).
+struct MedalBadge: View {
+    let rank: Int
+
+    var body: some View {
+        let color = medalColor
+        ZStack {
+            Circle()
+                .fill(
+                    LinearGradient(
+                        colors: [color.mix(with: .white, by: 0.18), color],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            Text(verbatim: "\(rank)")
+                .font(.system(size: 11, weight: .heavy, design: .rounded).monospacedDigit())
+                .foregroundStyle(.white)
+        }
+        .frame(width: 22, height: 22)
+        .accessibilityLabel("Miejsce \(rank)")
+    }
+
+    private var medalColor: Color {
+        switch rank {
+        case 1: Theme.gold
+        case 2: Theme.silver
+        case 3: Theme.bronze
+        default: Theme.waiting
+        }
+    }
+}
+
+/// Reusable bold gradient hero banner used across Słówka, Dodaj, Zawody, and Grupa.
+struct HeroBannerCard<Trailing: View>: View {
+    let systemImage: String
+    let title: LocalizedStringKey
+    let subtitle: LocalizedStringKey
+    let gradient: LinearGradient
+    let edgeColor: Color
+    @ViewBuilder let trailing: Trailing
+
+    init(
+        systemImage: String,
+        title: LocalizedStringKey,
+        subtitle: LocalizedStringKey,
+        gradient: LinearGradient = Theme.heroGradient,
+        edgeColor: Color = Theme.accent,
+        @ViewBuilder trailing: () -> Trailing = { EmptyView() }
+    ) {
+        self.systemImage = systemImage
+        self.title = title
+        self.subtitle = subtitle
+        self.gradient = gradient
+        self.edgeColor = edgeColor
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20)
+        HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(.white.opacity(0.2))
+                    .frame(width: 48, height: 48)
+                Image(systemName: systemImage)
+                    .font(.title3.bold())
+                    .foregroundStyle(.white)
+            }
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                Text(subtitle)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 4)
+            trailing
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(gradient, in: shape)
+        .background {
+            shape.fill(edgeColor.mix(with: .black, by: 0.32)).offset(y: 5)
+        }
+        .padding(.bottom, 5)
     }
 }
 

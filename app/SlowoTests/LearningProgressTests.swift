@@ -188,3 +188,70 @@ private func isolatedDefaults() -> (UserDefaults, String) {
     second.bind(userId: nil)
     #expect(second.totalXP == 0)
 }
+
+@MainActor
+@Test func achievementBadgesUnlockAcrossMilestones() {
+    let (defaults, suite) = isolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    var currentDate = utcDate(2026, 11, 20)
+    let progress = LearningProgress(defaults: defaults, calendar: utcCalendar()) { currentDate }
+    progress.bind(userId: "u1")
+    progress.dailyGoal = 5
+
+    #expect(progress.unlockedBadgeCount == 0)
+
+    // Day 1: 5 correct reviews -> unlocks first_review, daily_goal, combo_5 (XP = 65).
+    for _ in 0..<5 {
+        progress.recordReview(grade: .correct)
+    }
+    let day1Unlocked = Set(progress.badges.filter(\.unlocked).map(\.id))
+    #expect(day1Unlocked == ["first_review", "daily_goal", "combo_5"])
+
+    // Day 2 & Day 3 reviews -> unlocks streak_3 and crosses 100 XP with a race win.
+    currentDate = utcDate(2026, 11, 21)
+    progress.recordReview(grade: .correct)
+    currentDate = utcDate(2026, 11, 22)
+    progress.recordReview(grade: .correct)
+    progress.recordRaceWin(raceId: "race-1")
+
+    #expect(progress.bestStreak == 3)
+    #expect(progress.unlockedBadgeCount == progress.badges.count)
+}
+
+@MainActor
+@Test func legacySnapshotDecodesWithoutDataLoss() throws {
+    let (defaults, suite) = isolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    // Legacy v0.46.0 payload before badge counters were added.
+    let legacyJSON = """
+    {
+        "totalXP": 140,
+        "dailyGoal": 10,
+        "storedStreak": 4,
+        "lastActiveDay": "2026-11-20",
+        "todayDay": "2026-11-20",
+        "todayCount": 3,
+        "todayCorrect": 3,
+        "todayXP": 35,
+        "rewardedRaceIDs": ["race-old"]
+    }
+    """
+    defaults.set(Data(legacyJSON.utf8), forKey: "slowo.progress.legacy")
+
+    let progress = LearningProgress(defaults: defaults, calendar: utcCalendar()) { utcDate(2026, 11, 20) }
+    progress.bind(userId: "legacy")
+
+    #expect(progress.totalXP == 140)
+    #expect(progress.streakDays == 4)
+    #expect(progress.bestStreak == 4)
+    #expect(progress.totalReviews == 3)
+    #expect(progress.raceWinsCount == 1)
+
+    let unlocked = Set(progress.badges.filter(\.unlocked).map(\.id))
+    #expect(unlocked.contains("first_review"))
+    #expect(unlocked.contains("streak_3"))
+    #expect(unlocked.contains("race_win"))
+    #expect(unlocked.contains("xp_100"))
+}
