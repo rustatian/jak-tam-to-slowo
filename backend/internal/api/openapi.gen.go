@@ -558,8 +558,32 @@ type RaceParticipant struct {
 	UserId *string `json:"userId,omitempty"`
 }
 
+// RaceScore defines model for RaceScore.
+type RaceScore struct {
+	// Delta Score change applied to the participant (-1, 0, or 1).
+	Delta      int        `json:"delta"`
+	RaceId     string     `json:"raceId"`
+	ScoreAfter int        `json:"scoreAfter"`
+	Status     RaceStatus `json:"status"`
+	Version    int        `json:"version"`
+
+	// WinnerId The ID of the learner who won the race. Omitted while the race is open or when the account is deleted.
+	WinnerId *string `json:"winnerId,omitempty"`
+}
+
 // RaceStatus defines model for RaceStatus.
 type RaceStatus string
+
+// RaceStudyQueue defines model for RaceStudyQueue.
+type RaceStudyQueue struct {
+	Cards []StudyCard `json:"cards"`
+
+	// Direction The translation direction of the learner's study.
+	Direction Direction `json:"direction"`
+
+	// Total The number of non-archived translation cards in the group.
+	Total int `json:"total"`
+}
 
 // Races defines model for Races.
 type Races struct {
@@ -578,6 +602,9 @@ type Review struct {
 
 	// Grade The result of an answer. Each grade that is not correct counts as a miss.
 	Grade Grade `json:"grade"`
+
+	// Race The race score change when the answer counted in an active race. Omitted for normal study, waiting races, or races that already ended.
+	Race *RaceScore `json:"race,omitempty"`
 }
 
 // ReviewCreate defines model for ReviewCreate.
@@ -596,6 +623,9 @@ type ReviewCreate struct {
 
 	// ProgressVersion The progress version of the card from the study queue.
 	ProgressVersion int `json:"progressVersion"`
+
+	// RaceId The ID of a race that the learner is training in. Only translation cards in the race direction count, and points count only while the race is open with at least two participants.
+	RaceId *string `json:"raceId,omitempty"`
 }
 
 // StudyCard defines model for StudyCard.

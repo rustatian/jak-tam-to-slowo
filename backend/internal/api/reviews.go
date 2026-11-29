@@ -21,9 +21,14 @@ import (
 )
 
 var (
-	errNotCurrent = errors.New("the progress version is not current")
-	errOtherCard  = errors.New("the attempt ID is stored for another card")
-	errAskModel   = errors.New("the model must grade the answer")
+	errNotCurrent         = errors.New("the progress version is not current")
+	errOtherCard          = errors.New("the attempt ID is stored for another card")
+	errOtherRace          = errors.New("the attempt ID is stored for another race")
+	errAskModel           = errors.New("the model must grade the answer")
+	errCardNotFound       = errors.New("card not found")
+	errRaceCardKind       = errors.New("only translation cards count in a race")
+	errRaceDirection      = errors.New("direction must match the race direction")
+	errNotRaceParticipant = errors.New("not a participant of this race")
 )
 
 // createReview grades an answer of the signed-in learner to a card of the group in the path, and counts it in the
@@ -40,6 +45,13 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 	attempt, ok := parseUUID(body.AttemptId)
 	if !ok {
 		return jsonResponse(http.StatusBadRequest, Error{Message: "attemptId must be a UUID"})
+	}
+	var raceID pgtype.UUID
+	if body.RaceId != nil {
+		raceID, ok = parseUUID(*body.RaceId)
+		if !ok {
+			return jsonResponse(http.StatusBadRequest, Error{Message: "raceId must be a UUID"})
+		}
 	}
 	cardID, cardValid := parseUUID(body.CardId)
 	switch {
@@ -64,19 +76,40 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 		case err == nil && (!cardValid || storedCardID != cardID):
 			return errOtherCard
 		case err == nil:
+			var scored *RaceScore
+			var ev RaceScore
+			var storedRaceID pgtype.UUID
+			err := tx.QueryRow(ctx,
+				"SELECT e.race_id, e.delta, e.score_after, e.version, r.status, r.winner_id "+
+					"FROM race_events e JOIN races r ON r.id = e.race_id "+
+					"WHERE e.user_id = $1 AND e.attempt_id = $2",
+				me.Id, attempt).Scan(&storedRaceID, &ev.Delta, &ev.ScoreAfter, &ev.Version, &ev.Status, &ev.WinnerId)
+			switch {
+			case err == nil:
+				if body.RaceId == nil || storedRaceID != raceID {
+					return errOtherRace
+				}
+				ev.RaceId = storedRaceID.String()
+				scored = &ev
+			case !errors.Is(err, pgx.ErrNoRows):
+				return err
+			}
 			card, err := scanCard(tx.QueryRow(ctx, "SELECT "+cardColumns+" FROM cards WHERE group_id = $1 AND id = $2",
 				req.PathParameters["groupId"], cardID))
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errCardNotFound
+			}
 			if err != nil {
 				return err
 			}
-			review = Review{Grade: stored, Correction: grade(card, body.Direction, body.Answer).Correction}
+			review = Review{Grade: stored, Correction: grade(card, body.Direction, body.Answer).Correction, Race: scored}
 			status = http.StatusOK
 			return nil
 		case !errors.Is(err, pgx.ErrNoRows):
 			return err
 		}
 		if !cardValid {
-			return pgx.ErrNoRows
+			return errCardNotFound
 		}
 		var version int
 		// A card without a progress row of the learner has the version 0.
@@ -84,11 +117,43 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 			"FROM cards LEFT JOIN card_progress ON card_progress.card_id = cards.id AND card_progress.user_id = $3 "+
 			"WHERE group_id = $1 AND cards.id = $2 AND NOT archived",
 			req.PathParameters["groupId"], cardID, me.Id), &version)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errCardNotFound
+		}
 		if err != nil {
 			return err
 		}
 		if version != body.ProgressVersion {
 			return errNotCurrent
+		}
+		var raceStatus RaceStatus
+		var raceStartedAt *time.Time
+		if body.RaceId != nil {
+			if card.Kind != CardKindTranslation {
+				return errRaceCardKind
+			}
+			var raceDir Direction
+			err := tx.QueryRow(ctx,
+				"SELECT direction, status, started_at FROM races WHERE group_id = $1 AND id = $2",
+				req.PathParameters["groupId"], raceID).Scan(&raceDir, &raceStatus, &raceStartedAt)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errRaceNotFound
+			}
+			if err != nil {
+				return err
+			}
+			var participant bool
+			if err := tx.QueryRow(ctx,
+				"SELECT EXISTS (SELECT 1 FROM race_participants WHERE race_id = $1 AND user_id = $2)",
+				raceID, me.Id).Scan(&participant); err != nil {
+				return err
+			}
+			if !participant {
+				return errNotRaceParticipant
+			}
+			if body.Direction != raceDir {
+				return errRaceDirection
+			}
 		}
 		review = grade(card, body.Direction, body.Answer)
 		status = http.StatusCreated
@@ -121,7 +186,69 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 		}
 		_, err = tx.Exec(ctx, "INSERT INTO reviews (user_id, attempt_id, card_id, grade) VALUES ($1, $2, $3, $4)",
 			me.Id, attempt, card.Id, review.Grade)
-		return err
+		if err != nil {
+			return err
+		}
+		if body.RaceId != nil && raceStatus == Open && raceStartedAt != nil {
+			// Updating races.version first serializes concurrent scorers and cancellations on PostgreSQL 16 (row lock)
+			// and Aurora DSQL (OCC 40001 retry) without SELECT ... FOR UPDATE.
+			var newVersion, target int
+			err := tx.QueryRow(ctx,
+				"UPDATE races SET version = version + 1 "+
+					"WHERE group_id = $1 AND id = $2 AND status = 'open' AND started_at IS NOT NULL "+
+					"RETURNING version, target",
+				req.PathParameters["groupId"], raceID).Scan(&newVersion, &target)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				var oldScore int
+				if err := tx.QueryRow(ctx,
+					"SELECT score FROM race_participants WHERE race_id = $1 AND user_id = $2",
+					raceID, me.Id).Scan(&oldScore); err != nil {
+					return err
+				}
+				step := -1
+				if review.Grade == Correct {
+					step = 1
+				}
+				newScore := min(target, max(0, oldScore+step))
+				delta := newScore - oldScore
+				if _, err := tx.Exec(ctx,
+					"UPDATE race_participants SET score = $3 WHERE race_id = $1 AND user_id = $2",
+					raceID, me.Id, newScore); err != nil {
+					return err
+				}
+				finalStatus := Open
+				var winnerID *string
+				if newScore == target {
+					finalStatus = Finished
+					w := me.Id
+					winnerID = &w
+					if _, err := tx.Exec(ctx,
+						"UPDATE races SET status = 'finished', open_group_id = NULL, winner_id = $3, finished_at = now() "+
+							"WHERE group_id = $1 AND id = $2",
+						req.PathParameters["groupId"], raceID, me.Id); err != nil {
+						return err
+					}
+				}
+				if _, err := tx.Exec(ctx,
+					"INSERT INTO race_events (race_id, version, user_id, attempt_id, card_id, grade, delta, score_after) "+
+						"VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+					raceID, newVersion, me.Id, attempt, card.Id, review.Grade, delta, newScore); err != nil {
+					return err
+				}
+				review.Race = &RaceScore{
+					RaceId:     raceID.String(),
+					Delta:      delta,
+					ScoreAfter: newScore,
+					Version:    newVersion,
+					Status:     finalStatus,
+					WinnerId:   winnerID,
+				}
+			}
+		}
+		return nil
 	}
 	// The reads and the writes use one transaction. When another request writes the progress row after the reads,
 	// the transaction fails with SQLSTATE 40001 and db.Tx runs the function again. That run answers 200 when the
@@ -138,12 +265,22 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 		err = db.Tx(ctx, s.DB, count)
 	}
 	switch {
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, errCardNotFound):
 		return jsonResponse(http.StatusNotFound, Error{Message: "card not found"})
+	case errors.Is(err, errRaceNotFound):
+		return jsonResponse(http.StatusNotFound, Error{Message: "race not found"})
+	case errors.Is(err, errNotRaceParticipant):
+		return jsonResponse(http.StatusForbidden, Error{Message: "not a participant of this race"})
+	case errors.Is(err, errRaceCardKind):
+		return jsonResponse(http.StatusBadRequest, Error{Message: "only translation cards count in a race"})
+	case errors.Is(err, errRaceDirection):
+		return jsonResponse(http.StatusBadRequest, Error{Message: "direction must match the race direction"})
 	case errors.Is(err, errNotCurrent):
 		return jsonResponse(http.StatusConflict, Error{Message: "progressVersion is not current"})
 	case errors.Is(err, errOtherCard):
 		return jsonResponse(http.StatusConflict, Error{Message: "attemptId is used for another card"})
+	case errors.Is(err, errOtherRace):
+		return jsonResponse(http.StatusConflict, Error{Message: "attemptId is used for another race"})
 	case err != nil:
 		return serverError(ctx, req, me.Id, err)
 	}

@@ -1,12 +1,14 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -362,4 +364,105 @@ func (s *Server) cancelRace(ctx context.Context, req events.APIGatewayV2HTTPRequ
 		return serverError(ctx, req, me.Id, err)
 	}
 	return noContent()
+}
+
+// raceStudyQueue sorts all non-archived translation cards of a group for training in a race:
+// fewest prior answers by the learner in this race first, then highest miss weight (incorrect+1)/(correct+1).
+func raceStudyQueue(dir Direction, rows []studyRow, seen map[string]int) RaceStudyQueue {
+	slices.SortFunc(rows, func(a, b studyRow) int {
+		wa := (a.progress.incorrect + 1) * (b.progress.correct + 1)
+		wb := (b.progress.incorrect + 1) * (a.progress.correct + 1)
+		return cmp.Or(
+			cmp.Compare(seen[a.card.Id], seen[b.card.Id]),
+			cmp.Compare(wb, wa),
+			cmp.Compare(b.progress.incorrect, a.progress.incorrect),
+			a.createdAt.Compare(b.createdAt),
+			cmp.Compare(a.card.Id, b.card.Id),
+		)
+	})
+	n := min(len(rows), 10)
+	cards := make([]StudyCard, 0, n)
+	for _, r := range rows[:n] {
+		cards = append(cards, StudyCard{
+			Card:            r.card,
+			ProgressVersion: r.progress.version,
+			Correct:         r.progress.correct,
+			Incorrect:       r.progress.incorrect,
+		})
+	}
+	return RaceStudyQueue{Direction: dir, Cards: cards, Total: len(rows)}
+}
+
+// getRaceStudyQueue returns up to 10 translation cards for training in an open race.
+func (s *Server) getRaceStudyQueue(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
+	me, fail := s.member(ctx, req)
+	if fail != nil {
+		return *fail
+	}
+	raceID, ok := parseUUID(req.PathParameters["raceId"])
+	if !ok {
+		return jsonResponse(http.StatusNotFound, Error{Message: "race not found"})
+	}
+	groupID := req.PathParameters["groupId"]
+	var dir Direction
+	var status RaceStatus
+	err := s.DB.QueryRow(ctx,
+		"SELECT direction, status FROM races WHERE group_id = $1 AND id = $2",
+		groupID, raceID).Scan(&dir, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return jsonResponse(http.StatusNotFound, Error{Message: "race not found"})
+	}
+	if err != nil {
+		return serverError(ctx, req, me.Id, err)
+	}
+	var participant bool
+	if err := s.DB.QueryRow(ctx,
+		"SELECT EXISTS (SELECT 1 FROM race_participants WHERE race_id = $1 AND user_id = $2)",
+		raceID, me.Id).Scan(&participant); err != nil {
+		return serverError(ctx, req, me.Id, err)
+	}
+	if !participant {
+		return jsonResponse(http.StatusForbidden, Error{Message: "not a participant of this race"})
+	}
+	if status != Open {
+		return jsonResponse(http.StatusConflict, Error{Message: "race is not open"})
+	}
+	rows, err := s.DB.Query(ctx,
+		"SELECT "+cardColumns+", created_at, COALESCE(correct, 0), COALESCE(incorrect, 0), last_correct_at, last_incorrect_at, COALESCE(version, 0) "+
+			"FROM cards LEFT JOIN card_progress ON card_progress.card_id = cards.id AND card_progress.user_id = $2 "+
+			"WHERE group_id = $1 AND kind = 'translation' AND NOT archived",
+		groupID, me.Id)
+	if err != nil {
+		return serverError(ctx, req, me.Id, err)
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (studyRow, error) {
+		var r studyRow
+		p := &r.progress
+		var err error
+		r.card, err = scanCard(row, &r.createdAt, &p.correct, &p.incorrect, &p.lastCorrectAt, &p.lastIncorrectAt, &p.version)
+		return r, err
+	})
+	if err != nil {
+		return serverError(ctx, req, me.Id, err)
+	}
+	seenRows, err := s.DB.Query(ctx,
+		"SELECT card_id, COUNT(*) FROM race_events WHERE race_id = $1 AND user_id = $2 GROUP BY card_id",
+		raceID, me.Id)
+	if err != nil {
+		return serverError(ctx, req, me.Id, err)
+	}
+	defer seenRows.Close()
+	seen := map[string]int{}
+	for seenRows.Next() {
+		var cardID string
+		var n int
+		if err := seenRows.Scan(&cardID, &n); err != nil {
+			return serverError(ctx, req, me.Id, err)
+		}
+		seen[cardID] = n
+	}
+	if err := seenRows.Err(); err != nil {
+		return serverError(ctx, req, me.Id, err)
+	}
+	return jsonResponse(http.StatusOK, raceStudyQueue(dir, list, seen))
 }

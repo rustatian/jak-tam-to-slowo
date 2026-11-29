@@ -93,6 +93,8 @@ func (s *Server) Handle(ctx context.Context, req events.APIGatewayV2HTTPRequest)
 		return s.cancelRace(ctx, req), nil
 	case "POST /v1/groups/{groupId}/races/{raceId}/participants":
 		return s.joinRace(ctx, req), nil
+	case "GET /v1/groups/{groupId}/races/{raceId}/study":
+		return s.getRaceStudyQueue(ctx, req), nil
 	default:
 		return jsonResponse(http.StatusNotFound, Error{Message: "not found"}), nil
 	}

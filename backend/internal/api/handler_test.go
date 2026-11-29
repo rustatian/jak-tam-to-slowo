@@ -51,6 +51,7 @@ func TestHandle(t *testing.T) {
 		{name: "read the open race without an authorizer", routeKey: "GET /v1/groups/{groupId}/races/current", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
 		{name: "cancel a race without an authorizer", routeKey: "DELETE /v1/groups/{groupId}/races/{raceId}", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
 		{name: "join a race without an authorizer", routeKey: "POST /v1/groups/{groupId}/races/{raceId}/participants", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "read the race study queue without an authorizer", routeKey: "GET /v1/groups/{groupId}/races/{raceId}/study", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
 		{name: "unknown route", routeKey: "GET /nope", authorizer: jwt(map[string]string{"sub": sub}), wantStatus: 404, wantBody: `{"message":"not found"}`},
 	}
 	for _, tt := range tests {

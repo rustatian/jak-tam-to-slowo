@@ -656,6 +656,34 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
+  /v1/groups/{groupId}/races/{raceId}/study:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/RaceId"
+    get:
+      operationId: getRaceStudyQueue
+      summary: Up to 10 translation cards for training in an open race, with the most missed cards first.
+      responses:
+        "200":
+          description: The race direction and up to 10 non-archived translation cards of the group. Cards not yet answered by the learner in this race come before answered ones, ordered by highest miss weight.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RaceStudyQueue"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: The signed-in user is not a member of the group, or is not a participant of the race.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /v1/invitations/{token}:
     parameters:
       - $ref: "#/components/parameters/InvitationToken"
@@ -1279,6 +1307,9 @@ components:
           type: string
           maxLength: 500
           description: The answer of the learner. An empty text asks for the right answer and counts as a miss.
+        raceId:
+          type: string
+          description: The ID of a race that the learner is training in. Only translation cards in the race direction count, and points count only while the race is open with at least two participants.
     Review:
       type: object
       required: [grade, correction]
@@ -1292,6 +1323,9 @@ components:
           type: string
           maxLength: 500
           description: A short reason in simple Polish from the AI model. Only a grade that the model gave has it. A repeat of a stored attempt has none.
+        race:
+          $ref: "#/components/schemas/RaceScore"
+          description: The race score change when the answer counted in an active race. Omitted for normal study, waiting races, or races that already ended.
     DraftCreate:
       type: object
       required: [text]
@@ -1439,6 +1473,43 @@ components:
         next:
           type: string
           description: Pass as after to read the next page. Omitted when this is the last page.
+    RaceStudyQueue:
+      type: object
+      required: [direction, cards, total]
+      properties:
+        direction:
+          $ref: "#/components/schemas/Direction"
+        cards:
+          type: array
+          maxItems: 10
+          items:
+            $ref: "#/components/schemas/StudyCard"
+        total:
+          type: integer
+          minimum: 0
+          description: The number of non-archived translation cards in the group.
+    RaceScore:
+      type: object
+      required: [raceId, delta, scoreAfter, version, status]
+      properties:
+        raceId:
+          type: string
+        delta:
+          type: integer
+          minimum: -1
+          maximum: 1
+          description: Score change applied to the participant (-1, 0, or 1).
+        scoreAfter:
+          type: integer
+          minimum: 0
+        version:
+          type: integer
+          minimum: 1
+        status:
+          $ref: "#/components/schemas/RaceStatus"
+        winnerId:
+          type: string
+          description: The ID of the learner who won the race. Omitted while the race is open or when the account is deleted.
     Error:
       type: object
       required: [message]
