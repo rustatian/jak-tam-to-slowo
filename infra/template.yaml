@@ -28,6 +28,15 @@ Resources:
       AutoVerifiedAttributes: [email]
       UsernameConfiguration:
         CaseSensitive: false
+      # Matches passwordRules in the iOS app.
+      # https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-properties-cognito-userpool-passwordpolicy.html
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
       # A changed email takes effect only after its code is verified, because the email is the sign-in name.
       UserAttributeUpdateSettings:
         AttributesRequireVerificationBeforeUpdate: [email]
@@ -93,6 +102,9 @@ Resources:
         CertificateArn: !Ref Certificate
         Route53:
           HostedZoneId: !Ref HostedZoneId
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 30
+        ThrottlingRateLimit: 15
 
   ApiLogGroup:
     Type: AWS::Logs::LogGroup
@@ -170,7 +182,7 @@ Resources:
       AlarmActions:
         - !Ref AlarmTopic
 
-  # A failed run of the job function leaves a job that the poll route shows as failed after 120 seconds for a draft
+  # A failed run of the job function leaves a job that the poll route shows as failed after 180 seconds for a draft
   # and after 320 seconds for a grammar check.
   # The Errors metric has no value while the function does not run, so missing data counts as good.
   # Lambda does not run a failed event of this function again, so one failed event gives one error.
@@ -184,6 +196,44 @@ Resources:
       Dimensions:
         - Name: FunctionName
           Value: !Ref JobsFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  ApiErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: slowo-prod-api-errors
+      AlarmDescription: The API function returned an error.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  PreSignUpErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: slowo-prod-presignup-errors
+      AlarmDescription: The pre sign-up function returned an error.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref PreSignUpFunction
       Statistic: Sum
       Period: 300
       EvaluationPeriods: 1
@@ -207,7 +257,7 @@ Resources:
       Handler: bootstrap
       Runtime: provided.al2023
       Architectures: [arm64]
-      MemorySize: 128
+      MemorySize: 256
       # The timeout covers the 15 seconds of the AI model in the review route. The API Gateway integration ends a
       # request after 30 seconds, the default for an HTTP API.
       # https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-apigatewayv2-integration.html#cfn-apigatewayv2-integration-timeoutinmillis
@@ -411,7 +461,7 @@ Resources:
       Handler: bootstrap
       Runtime: provided.al2023
       Architectures: [arm64]
-      MemorySize: 128
+      MemorySize: 256
       Timeout: 5
       LoggingConfig:
         LogGroup: !Ref PreSignUpLogGroup
@@ -448,8 +498,12 @@ Resources:
       Environment:
         Variables:
           DSQL_ENDPOINT: !GetAtt Cluster.Endpoint
-      # The database role app maps to the role of the API function, so this function runs with that role.
-      Role: !GetAtt ApiFunctionRole.Arn
+      # The function has its own role with database access only. cmd/migrate maps the database role app to this role too.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dsql:DbConnect
+              Resource: !GetAtt Cluster.ResourceArn
       Events:
         MailEvent:
           Type: EventBridgeRule
@@ -471,6 +525,9 @@ Resources:
             Name: slowo-prod-expired-invitations
             ScheduleExpression: rate(1 day)
             Input: '{"detail-type": "Scheduled Event"}'
+            RetryPolicy:
+              MaximumRetryAttempts: 2
+              MaximumEventAgeInSeconds: 3600
 
   JobsFunction:
     Type: AWS::Serverless::Function
@@ -481,7 +538,8 @@ Resources:
       Handler: bootstrap
       Runtime: provided.al2023
       Architectures: [arm64]
-      MemorySize: 128
+      MemorySize: 256
+      ReservedConcurrentExecutions: 10
       # A grammar check makes at most two calls of 120 seconds each. The claim and the writes take less than 20 seconds.
       Timeout: 260
       LoggingConfig:
@@ -527,5 +585,7 @@ Outputs:
     Value: !GetAtt ApiFunctionRole.Arn
   PreSignUpFunctionRoleArn:
     Value: !GetAtt PreSignUpFunctionRole.Arn
+  MailEventsFunctionRoleArn:
+    Value: !GetAtt MailEventsFunctionRole.Arn
   JobsFunctionRoleArn:
     Value: !GetAtt JobsFunctionRole.Arn
