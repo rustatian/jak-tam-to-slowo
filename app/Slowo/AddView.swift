@@ -124,24 +124,64 @@ struct AddView: View {
             error = nil
             saved = nil
         }
+        .sensoryFeedback(.success, trigger: saved?.id) { _, new in new != nil }
+        .sensoryFeedback(.success, trigger: grammarSaved) { _, new in new }
     }
 
     private var form: some View {
         ThemedForm {
-            Picker("Dodaj", selection: $mode) {
-                Text("Słówko").tag(Mode.word)
-                Text("Idiom").tag(Mode.idiom)
-                Text("Gramatyka").tag(Mode.grammar)
+            Section {
+                Picker("Dodaj", selection: $mode) {
+                    Text("Słówko").tag(Mode.word)
+                    Text("Idiom").tag(Mode.idiom)
+                    Text("Gramatyka").tag(Mode.grammar)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .disabled(waiting || check.waiting)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .disabled(waiting || check.waiting)
+            Section {
+                modeHeroBanner
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
             switch mode {
             case .word, .idiom:
                 wordSections
             case .grammar:
                 grammarSections
             }
+        }
+    }
+
+    @ViewBuilder private var modeHeroBanner: some View {
+        switch mode {
+        case .word:
+            HeroBannerCard(
+                systemImage: "book.closed.fill",
+                title: "Nowe słówko z AI",
+                subtitle: "Wpisz słowo — przygotujemy tłumaczenie, znaczenie i przykłady.",
+                gradient: Theme.heroGradient,
+                edgeColor: Theme.accent
+            )
+        case .idiom:
+            HeroBannerCard(
+                systemImage: "quote.bubble.fill",
+                title: "Nowy idiom",
+                subtitle: "Dodaj polskie lub rosyjskie wyrażenie wielowyrazowe.",
+                gradient: Theme.idiomGradient,
+                edgeColor: Theme.idiom
+            )
+        case .grammar:
+            HeroBannerCard(
+                systemImage: "text.badge.checkmark",
+                title: "Sprawdź gramatykę",
+                subtitle: "Wklej zdanie po polsku, a stworzymy fiszki z błędów.",
+                gradient: Theme.grammarGradient,
+                edgeColor: Theme.grammar
+            )
         }
     }
 
@@ -168,7 +208,7 @@ struct AddView: View {
             } else {
                 Button("Przygotuj fiszkę") { request() }
                     .disabled(!canRequest)
-                    .primaryButtonRow()
+                    .primaryButtonRow(tint: isIdiom ? Theme.idiom : Theme.accent)
             }
         }
         // The primary button is the only row of its section, so the other rows have their own section.
@@ -178,13 +218,16 @@ struct AddView: View {
                     ProgressView("Proszę czekać…")
                 }
                 if let saved {
-                    NavigationLink("Otwórz fiszkę", value: saved)
+                    NavigationLink(value: saved) {
+                        Label("Otwórz zapisaną fiszkę", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(Theme.good)
+                    }
                 }
             } footer: {
                 if let error {
                     Text(error).foregroundStyle(.red)
                 } else if saved != nil {
-                    Text("Fiszka zapisana.")
+                    Text("Fiszka zapisana w kolekcji grupy.")
                 }
             }
         }
@@ -220,7 +263,7 @@ struct AddView: View {
             } else {
                 Button("Sprawdź gramatykę") { requestCheck() }
                     .disabled(!canCheck)
-                    .primaryButtonRow()
+                    .primaryButtonRow(tint: Theme.grammar)
             }
         }
         if check.waiting || !check.cards.isEmpty || error != nil || check.clean || grammarSaved {

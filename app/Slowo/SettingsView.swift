@@ -35,6 +35,7 @@ struct SettingsView: View {
                             Text("\(count) fiszek").tag(count)
                         }
                     }
+                    BadgesShelfView(progress: progress, compact: true)
                 }
                 Section("Profil") {
                     NavigationLink {
