@@ -18,6 +18,7 @@ final class Session {
     private let now: () -> Date
     private var tokens: Tokens?
     private var refreshing: Task<Tokens, Error>?
+    private var refreshID = 0
 
     /// Cognito answers these when the refresh token is expired, revoked, or rotated out, or the user is deleted.
     private static let signOutErrors: Set = ["NotAuthorizedException", "RefreshTokenReuseException", "UserNotFoundException"]
@@ -33,6 +34,9 @@ final class Session {
 
     func signIn(email: String, password: String) async throws {
         let tokens = try await cognito.signIn(email: email, password: password)
+        refreshing?.cancel()
+        refreshing = nil
+        refreshID += 1
         try store.save(tokens)
         self.tokens = tokens
         isSignedIn = true
@@ -81,18 +85,26 @@ final class Session {
         if tokens.expiresAt.timeIntervalSince(now()) > 5 * 60 {
             return tokens.accessToken
         }
+        let refreshToken = tokens.refreshToken
+        let id = refreshID
         let refresh = refreshing ?? Task {
-            defer { refreshing = nil }
+            defer {
+                if self.refreshID == id {
+                    refreshing = nil
+                }
+            }
             do {
-                let fresh = try await cognito.refresh(tokens.refreshToken)
-                guard isSignedIn else {
+                let fresh = try await cognito.refresh(refreshToken)
+                guard isSignedIn, self.refreshID == id, self.tokens?.refreshToken == refreshToken else {
                     throw SessionError.signedOut
                 }
                 try store.save(fresh)
                 self.tokens = fresh
                 return fresh
             } catch CognitoError.service(let type) where Self.signOutErrors.contains(type) {
-                signOut()
+                if self.refreshID == id, self.tokens?.refreshToken == refreshToken {
+                    signOut()
+                }
                 throw CognitoError.service(type)
             }
         }
@@ -109,6 +121,9 @@ final class Session {
     }
 
     func signOut() {
+        refreshing?.cancel()
+        refreshing = nil
+        refreshID += 1
         try? store.delete()
         tokens = nil
         isSignedIn = false

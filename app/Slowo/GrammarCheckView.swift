@@ -33,7 +33,7 @@ struct GrammarCheckView: View {
                     if !card.alternativesPl.isEmpty {
                         Text("Inne poprawne odpowiedzi: " + card.alternativesPl.joined(separator: ", ")).foregroundStyle(.secondary)
                     }
-                    DisclosureGroup("Reguła i tabela") {
+                    DisclosureGroup(card.grammar.table == nil ? "Reguła" : "Reguła i tabela") {
                         Text(card.grammar.rule)
                         // Texts can repeat, so the position identifies each item.
                         ForEach(Array(card.grammar.examples.enumerated()), id: \.offset) { _, example in
@@ -73,8 +73,9 @@ struct GrammarCheckView: View {
         working = true
         defer { working = false }
         do {
-            try await check.save()
-            saved()
+            if try await check.save() {
+                saved()
+            }
         } catch {
             self.error = errorMessage(error)
             failed = true

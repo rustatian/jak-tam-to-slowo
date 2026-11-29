@@ -97,13 +97,17 @@ final class Cards {
         guard let groupId = profile.me?.groupId else { throw CardError.unexpected }
         switch try await api.updateCard(.init(path: .init(groupId: groupId, cardId: id), body: .json(change))) {
         case .ok:
-            try await load(query: query)
+            // The edit is stored, so a failed reload does not report an error of the edit.
+            try? await load(query: query)
         case .badRequest:
             throw CardError.rejected
         case .notFound:
             // Another member archived the card, so its row goes away.
-            try await load(query: query)
+            try? await load(query: query)
             throw CardError.gone
+        case .conflict:
+            try? await load(query: query)
+            throw CardError.unexpected
         case .forbidden:
             try await dropGroup()
         default:
@@ -136,7 +140,8 @@ final class Cards {
         guard let groupId = profile.me?.groupId else { throw CardError.unexpected }
         switch try await api.archiveCard(.init(path: .init(groupId: groupId, cardId: id))) {
         case .noContent, .notFound:
-            try await load(query: query)
+            // The card is archived, so a failed reload does not report an error of the archive.
+            try? await load(query: query)
         case .forbidden:
             try await dropGroup()
         default:

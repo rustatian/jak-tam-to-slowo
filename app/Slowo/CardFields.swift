@@ -74,9 +74,19 @@ private func terms(_ text: String) -> [String] {
     text.split(whereSeparator: \.isNewline).map { trimmed(String($0)) }.filter { !$0.isEmpty }
 }
 
+/// Control characters, line/paragraph separators, and bidi controls are rejected by the server.
+func isDisallowedScalar(_ scalar: Unicode.Scalar) -> Bool {
+    let properties = scalar.properties
+    return properties.generalCategory == .control
+        || properties.generalCategory == .lineSeparator
+        || properties.generalCategory == .paragraphSeparator
+        || properties.isBidiControl
+}
+
 /// The server counts code points, and one grapheme cluster can have more than one code point.
 func fits(_ text: String, _ max: Int) -> Bool {
-    (1...max).contains(trimmed(text).unicodeScalars.count)
+    let scalars = trimmed(text).unicodeScalars
+    return (1...max).contains(scalars.count) && !scalars.contains(where: isDisallowedScalar)
 }
 
 private func fitsTerms(_ text: String) -> Bool {

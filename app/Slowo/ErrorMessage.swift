@@ -27,8 +27,10 @@ func errorMessage(_ error: Error) -> String {
         return "To zaproszenie jest już nieważne."
     case InvitationError.tooManyTries:
         return "Zbyt wiele prób. Spróbuj ponownie później."
-    case CardError.rejected, DraftError.badText, GrammarCheckError.badText:
+    case CardError.rejected:
         return "Sprawdź pola tekstowe."
+    case DraftError.badText, GrammarCheckError.badText:
+        return "Sprawdź wpisany tekst."
     case CardError.gone:
         return "Ta fiszka jest już w archiwum."
     case DraftError.refused:

@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var givingConsent = false
     @State private var confirmWithdraw = false
     @State private var confirmLogOut = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ThemedForm {
@@ -60,6 +61,12 @@ struct SettingsView: View {
         .task {
             if session.isSignedIn {
                 await reminder.refresh()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Notification permission can change in iOS Settings while the app is in the background.
+            if phase == .active, session.isSignedIn {
+                Task { await reminder.refresh() }
             }
         }
         .navigationTitle("Ustawienia")

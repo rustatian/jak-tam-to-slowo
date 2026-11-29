@@ -29,6 +29,9 @@ final class CardDraft {
     private let profile: Profile
     /// The wait before each read of the draft.
     private let pause: Duration
+    /// The group ID, sent text, picked meaning and ID of the last draft that has no final answer.
+    /// A request with the same group, text and meaning reads this draft instead of starting a new AI call.
+    private var kept: (groupId: String, text: String, meaning: String?, id: String)?
 
     init(api: any APIProtocol, profile: Profile, pause: Duration = .milliseconds(1500)) {
         self.api = api
@@ -43,7 +46,7 @@ final class CardDraft {
         let before = step
         step = .waiting
         do {
-            step = try await draft(groupId, text.trimmingCharacters(in: .whitespacesAndNewlines), meaning)
+            step = try await draft(groupId, trimmed(text), meaning)
         } catch {
             step = before
             throw error
@@ -55,26 +58,43 @@ final class CardDraft {
     }
 
     private func draft(_ groupId: String, _ text: String, _ meaning: String?) async throws -> Step {
-        switch try await api.createDraft(.init(path: .init(groupId: groupId), body: .json(.init(text: text, meaningRu: meaning)))) {
-        case let .accepted(accepted):
-            let id = try accepted.body.json.id
-            // 80 reads with the pause of 1.5 seconds are the limit of 120 seconds for a draft.
-            for _ in 0..<80 {
-                try await Task.sleep(for: pause)
-                guard case let .ok(ok) = try await api.getDraft(.init(path: .init(groupId: groupId, draftId: id))) else {
-                    throw DraftError.unavailable
-                }
+        let id: String
+        if let kept, kept.groupId == groupId, kept.text == text, kept.meaning == meaning {
+            id = kept.id
+        } else {
+            switch try await api.createDraft(.init(path: .init(groupId: groupId), body: .json(.init(text: text, meaningRu: meaning)))) {
+            case let .accepted(accepted):
+                id = try accepted.body.json.id
+                kept = (groupId, text, meaning, id)
+            case .badRequest:
+                throw DraftError.badText
+            case .forbidden:
+                // The user lost the AI consent or the group. The profile loads again to show the current state.
+                try await profile.load()
+                return .idle
+            default:
+                throw DraftError.unavailable
+            }
+        }
+
+        // 120 reads with the pause of 1.5 seconds match the limit of 180 seconds for a draft.
+        for _ in 0..<120 {
+            try await Task.sleep(for: pause)
+            switch try await api.getDraft(.init(path: .init(groupId: groupId, draftId: id))) {
+            case let .ok(ok):
                 let draft = try ok.body.json
                 switch draft.status {
                 case .queued, .running:
                     continue
                 case .done:
+                    kept = nil
                     if let choices = draft.choices {
                         return .choices(choices)
                     }
                     guard let card = draft.card else { throw DraftError.invalid }
                     return .card(CardFields(card))
                 case .failed:
+                    kept = nil
                     switch draft.error {
                     case .refused:
                         throw DraftError.refused
@@ -84,16 +104,17 @@ final class CardDraft {
                         throw DraftError.unavailable
                     }
                 }
+            case .notFound:
+                kept = nil
+                throw DraftError.unavailable
+            case .forbidden:
+                kept = nil
+                try await profile.load()
+                return .idle
+            default:
+                throw DraftError.unavailable
             }
-            throw DraftError.unavailable
-        case .badRequest:
-            throw DraftError.badText
-        case .forbidden:
-            // The user lost the AI consent or the group. The profile loads again to show the current state.
-            try await profile.load()
-            return .idle
-        default:
-            throw DraftError.unavailable
         }
+        throw DraftError.unavailable
     }
 }

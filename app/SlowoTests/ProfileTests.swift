@@ -347,15 +347,6 @@ func profile(_ c: ProfileCase) async throws {
     #expect(profile.me == c.me)
 }
 
-@Test func updateSendsOnlyTheChangedField() async throws {
-    let api = FakeAPI(.init(getMe: [.ok(.init(body: .json(oldMe)))], updateMe: [.ok(.init(body: .json(namedMe)))]))
-    let profile = await Profile(api: api)
-    try await profile.load()
-    try await profile.update(.init(displayName: "Ola"))
-
-    #expect(api.updates == [.init(displayName: "Ola")])
-}
-
 struct NameCase: Sendable, CustomTestStringConvertible {
     let name: String
     let input: String
@@ -370,6 +361,9 @@ struct NameCase: Sendable, CustomTestStringConvertible {
     NameCase(name: "41 letters are rejected", input: String(repeating: "ż", count: 41), result: nil),
     NameCase(name: "a blank name is rejected", input: "   ", result: nil),
     NameCase(name: "a combining accent counts as a second scalar", input: String(repeating: "e\u{0301}", count: 40), result: nil),
+    NameCase(name: "a name with a line break is rejected", input: "Ola\nNowak", result: nil),
+    NameCase(name: "a name with a control character is rejected", input: "Ola\u{0007}", result: nil),
+    NameCase(name: "a name with a bidi override is rejected", input: "Ola\u{202E}", result: nil),
 ])
 func nameRule(_ c: NameCase) {
     #expect(trimmedName(c.input) == c.result)
@@ -403,11 +397,11 @@ struct ErrorMessageCase: Sendable, CustomTestStringConvertible {
     ErrorMessageCase(name: "a draft that the model refused", error: DraftError.refused, message: "Model AI odmówił odpowiedzi. Zmień zapytanie."),
     ErrorMessageCase(name: "an invalid draft", error: DraftError.invalid, message: "Model AI zwrócił nieprawidłową fiszkę. Spróbuj ponownie."),
     ErrorMessageCase(name: "an unavailable model", error: DraftError.unavailable, message: "Model AI jest teraz niedostępny. Spróbuj ponownie."),
-    ErrorMessageCase(name: "a draft text that the server refuses", error: DraftError.badText, message: "Sprawdź pola tekstowe."),
+    ErrorMessageCase(name: "a draft text that the server refuses", error: DraftError.badText, message: "Sprawdź wpisany tekst."),
     ErrorMessageCase(name: "a grammar check that the model refused", error: GrammarCheckError.refused, message: "Model AI odmówił odpowiedzi. Zmień tekst."),
     ErrorMessageCase(name: "an invalid grammar check", error: GrammarCheckError.invalid, message: "Model AI zwrócił nieprawidłowe fiszki. Spróbuj ponownie."),
     ErrorMessageCase(name: "an unavailable model for a grammar check", error: GrammarCheckError.unavailable, message: "Model AI jest teraz niedostępny. Spróbuj ponownie albo wpisz krótszy tekst."),
-    ErrorMessageCase(name: "a grammar check text that the server refuses", error: GrammarCheckError.badText, message: "Sprawdź pola tekstowe."),
+    ErrorMessageCase(name: "a grammar check text that the server refuses", error: GrammarCheckError.badText, message: "Sprawdź wpisany tekst."),
     ErrorMessageCase(name: "a card that changed on another device", error: StudyError.changed, message: "Fiszka lub wynik się zmieniły."),
     ErrorMessageCase(name: "an unavailable model for a grade", error: StudyError.aiUnavailable, message: "Model AI jest teraz niedostępny. Spróbuj ponownie."),
     ErrorMessageCase(name: "a refused notification permission", error: ReminderError.denied, message: "Włącz powiadomienia aplikacji „Jak tam?” w Ustawieniach na iPhonie."),

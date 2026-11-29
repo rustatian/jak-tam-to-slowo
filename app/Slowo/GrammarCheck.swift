@@ -97,6 +97,7 @@ final class GrammarCheck {
                 kept = nil
                 throw GrammarCheckError.unavailable
             case .forbidden:
+                kept = nil
                 try await profile.load()
                 return
             default:
@@ -111,16 +112,19 @@ final class GrammarCheck {
         cards.removeAll { $0.id == id }
     }
 
-    /// Creates the cards of the list one after the other, first card first. A created card leaves the list at once. An error stops the save and keeps the cards that are left.
-    func save() async throws {
+    /// Creates the cards of the list one after the other, first card first. A created card leaves the list at once.
+    /// Returns false when the user is not a member of the group any more. An error stops the save and keeps the cards that are left.
+    @discardableResult
+    func save() async throws -> Bool {
         while let first = cards.first {
             // Without a result the user is not a member of the group any more, so no card can be saved.
             guard try await collection.create(first.create) != nil else {
                 cards = []
-                return
+                return false
             }
             remove(first.id)
         }
+        return true
     }
 
     /// Removes the cards and the result of a check with no mistake.

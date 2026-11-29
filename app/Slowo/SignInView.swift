@@ -11,6 +11,8 @@ struct SignInView: View {
     @State private var resetting = false
     @State private var signUp: SignUpView.Start?
 
+    private var canSignIn: Bool { !working && !trimmed(email).isEmpty && !password.isEmpty }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 28) {
@@ -28,7 +30,7 @@ struct SignInView: View {
                     Divider().padding(.leading)
                     SecureField("Hasło", text: $password)
                         .textContentType(.password)
-                        .onSubmit { Task { await signIn() } }
+                        .onSubmit { if canSignIn { Task { await signIn() } } }
                         .padding()
                 }
                 .glassEffect(in: .rect(cornerRadius: 22))
@@ -45,7 +47,7 @@ struct SignInView: View {
                     }
                     .buttonStyle(.glassProminent)
                     .controlSize(.large)
-                    .disabled(working || email.isEmpty || password.isEmpty)
+                    .disabled(!canSignIn)
                     Button("Nie pamiętasz hasła?") { resetting = true }
                 }
             }

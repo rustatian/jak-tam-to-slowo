@@ -171,14 +171,46 @@ let draftCases: [DraftCase] = [
         calls: ["getMe", "createDraft", "getDraft"], inputs: ["createDraft g1 лук -", "getDraft g1 d1"], error: .unavailable, step: .idle
     ),
     DraftCase(
-        name: "a draft that does not end stops after 80 reads",
+        name: "a draft that does not end stops after 120 reads",
         answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createDraft: [accepted(queued)], getDraft: Array(repeating: read(running), count: 81)
+            getMe: [.ok(.init(body: .json(grouped)))], createDraft: [accepted(queued)], getDraft: Array(repeating: read(running), count: 121)
         ),
         action: { try await $0.request(text: "лук") },
-        calls: ["getMe", "createDraft"] + Array(repeating: "getDraft", count: 80),
-        inputs: ["createDraft g1 лук -"] + Array(repeating: "getDraft g1 d1", count: 80),
+        calls: ["getMe", "createDraft"] + Array(repeating: "getDraft", count: 120),
+        inputs: ["createDraft g1 лук -"] + Array(repeating: "getDraft g1 d1", count: 120),
         error: .unavailable, step: .idle
+    ),
+    DraftCase(
+        name: "the same text after a failed read reads the same draft",
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped)))], createDraft: [accepted(queued)],
+            getDraft: [.internalServerError(.init(body: .json(.init(message: "internal error")))), read(doneCard)]
+        ),
+        action: { draft in
+            try? await draft.request(text: "лук")
+            try await draft.request(text: " лук ")
+        },
+        calls: ["getMe", "createDraft", "getDraft", "getDraft"],
+        inputs: ["createDraft g1 лук -", "getDraft g1 d1", "getDraft g1 d1"],
+        error: nil, step: .card(CardFields(domDraft))
+    ),
+    DraftCase(
+        name: "a refused read loads the profile and forgets the draft",
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(grouped)))],
+            createDraft: [accepted(queued), accepted(.init(id: "d2", status: .queued))],
+            getDraft: [
+                .forbidden(.init(body: .json(.init(message: "not a member of this group")))),
+                read(.init(id: "d2", status: .done, card: domDraft)),
+            ]
+        ),
+        action: { draft in
+            try await draft.request(text: "лук")
+            try await draft.request(text: "лук")
+        },
+        calls: ["getMe", "createDraft", "getDraft", "getMe", "createDraft", "getDraft"],
+        inputs: ["createDraft g1 лук -", "getDraft g1 d1", "createDraft g1 лук -", "getDraft g1 d2"],
+        error: nil, step: .card(CardFields(domDraft))
     ),
 ]
 

@@ -7,11 +7,12 @@ enum ProfileError: Error, Equatable {
     case unexpected
 }
 
-/// The trimmed name, or nil when it breaks the server's rule: 1 to 40 Unicode scalars after the trim.
+/// The trimmed name, or nil when it breaks the server's rule: 1 to 40 Unicode scalars after the trim, with no disallowed scalars.
 /// The server counts code points, so `String.count` (grapheme clusters) would accept names that it rejects.
 func trimmedName(_ input: String) -> String? {
-    let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
-    return (1...40).contains(name.unicodeScalars.count) ? name : nil
+    let name = trimmed(input)
+    let scalars = name.unicodeScalars
+    return (1...40).contains(scalars.count) && !scalars.contains(where: isDisallowedScalar) ? name : nil
 }
 
 /// The profile of the signed-in user, as the server has it.

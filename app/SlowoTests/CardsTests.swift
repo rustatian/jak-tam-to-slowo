@@ -360,6 +360,19 @@ let cardsCases: [CardsCase] = [
         calls: ["getMe", "listCards", "updateCard", "listCards"], inputs: ["listCards g1 o limit=50", "updateCard g1 c1 Cebulka", "listCards g1 o limit=50"], error: nil, cards: [dom], query: "o"
     ),
     CardsCase(
+        name: "a failed reload after an edit is no error",
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            listCards: [.ok(.init(body: .json(.init(cards: [cebula, dom])))), .internalServerError(.init(body: .json(.init(message: "internal error"))))],
+            updateCard: [.ok(.init(body: .json(dom)))]
+        ),
+        action: { cards, _ in
+            try await cards.load(query: "o")
+            try await cards.update("c1", .init(pl: "Cebulka"))
+        },
+        calls: ["getMe", "listCards", "updateCard", "listCards"], inputs: ["listCards g1 o limit=50", "updateCard g1 c1 Cebulka", "listCards g1 o limit=50"], error: nil, cards: [cebula, dom], query: "o"
+    ),
+    CardsCase(
         name: "a refused edit keeps the list",
         answers: .init(
             getMe: [.ok(.init(body: .json(grouped)))],
@@ -423,6 +436,19 @@ let cardsCases: [CardsCase] = [
             try await cards.archive("c1")
         },
         calls: ["getMe", "listCards", "archiveCard", "listCards"], inputs: ["listCards g1 o limit=50", "archiveCard g1 c1", "listCards g1 o limit=50"], error: nil, cards: [dom], query: "o"
+    ),
+    CardsCase(
+        name: "a failed reload after an archive is no error",
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            listCards: [.ok(.init(body: .json(.init(cards: [cebula, dom])))), .internalServerError(.init(body: .json(.init(message: "internal error"))))],
+            archiveCard: [.noContent(.init())]
+        ),
+        action: { cards, _ in
+            try await cards.load(query: "o")
+            try await cards.archive("c1")
+        },
+        calls: ["getMe", "listCards", "archiveCard", "listCards"], inputs: ["listCards g1 o limit=50", "archiveCard g1 c1", "listCards g1 o limit=50"], error: nil, cards: [cebula, dom], query: "o"
     ),
     CardsCase(
         name: "an archive of an archived card is no error",

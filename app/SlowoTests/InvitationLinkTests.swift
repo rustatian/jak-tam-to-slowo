@@ -24,6 +24,7 @@ struct TokenCase: Sendable, CustomTestStringConvertible {
     TokenCase(name: "a path after the token", url: "https://slowo.rustatian.me/invite/ABC234/more", token: nil),
     TokenCase(name: "a period after the token", url: "https://slowo.rustatian.me/invite/ABC234.", token: nil),
     TokenCase(name: "a letter outside ASCII", url: "https://slowo.rustatian.me/invite/AB%C4%86234", token: nil),
+    TokenCase(name: "plain http is rejected", url: "http://slowo.rustatian.me/invite/ABC234", token: nil),
 ])
 func invitationTokenRule(_ c: TokenCase) throws {
     #expect(invitationToken(from: try #require(URL(string: c.url))) == c.token)

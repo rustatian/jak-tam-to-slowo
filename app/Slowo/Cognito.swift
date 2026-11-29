@@ -77,7 +77,7 @@ struct Cognito: Sendable {
         let _: Empty = try await call("ConfirmForgotPassword", [
             "ClientId": clientID,
             "Username": trimmed(email),
-            "ConfirmationCode": code,
+            "ConfirmationCode": trimmed(code),
             "Password": newPassword,
         ])
     }
@@ -96,7 +96,7 @@ struct Cognito: Sendable {
         let _: Empty = try await call("ConfirmSignUp", [
             "ClientId": clientID,
             "Username": trimmed(email),
-            "ConfirmationCode": code,
+            "ConfirmationCode": trimmed(code),
         ])
     }
 
@@ -121,10 +121,6 @@ struct Cognito: Sendable {
             refreshToken: refreshToken,
             expiresAt: now().addingTimeInterval(TimeInterval(result.expiresIn))
         )
-    }
-
-    private func trimmed(_ email: String) -> String {
-        email.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func call<Answer: Decodable>(_ operation: String, _ body: [String: Any]) async throws -> Answer {

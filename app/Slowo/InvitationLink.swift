@@ -15,7 +15,7 @@ enum InvitationError: Error, Equatable {
 /// The server makes tokens of ASCII letters and digits only.
 func invitationToken(from url: URL) -> String? {
     let parts = url.pathComponents
-    guard url.host() == "slowo.rustatian.me", parts.count == 3, parts[1] == "invite",
+    guard url.scheme == "https", url.host() == "slowo.rustatian.me", parts.count == 3, parts[1] == "invite",
           parts[2].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) })
     else { return nil }
     return parts[2]

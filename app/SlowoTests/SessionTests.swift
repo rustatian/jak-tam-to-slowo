@@ -126,6 +126,42 @@ func session(_ c: SessionCase) async throws {
     }
 }
 
+@MainActor
+@Test func signOutDuringRefreshDoesNotOverwriteNextSignIn() async throws {
+    let store = TokenStore(service: "test." + UUID().uuidString)
+    defer { try? store.delete() }
+    try store.save(Tokens(accessToken: "a1", refreshToken: "r1", expiresAt: start.addingTimeInterval(4 * 60)))
+    let (signal, release) = AsyncStream<Void>.makeStream()
+    let secondSignIn = #"{"AuthenticationResult":{"AccessToken":"a3","ExpiresIn":3600,"IdToken":"i3","RefreshToken":"r3","TokenType":"Bearer"}}"#
+    let cognito = Cognito(
+        url: URL(string: "https://cognito.test/")!,
+        clientID: "client1",
+        send: { request in
+            let target = request.value(forHTTPHeaderField: "X-Amz-Target") ?? ""
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            if target.hasSuffix("GetTokensFromRefreshToken") {
+                for await _ in signal {}
+                return (Data(rotated.utf8), response)
+            }
+            return (Data(secondSignIn.utf8), response)
+        },
+        now: { start }
+    )
+    let session = Session(cognito: cognito, store: store, now: { start })
+
+    let stale = Task { try await session.validAccessToken() }
+    await Task.yield()
+    session.signOut()
+    try await session.signIn(email: "ola@example.com", password: "Haslo-1a")
+    release.finish()
+
+    await #expect(throws: SessionError.signedOut) {
+        _ = try await stale.value
+    }
+    #expect(session.isSignedIn)
+    #expect(try store.load() == Tokens(accessToken: "a3", refreshToken: "r3", expiresAt: start.addingTimeInterval(3600)))
+}
+
 struct LogOutCase: Sendable, CustomTestStringConvertible {
     let name: String
     let fake: FakeCognito

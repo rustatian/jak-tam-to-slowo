@@ -210,6 +210,21 @@ let checkCases: [CheckCase] = [
         calls: ["getMe", "createGrammarCheck", "getGrammarCheck", "getMe"], inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1"]
     ),
     CheckCase(
+        name: "a refused read forgets the check",
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(grouped)))],
+            createGrammarCheck: [checkAccepted(), checkAccepted("k2")],
+            getGrammarCheck: [.forbidden(.init(body: .json(.init(message: "not a member of this group")))), checkRead(checkClean2)]
+        ),
+        action: { check in
+            try await check.request(text: "dwa piesy")
+            try await check.request(text: "dwa piesy")
+        },
+        calls: ["getMe", "createGrammarCheck", "getGrammarCheck", "getMe", "createGrammarCheck", "getGrammarCheck"],
+        inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1", "createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k2"],
+        clean: true
+    ),
+    CheckCase(
         name: "a check that does not end",
         answers: .init(
             getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()],
@@ -390,7 +405,10 @@ let saveCases: [SaveCase] = [
     SaveCase(
         name: "save creates each card in the order of the screen",
         drafts: [psyDraft, napisalamDraft], createCard: [cardCreated, cardCreated],
-        action: { try await $0.save() },
+        action: {
+            let ok = try await $0.save()
+            #expect(ok)
+        },
         created: [psyDraft, napisalamDraft], left: []
     ),
     SaveCase(
@@ -398,7 +416,8 @@ let saveCases: [SaveCase] = [
         drafts: [psyDraft, napisalamDraft], createCard: [cardCreated, cardCreated],
         action: { check in
             check.cards[0].pl = "psiaki"
-            try await check.save()
+            let ok = try await check.save()
+            #expect(ok)
         },
         created: [psiakiDraft, napisalamDraft], left: []
     ),
@@ -413,15 +432,19 @@ let saveCases: [SaveCase] = [
         name: "a second save sends only the cards that are left",
         drafts: [psyDraft, napisalamDraft, psyDraft], createCard: [cardCreated, cardRefused, cardCreated, cardCreated],
         action: { check in
-            try? await check.save()
-            try await check.save()
+            _ = try? await check.save()
+            let ok = try await check.save()
+            #expect(ok)
         },
         created: [psyDraft, napisalamDraft, napisalamDraft, psyDraft], left: []
     ),
     SaveCase(
         name: "a lost membership ends the save",
         drafts: [psyDraft, napisalamDraft], getMe: 2, createCard: [cardForbidden],
-        action: { try await $0.save() },
+        action: {
+            let ok = try await $0.save()
+            #expect(!ok)
+        },
         created: [psyDraft], left: []
     ),
     SaveCase(

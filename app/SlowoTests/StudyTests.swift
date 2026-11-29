@@ -5,6 +5,11 @@ import UserNotifications
 @testable import Slowo
 
 let cebula0 = Components.Schemas.StudyCard(card: cebula, progressVersion: 0, correct: 0, incorrect: 0)
+let cebulaEdited: Components.Schemas.StudyCard = {
+    var card = cebula
+    card.pl = "Cebulka"
+    return Components.Schemas.StudyCard(card: card, progressVersion: 1, correct: 0, incorrect: 0)
+}()
 let dom3 = Components.Schemas.StudyCard(card: dom, progressVersion: 3, correct: 2, incorrect: 1)
 let psy0 = Components.Schemas.StudyCard(card: psy, progressVersion: 0, correct: 0, incorrect: 0)
 let luk0 = Components.Schemas.StudyCard(card: luk, progressVersion: 0, correct: 0, incorrect: 0)
@@ -71,6 +76,26 @@ let studyCases: [StudyCase] = [
         },
         calls: ["getStudyQueue", "getStudyQueue"], inputs: ["getStudyQueue g1", "getStudyQueue g1"],
         error: nil, queue: [dom3, luk0], due: 2, nextDueAt: later, card: cebula0, review: nil
+    ),
+    StudyCase(
+        name: "a reload refreshes the card on screen when it stays in the queue",
+        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], getStudyQueue: [q([cebula0, dom3]), q([cebulaEdited, dom3])]),
+        action: { study, _ in
+            try await study.load()
+            try await study.load()
+        },
+        calls: ["getStudyQueue", "getStudyQueue"], inputs: ["getStudyQueue g1", "getStudyQueue g1"],
+        error: nil, queue: [cebulaEdited, dom3], due: 2, nextDueAt: nil, card: cebulaEdited, review: nil
+    ),
+    StudyCase(
+        name: "a reload clears the card on screen when no due cards remain",
+        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], getStudyQueue: [q([cebula0]), q([], due: 0, next: later)]),
+        action: { study, _ in
+            try await study.load()
+            try await study.load()
+        },
+        calls: ["getStudyQueue", "getStudyQueue"], inputs: ["getStudyQueue g1", "getStudyQueue g1"],
+        error: nil, queue: [], due: 0, nextDueAt: later, card: nil, review: nil
     ),
     StudyCase(
         name: "a failed reload keeps the queue",
@@ -234,7 +259,7 @@ let studyCases: [StudyCase] = [
             study.next()
         },
         calls: ["getStudyQueue", "createReview", "getStudyQueue"], inputs: ["getStudyQueue g1", "createReview g1 c2 3 ru-pl dom", "getStudyQueue g1"],
-        error: nil, queue: [luk0], due: 2, nextDueAt: nil, card: luk0, review: nil
+        error: nil, queue: [luk0], due: 1, nextDueAt: nil, card: luk0, review: nil
     ),
     StudyCase(
         name: "next after the last card shows the empty state",
@@ -291,7 +316,7 @@ let studyCases: [StudyCase] = [
             try await study.answer("dom")
         },
         calls: ["getStudyQueue", "createReview", "getStudyQueue"], inputs: ["getStudyQueue g1", "createReview g1 c2 3 ru-pl dom", "getStudyQueue g1"],
-        error: .changed, queue: [luk0], due: 2, nextDueAt: nil, card: luk0, review: nil
+        error: .changed, queue: [luk0], due: 1, nextDueAt: nil, card: luk0, review: nil
     ),
     StudyCase(
         name: "a conflict on the last card shows a card of the new queue",

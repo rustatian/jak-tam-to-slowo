@@ -31,7 +31,8 @@ final class FakeNotifications: Notifications {
 
     func add(_ request: UNNotificationRequest) async throws {
         let seconds = (request.trigger as? UNTimeIntervalNotificationTrigger).map { Int($0.timeInterval) } ?? -1
-        state.withLock { $0.calls.append("add \(request.identifier) \(seconds) \(request.content.body)") }
+        let sound = request.content.sound == .default ? "sound" : "silent"
+        state.withLock { $0.calls.append("add \(request.identifier) \(seconds) \(sound) \(request.content.body)") }
     }
 
     func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {
@@ -40,7 +41,7 @@ final class FakeNotifications: Notifications {
 }
 
 let reminded = Components.Schemas.Me(id: "s1", email: "ola@example.com", displayName: "", direction: .ruPl, reminder: true, groupId: "g1")
-let scheduled = "add reminder 600 Masz fiszki do powtórki."
+let scheduled = "add reminder 600 sound Masz fiszki do powtórki."
 let removed = "remove reminder"
 
 private let failed = Operations.UpdateMe.Output.internalServerError(.init(body: .json(.init(message: "x"))))

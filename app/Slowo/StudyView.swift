@@ -6,6 +6,7 @@ struct StudyView: View {
     let study: Study
 
     @State private var text = ""
+    @State private var reviewDirection: Components.Schemas.Direction?
     @State private var working = false
     @State private var failed = false
     @State private var error: String?
@@ -56,7 +57,10 @@ struct StudyView: View {
             if phase == .active { Task { await load() } }
         }
         // This write does not use the binding of the field, so the error of a 404 or a 409 stays with the next card.
-        .onChange(of: study.card) { text = "" }
+        .onChange(of: study.card) {
+            text = ""
+            reviewDirection = nil
+        }
         .sensoryFeedback(.success, trigger: study.review) { _, new in new?.grade == .correct }
     }
 
@@ -96,16 +100,18 @@ struct StudyView: View {
     }
 
     private func form(_ card: Components.Schemas.StudyCard, _ direction: Components.Schemas.Direction) -> some View {
+        let shownDirection = study.review == nil ? direction : (reviewDirection ?? direction)
         let grammar = card.card.grammar
         // The answer of a grammar card is a Polish form in both directions.
-        let header: LocalizedStringKey = grammar != nil || direction == .ruPl ? "Odpowiedź po polsku" : "Odpowiedź po rosyjsku"
+        let header: LocalizedStringKey = grammar != nil || shownDirection == .ruPl ? "Odpowiedź po polsku" : "Odpowiedź po rosyjsku"
         let strip = QueueStrip(card: card, grade: study.review?.grade, queue: study.queue ?? [], due: study.due ?? 0)
         let fieldShape = RoundedRectangle(cornerRadius: 16)
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 QueueStripView(strip: strip)
                 StudyCardView(
-                    card: card, direction: direction, review: study.review, answer: text, edges: min(2, strip.segments.count - 1 + strip.more)
+                    card: card, direction: shownDirection, review: study.review, answer: text,
+                    edges: min(2, strip.segments.count - 1 + strip.more), canSwipe: study.review != nil && !working
                 ) { study.next() }
                 // A new card starts with new view state.
                 .id(card.card.id)
@@ -189,6 +195,7 @@ struct StudyView: View {
     /// Sends the answer to the card on screen. The call includes the reload of the queue, so `working` stays on until the reload ends.
     private func send(_ answer: String) {
         error = nil
+        reviewDirection = profile.me?.direction
         working = true
         Task {
             defer { working = false }

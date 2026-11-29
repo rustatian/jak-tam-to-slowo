@@ -356,6 +356,22 @@ let membershipCases: [MembershipCase] = [
         error: nil, group: nasza, members: [ola, ivan], invitations: [kasia3]
     ),
     MembershipCase(
+        name: "a failed reload after an invite is no error",
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            getGroup: [.ok(.init(body: .json(nasza)))],
+            listGroupMembers: [.ok(.init(body: .json(.init(members: [ola, ivan]))))],
+            createInvitation: [.created(.init(body: .json(kasia3)))],
+            listInvitations: [.ok(.init(body: .json(.init(invitations: [kasia])))), .internalServerError(.init(body: .json(.init(message: "internal error"))))]
+        ),
+        action: {
+            try await $0.load()
+            try await $0.invite(email: "kasia@example.com")
+        },
+        calls: ["getMe", "getGroup", "listGroupMembers", "listInvitations", "createInvitation", "listInvitations"], inputs: ["createInvitation g1 kasia@example.com"],
+        error: nil, group: nasza, members: [ola, ivan], invitations: [kasia]
+    ),
+    MembershipCase(
         name: "an address that the server rejects",
         answers: .init(
             getMe: [.ok(.init(body: .json(grouped)))],
