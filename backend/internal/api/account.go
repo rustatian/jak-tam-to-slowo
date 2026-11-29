@@ -197,6 +197,13 @@ func (s *Server) deleteMe(ctx context.Context, req events.APIGatewayV2HTTPReques
 		return serverError(ctx, req, sub, err)
 	}
 	if err := runBatched(ctx, s.DB, limit,
+		"SELECT token FROM devices WHERE user_id = $1 LIMIT $2",
+		sub, scanString, func(b *pgx.Batch, token string) {
+			b.Queue("DELETE FROM devices WHERE token = $1", token)
+		}); err != nil {
+		return serverError(ctx, req, sub, err)
+	}
+	if err := runBatched(ctx, s.DB, limit,
 		"SELECT id FROM jobs WHERE user_id = $1 LIMIT $2",
 		sub, scanString, func(b *pgx.Batch, id string) {
 			b.Queue("DELETE FROM jobs WHERE user_id = $1 AND id = $2", sub, id)

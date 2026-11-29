@@ -28,6 +28,24 @@ func (e CardKind) Valid() bool {
 	}
 }
 
+// Defines values for DeviceEnvironment.
+const (
+	Production DeviceEnvironment = "production"
+	Sandbox    DeviceEnvironment = "sandbox"
+)
+
+// Valid indicates whether the value is a known member of the DeviceEnvironment enum.
+func (e DeviceEnvironment) Valid() bool {
+	switch e {
+	case Production:
+		return true
+	case Sandbox:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Direction.
 const (
 	PlRu Direction = "pl-ru"
@@ -295,6 +313,15 @@ type Cards struct {
 
 	// Next The after value of the next page. It is in the answer only when the request has limit and more cards follow.
 	Next *string `json:"next,omitempty"`
+}
+
+// DeviceEnvironment APNs environment for the device token. Defaults to production.
+type DeviceEnvironment string
+
+// DeviceRegistration defines model for DeviceRegistration.
+type DeviceRegistration struct {
+	// Environment APNs environment for the device token. Defaults to production.
+	Environment *DeviceEnvironment `json:"environment,omitempty"`
 }
 
 // Direction The translation direction of the learner's study.
@@ -687,6 +714,9 @@ type CardId = string
 // CheckId defines model for CheckId.
 type CheckId = string
 
+// DeviceToken defines model for DeviceToken.
+type DeviceToken = string
+
 // DraftId defines model for DraftId.
 type DraftId = string
 
@@ -788,3 +818,6 @@ type AcceptInvitationJSONRequestBody = InvitationAccept
 
 // UpdateMeJSONRequestBody defines body for UpdateMe for application/json ContentType.
 type UpdateMeJSONRequestBody = MeUpdate
+
+// RegisterDeviceJSONRequestBody defines body for RegisterDevice for application/json ContentType.
+type RegisterDeviceJSONRequestBody = DeviceRegistration

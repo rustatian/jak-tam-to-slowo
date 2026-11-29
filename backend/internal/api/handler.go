@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/rustatian/jak-tam-to-slowo/backend/internal/apns"
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
 )
 
@@ -30,6 +31,8 @@ type Server struct {
 	// AI calls the AI model. An error means that the model gave no answer: an *AIError is an answer of the API with a
 	// status outside 2xx.
 	AI func(ctx context.Context, req AIRequest) (AIResponse, error)
+	// Push sends an APNs notification. When nil, push notifications are skipped.
+	Push func(ctx context.Context, n apns.Notification) error
 	// deleteBatchSize overrides the batch size for batched deletes in tests. Zero uses defaultDeleteBatchSize.
 	deleteBatchSize int
 }
@@ -47,6 +50,10 @@ func (s *Server) Handle(ctx context.Context, req events.APIGatewayV2HTTPRequest)
 		return s.putConsent(ctx, req), nil
 	case "DELETE /v1/me/ai-consent":
 		return s.deleteConsent(ctx, req), nil
+	case "PUT /v1/me/devices/{token}":
+		return s.putDevice(ctx, req), nil
+	case "DELETE /v1/me/devices/{token}":
+		return s.deleteDevice(ctx, req), nil
 	case "POST /v1/groups":
 		return s.createGroup(ctx, req), nil
 	case "GET /v1/groups/{groupId}":

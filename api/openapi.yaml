@@ -75,6 +75,39 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalError"
+  /v1/me/devices/{token}:
+    parameters:
+      - $ref: "#/components/parameters/DeviceToken"
+    put:
+      operationId: registerDevice
+      summary: Register or update an APNs device token for the signed-in user.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeviceRegistration"
+      responses:
+        "204":
+          description: The device token is registered.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      operationId: deleteDevice
+      summary: Remove an APNs device token for the signed-in user.
+      responses:
+        "204":
+          description: The device token is removed or was not registered for this user.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /v1/groups:
     post:
       operationId: createGroup
@@ -802,6 +835,15 @@ components:
       required: true
       schema:
         type: string
+    DeviceToken:
+      name: token
+      in: path
+      required: true
+      description: Hexadecimal APNs device token (64 to 200 hex characters).
+      schema:
+        type: string
+        minLength: 64
+        maxLength: 200
   responses:
     BadRequest:
       description: The request is not valid.
@@ -1533,6 +1575,15 @@ components:
         winnerId:
           type: string
           description: The ID of the learner who won the race. Omitted while the race is open or when the account is deleted.
+    DeviceEnvironment:
+      type: string
+      enum: [production, sandbox]
+      description: APNs environment for the device token. Defaults to production.
+    DeviceRegistration:
+      type: object
+      properties:
+        environment:
+          $ref: "#/components/schemas/DeviceEnvironment"
     Error:
       type: object
       required: [message]
