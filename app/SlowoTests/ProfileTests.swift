@@ -30,6 +30,12 @@ final class FakeAPI: APIProtocol {
         var getDraft: [Operations.GetDraft.Output] = []
         var createGrammarCheck: [Operations.CreateGrammarCheck.Output] = []
         var getGrammarCheck: [Operations.GetGrammarCheck.Output] = []
+        var startRace: [Operations.StartRace.Output] = []
+        var listRaces: [Operations.ListRaces.Output] = []
+        var getCurrentRace: [Operations.GetCurrentRace.Output] = []
+        var cancelRace: [Operations.CancelRace.Output] = []
+        var joinRace: [Operations.JoinRace.Output] = []
+        var getRaceStudyQueue: [Operations.GetRaceStudyQueue.Output] = []
         var previewInvitation: [Operations.PreviewInvitation.Output] = []
         var acceptInvitation: [Operations.AcceptInvitation.Output] = []
     }
@@ -252,6 +258,63 @@ final class FakeAPI: APIProtocol {
             s.calls.append("getGrammarCheck")
             s.inputs.append("getGrammarCheck \(input.path.groupId) \(input.path.checkId)")
             return try Self.next(&s.answers.getGrammarCheck)
+        }
+    }
+
+    func startRace(_ input: Operations.StartRace.Input) async throws -> Operations.StartRace.Output {
+        try state.withLock { s in
+            s.calls.append("startRace")
+            if case let .json(race) = input.body {
+                s.inputs.append("startRace \(input.path.groupId) \(race.direction.rawValue) \(race.target)")
+            }
+            return try Self.next(&s.answers.startRace)
+        }
+    }
+
+    func listRaces(_ input: Operations.ListRaces.Input) async throws -> Operations.ListRaces.Output {
+        try state.withLock { s in
+            s.calls.append("listRaces")
+            var record = "listRaces \(input.path.groupId)"
+            if let limit = input.query.limit {
+                record += " limit=\(limit)"
+            }
+            if let after = input.query.after {
+                record += " after=\(after)"
+            }
+            s.inputs.append(record)
+            return try Self.next(&s.answers.listRaces)
+        }
+    }
+
+    func getCurrentRace(_ input: Operations.GetCurrentRace.Input) async throws -> Operations.GetCurrentRace.Output {
+        try state.withLock { s in
+            s.calls.append("getCurrentRace")
+            s.inputs.append("getCurrentRace \(input.path.groupId)")
+            return try Self.next(&s.answers.getCurrentRace)
+        }
+    }
+
+    func cancelRace(_ input: Operations.CancelRace.Input) async throws -> Operations.CancelRace.Output {
+        try state.withLock { s in
+            s.calls.append("cancelRace")
+            s.inputs.append("cancelRace \(input.path.groupId) \(input.path.raceId)")
+            return try Self.next(&s.answers.cancelRace)
+        }
+    }
+
+    func joinRace(_ input: Operations.JoinRace.Input) async throws -> Operations.JoinRace.Output {
+        try state.withLock { s in
+            s.calls.append("joinRace")
+            s.inputs.append("joinRace \(input.path.groupId) \(input.path.raceId)")
+            return try Self.next(&s.answers.joinRace)
+        }
+    }
+
+    func getRaceStudyQueue(_ input: Operations.GetRaceStudyQueue.Input) async throws -> Operations.GetRaceStudyQueue.Output {
+        try state.withLock { s in
+            s.calls.append("getRaceStudyQueue")
+            s.inputs.append("getRaceStudyQueue \(input.path.groupId) \(input.path.raceId)")
+            return try Self.next(&s.answers.getRaceStudyQueue)
         }
     }
 

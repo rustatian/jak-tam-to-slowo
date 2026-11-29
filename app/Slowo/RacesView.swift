@@ -1,0 +1,325 @@
+import SwiftUI
+
+/// The Zawody tab: the open race (or form to start one), live polling while open, race training, and past races.
+struct RacesView: View {
+    let profile: Profile
+    let races: Races
+
+    @State private var direction: Components.Schemas.Direction = .ruPl
+    @State private var directionInitialized = false
+    @State private var target = 10
+    @State private var failed = false
+    @State private var moreFailed = false
+    @State private var working = false
+    @State private var error: String?
+    @State private var confirmCancel = false
+    @State private var training = false
+    @State private var visible = false
+    @Environment(\.scenePhase) private var scenePhase
+
+    private struct PollKey: Equatable {
+        let groupId: String?
+        let active: Bool
+    }
+
+    var body: some View {
+        ZStack {
+            if profile.me?.groupId == nil {
+                NoGroupView()
+            } else {
+                content
+            }
+        }
+        .groundBackground()
+        .navigationTitle("Zawody")
+        .navigationDestination(isPresented: $training) {
+            RaceStudyView(profile: profile, races: races)
+        }
+        .navigationDestination(for: Components.Schemas.Race.self) { race in
+            RaceDetailView(race: race, meId: profile.me?.id)
+        }
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
+        .task(id: profile.me?.groupId) {
+            if !directionInitialized, let preferred = profile.me?.direction {
+                direction = preferred
+                directionInitialized = true
+            }
+            if profile.me?.groupId != nil {
+                await races.requestNotificationsIfNeeded()
+            }
+            await load()
+        }
+        .task(id: PollKey(groupId: profile.me?.groupId, active: visible && scenePhase == .active)) {
+            guard visible, scenePhase == .active, profile.me?.groupId != nil else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled else { return }
+                await races.poll()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, visible, profile.me?.groupId != nil {
+                Task { await races.poll() }
+            }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        if races.loaded {
+            ThemedList {
+                if let race = races.current {
+                    openRaceSections(race)
+                } else {
+                    startRaceSections
+                }
+                pastRacesSection
+            }
+            .refreshable { await load() }
+        } else if failed {
+            ContentUnavailableView {
+                Label("Nie udało się połączyć z serwerem.", systemImage: "wifi.exclamationmark")
+            } actions: {
+                Button("Spróbuj ponownie") { Task { await load() } }
+            }
+        } else {
+            ProgressView()
+        }
+    }
+
+    @ViewBuilder
+    private func openRaceSections(_ race: Components.Schemas.Race) -> some View {
+        let isParticipant = race.isParticipant(profile.me?.id)
+        Section {
+            HStack {
+                Chip(race.directionBadge)
+                Chip("Cel: \(race.target) pkt")
+                Spacer()
+                Text(race.isWaiting ? "Czekamy" : "W trakcie")
+                    .font(.caption.bold())
+                    .foregroundStyle(race.isWaiting ? .secondary : Theme.good)
+            }
+            if race.isWaiting {
+                Text("Punkty zaczną się liczyć, gdy dołączy druga osoba.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(race.participants, id: \.id) { participant in
+                RaceProgressBarRow(
+                    participant: participant,
+                    isMe: participant.userId == profile.me?.id,
+                    target: race.target,
+                    isWinner: false
+                )
+            }
+        } header: {
+            Text("Trwające zawody")
+        } footer: {
+            errorText
+        }
+
+        Section {
+            if isParticipant {
+                Button("Trenuj") {
+                    if races.endedRace != nil {
+                        races.clearEndedRace()
+                    }
+                    training = true
+                }
+                .primaryButtonRow()
+            } else {
+                Button("Dołącz do zawodów") {
+                    run { try await races.join() }
+                }
+                .disabled(working)
+                .primaryButtonRow()
+            }
+        }
+
+        if isParticipant {
+            Section {
+                Button("Anuluj zawody", role: .destructive) { confirmCancel = true }
+                    .disabled(working)
+                    .confirmationDialog("Anulować zawody?", isPresented: $confirmCancel, titleVisibility: .visible) {
+                        Button("Anuluj zawody", role: .destructive) {
+                            run { try await races.cancel() }
+                        }
+                    } message: {
+                        Text("Zawody zakończą się bez zwycięzcy dla wszystkich uczestników.")
+                    }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var startRaceSections: some View {
+        Section {
+            Picker("Kierunek", selection: $direction) {
+                Text("Z rosyjskiego na polski").tag(Components.Schemas.Direction.ruPl)
+                Text("Z polskiego na rosyjski").tag(Components.Schemas.Direction.plRu)
+            }
+            Stepper("Cel: \(target) pkt", value: $target, in: 1...100)
+            HStack(spacing: 8) {
+                ForEach([5, 10, 20, 50], id: \.self) { preset in
+                    Button("\(preset)") { target = preset }
+                        .buttonStyle(.bordered)
+                        .tint(target == preset ? Theme.accent : .secondary)
+                }
+            }
+        } header: {
+            Text("Nowe zawody")
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Pierwsza osoba, która zdobędzie wybraną liczbę punktów, wygrywa. Dobrze: +1, błąd lub podpowiedź: −1.")
+                errorText
+            }
+        }
+
+        Section {
+            Button("Rozpocznij zawody") {
+                run { try await races.start(direction: direction, target: target) }
+            }
+            .disabled(working)
+            .primaryButtonRow()
+        }
+    }
+
+    private var pastRacesSection: some View {
+        Section("Historia zawodów") {
+            if races.past.isEmpty {
+                Text("Brak zakończonych zawodów.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(races.past, id: \.id) { race in
+                    NavigationLink(value: race) {
+                        PastRaceRow(race: race, meId: profile.me?.id)
+                    }
+                }
+                if races.next != nil {
+                    if moreFailed {
+                        Button("Spróbuj ponownie") { moreFailed = false }
+                    } else {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .task(id: races.next) { await loadMore() }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var errorText: some View {
+        if let error {
+            Text(error).foregroundStyle(.red)
+        }
+    }
+
+    private func load() async {
+        failed = false
+        moreFailed = false
+        do {
+            try await races.load()
+            error = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            if !races.loaded {
+                failed = true
+            } else {
+                self.error = errorMessage(error)
+            }
+        }
+    }
+
+    private func loadMore() async {
+        do {
+            try await races.loadMorePast()
+            error = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            moreFailed = true
+            self.error = errorMessage(error)
+        }
+    }
+
+    private func run(_ action: @escaping () async throws -> Void) {
+        guard !working else { return }
+        working = true
+        Task {
+            defer { working = false }
+            do {
+                try await action()
+                error = nil
+            } catch {
+                self.error = errorMessage(error)
+            }
+        }
+    }
+}
+
+/// One row in the past races list.
+private struct PastRaceRow: View {
+    let race: Components.Schemas.Race
+    let meId: String?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: race.status == .finished ? "trophy.fill" : "xmark.circle")
+                .foregroundStyle(race.status == .finished ? Theme.good : .secondary)
+                .font(.title3)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                if race.status == .finished, let winner = race.winnerDisplayName(meId: meId) {
+                    Text(winner == "Ty" ? "Wygrana: Ty" : "Wygrywa: \(winner)")
+                        .font(.headline)
+                } else {
+                    Text("Anulowane")
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                }
+                Text("\(race.directionBadge) · Cel: \(race.target) pkt · \(polishDate(race.finishedAt ?? race.createdAt))")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// Read-only detail view for a finished or cancelled race.
+private struct RaceDetailView: View {
+    let race: Components.Schemas.Race
+    let meId: String?
+
+    var body: some View {
+        ThemedList {
+            Section("Szczegóły") {
+                LabeledContent("Status", value: statusText)
+                LabeledContent("Kierunek", value: race.directionLabel)
+                LabeledContent("Cel", value: "\(race.target) pkt")
+                if race.status == .finished, let winner = race.winnerDisplayName(meId: meId) {
+                    LabeledContent("Zwycięzca", value: winner)
+                }
+                LabeledContent("Data", value: polishDate(race.finishedAt ?? race.createdAt))
+            }
+            Section("Uczestnicy") {
+                ForEach(race.participants, id: \.id) { participant in
+                    RaceProgressBarRow(
+                        participant: participant,
+                        isMe: participant.userId == meId,
+                        target: race.target,
+                        isWinner: race.status == .finished && race.winnerId != nil && participant.userId == race.winnerId
+                    )
+                }
+            }
+        }
+        .navigationTitle("Wyniki zawodów")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var statusText: String {
+        switch race.status {
+        case .finished: "Zakończone"
+        case .cancelled: "Anulowane"
+        case .open: "W trakcie"
+        }
+    }
+}

@@ -37,7 +37,7 @@ func errorMessage(_ error: Error) -> String {
         return "Model AI odmówił odpowiedzi. Zmień zapytanie."
     case DraftError.invalid:
         return "Model AI zwrócił nieprawidłową fiszkę. Spróbuj ponownie."
-    case DraftError.unavailable, StudyError.aiUnavailable:
+    case DraftError.unavailable, StudyError.aiUnavailable, RaceError.aiUnavailable:
         return "Model AI jest teraz niedostępny. Spróbuj ponownie."
     case GrammarCheckError.refused:
         return "Model AI odmówił odpowiedzi. Zmień tekst."
@@ -47,8 +47,16 @@ func errorMessage(_ error: Error) -> String {
         return "Model AI jest teraz niedostępny. Spróbuj ponownie albo wpisz krótszy tekst."
     case ReminderError.denied:
         return "Włącz powiadomienia aplikacji „Jak tam?” w Ustawieniach na iPhonie."
-    case StudyError.changed:
+    case StudyError.changed, RaceError.changed:
         return "Fiszka lub wynik się zmieniły."
+    case RaceError.invalidTarget:
+        return "Cel musi wynosić od 1 do 100 punktów."
+    case RaceError.alreadyOpen:
+        return "W grupie trwają już inne zawody."
+    case RaceError.ended:
+        return "Te zawody zostały już zakończone."
+    case RaceError.notParticipant:
+        return "Nie uczestniczysz w tych zawodach."
     // The PreSignUp trigger gives "invitation not found" for a dead token.
     case CognitoError.trigger(let text) where text.contains("invitation not found"):
         return "To zaproszenie jest już nieważne."
