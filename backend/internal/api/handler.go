@@ -83,6 +83,16 @@ func (s *Server) Handle(ctx context.Context, req events.APIGatewayV2HTTPRequest)
 		return s.createGrammarCheck(ctx, req), nil
 	case "GET /v1/groups/{groupId}/grammar-checks/{checkId}":
 		return s.getGrammarCheck(ctx, req), nil
+	case "POST /v1/groups/{groupId}/races":
+		return s.startRace(ctx, req), nil
+	case "GET /v1/groups/{groupId}/races":
+		return s.listRaces(ctx, req), nil
+	case "GET /v1/groups/{groupId}/races/current":
+		return s.getCurrentRace(ctx, req), nil
+	case "DELETE /v1/groups/{groupId}/races/{raceId}":
+		return s.cancelRace(ctx, req), nil
+	case "POST /v1/groups/{groupId}/races/{raceId}/participants":
+		return s.joinRace(ctx, req), nil
 	default:
 		return jsonResponse(http.StatusNotFound, Error{Message: "not found"}), nil
 	}

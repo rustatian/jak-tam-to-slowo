@@ -172,6 +172,27 @@ func (e InvitationFailure) Valid() bool {
 	}
 }
 
+// Defines values for RaceStatus.
+const (
+	Cancelled RaceStatus = "cancelled"
+	Finished  RaceStatus = "finished"
+	Open      RaceStatus = "open"
+)
+
+// Valid indicates whether the value is a known member of the RaceStatus enum.
+func (e RaceStatus) Valid() bool {
+	switch e {
+	case Cancelled:
+		return true
+	case Finished:
+		return true
+	case Open:
+		return true
+	default:
+		return false
+	}
+}
+
 // Card A card of the group. A grammar card has the object grammar. A translation card has none.
 type Card struct {
 	AlternativesPl []string `json:"alternativesPl"`
@@ -489,6 +510,64 @@ type Member struct {
 	Id string `json:"id"`
 }
 
+// Race defines model for Race.
+type Race struct {
+	CreatedAt time.Time `json:"createdAt"`
+
+	// CreatedBy The ID of the learner who started the race. Omitted when the account is deleted.
+	CreatedBy *string `json:"createdBy,omitempty"`
+
+	// Direction The translation direction of the learner's study.
+	Direction Direction `json:"direction"`
+
+	// FinishedAt The time when the race finished or was cancelled. Omitted while the race is open.
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+	Id         string     `json:"id"`
+
+	// Participants The participants of the race, ordered by highest score, then earliest join time, then ID.
+	Participants []RaceParticipant `json:"participants"`
+
+	// StartedAt The time when a second participant joined. Omitted while only one member is in the race.
+	StartedAt *time.Time `json:"startedAt,omitempty"`
+	Status    RaceStatus `json:"status"`
+	Target    int        `json:"target"`
+	Version   int        `json:"version"`
+
+	// WinnerId The ID of the learner who won the race. Omitted until someone wins or when the account is deleted.
+	WinnerId *string `json:"winnerId,omitempty"`
+}
+
+// RaceCreate defines model for RaceCreate.
+type RaceCreate struct {
+	// Direction The translation direction of the learner's study.
+	Direction Direction `json:"direction"`
+
+	// Target The score that wins the race.
+	Target int `json:"target"`
+}
+
+// RaceParticipant defines model for RaceParticipant.
+type RaceParticipant struct {
+	// DisplayName The display name of the learner, or "Usunięte konto" when the account is deleted.
+	DisplayName string    `json:"displayName"`
+	Id          string    `json:"id"`
+	JoinedAt    time.Time `json:"joinedAt"`
+	Score       int       `json:"score"`
+
+	// UserId The ID of the learner. Omitted when the account is deleted.
+	UserId *string `json:"userId,omitempty"`
+}
+
+// RaceStatus defines model for RaceStatus.
+type RaceStatus string
+
+// Races defines model for Races.
+type Races struct {
+	// Next Pass as after to read the next page. Omitted when this is the last page.
+	Next  *string `json:"next,omitempty"`
+	Races []Race  `json:"races"`
+}
+
 // Review defines model for Review.
 type Review struct {
 	// Correction The term of the answer side of the card. The answer side of a grammar card is Polish in each direction. For a grade almost that the server gave without the AI model, it is the term that the answer matched.
@@ -563,6 +642,9 @@ type InvitationId = string
 // InvitationToken defines model for InvitationToken.
 type InvitationToken = string
 
+// RaceId defines model for RaceId.
+type RaceId = string
+
 // UserId defines model for UserId.
 type UserId = string
 
@@ -605,6 +687,15 @@ type ListCardsParams struct {
 	After *string `form:"after,omitempty" json:"after,omitempty"`
 }
 
+// ListRacesParams defines parameters for ListRaces.
+type ListRacesParams struct {
+	// Limit The largest number of races in the answer. Defaults to 20.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// After The next value of an earlier answer. The answer starts after the last race of that answer.
+	After *string `form:"after,omitempty" json:"after,omitempty"`
+}
+
 // CreateGroupJSONRequestBody defines body for CreateGroup for application/json ContentType.
 type CreateGroupJSONRequestBody = GroupCreate
 
@@ -625,6 +716,9 @@ type CreateGrammarCheckJSONRequestBody = GrammarCheckCreate
 
 // CreateInvitationJSONRequestBody defines body for CreateInvitation for application/json ContentType.
 type CreateInvitationJSONRequestBody = InvitationCreate
+
+// StartRaceJSONRequestBody defines body for StartRace for application/json ContentType.
+type StartRaceJSONRequestBody = RaceCreate
 
 // CreateReviewJSONRequestBody defines body for CreateReview for application/json ContentType.
 type CreateReviewJSONRequestBody = ReviewCreate

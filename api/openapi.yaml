@@ -521,6 +521,141 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalError"
+  /v1/groups/{groupId}/races:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    post:
+      operationId: startRace
+      summary: Start a race in the group. Only one race per group can be open. The caller joins as the first participant with score 0.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RaceCreate"
+      responses:
+        "201":
+          description: The open race.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Race"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    get:
+      operationId: listRaces
+      summary: Past races of the group, newest finished first.
+      parameters:
+        - name: limit
+          in: query
+          description: The largest number of races in the answer. Defaults to 20.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+        - name: after
+          in: query
+          description: The next value of an earlier answer. The answer starts after the last race of that answer.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Past races of the group (finished or cancelled), ordered by finishedAt descending, then ID descending.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Races"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /v1/groups/{groupId}/races/current:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      operationId: getCurrentRace
+      summary: The open race of the group, if one exists.
+      responses:
+        "200":
+          description: The open race.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Race"
+        "204":
+          description: The group has no open race.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /v1/groups/{groupId}/races/{raceId}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/RaceId"
+    delete:
+      operationId: cancelRace
+      summary: Cancel an open race. Any participant of the race can cancel it.
+      responses:
+        "204":
+          description: The race is cancelled.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: The signed-in user is not a member of the group, or is not a participant of the race.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /v1/groups/{groupId}/races/{raceId}/participants:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/RaceId"
+    post:
+      operationId: joinRace
+      summary: Join an open race. Any member of the group can join until someone wins or cancels.
+      responses:
+        "200":
+          description: The signed-in user is already a participant of the open race.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Race"
+        "201":
+          description: The signed-in user joined the open race.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Race"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /v1/invitations/{token}:
     parameters:
       - $ref: "#/components/parameters/InvitationToken"
@@ -612,6 +747,12 @@ components:
         type: string
     CheckId:
       name: checkId
+      in: path
+      required: true
+      schema:
+        type: string
+    RaceId:
+      name: raceId
       in: path
       required: true
       schema:
@@ -1216,6 +1357,88 @@ components:
           type: string
           enum: [refused, invalid, unavailable]
           description: The cause, for failed.
+    RaceStatus:
+      type: string
+      enum: [open, finished, cancelled]
+    RaceCreate:
+      type: object
+      required: [direction, target]
+      properties:
+        direction:
+          $ref: "#/components/schemas/Direction"
+        target:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: The score that wins the race.
+    RaceParticipant:
+      type: object
+      required: [id, displayName, score, joinedAt]
+      properties:
+        id:
+          type: string
+        userId:
+          type: string
+          description: The ID of the learner. Omitted when the account is deleted.
+        displayName:
+          type: string
+          description: The display name of the learner, or "Usunięte konto" when the account is deleted.
+        score:
+          type: integer
+          minimum: 0
+        joinedAt:
+          type: string
+          format: date-time
+    Race:
+      type: object
+      required: [id, direction, target, status, createdAt, version, participants]
+      properties:
+        id:
+          type: string
+        direction:
+          $ref: "#/components/schemas/Direction"
+        target:
+          type: integer
+          minimum: 1
+          maximum: 100
+        status:
+          $ref: "#/components/schemas/RaceStatus"
+        createdBy:
+          type: string
+          description: The ID of the learner who started the race. Omitted when the account is deleted.
+        winnerId:
+          type: string
+          description: The ID of the learner who won the race. Omitted until someone wins or when the account is deleted.
+        createdAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+          description: The time when a second participant joined. Omitted while only one member is in the race.
+        finishedAt:
+          type: string
+          format: date-time
+          description: The time when the race finished or was cancelled. Omitted while the race is open.
+        version:
+          type: integer
+          minimum: 0
+        participants:
+          type: array
+          items:
+            $ref: "#/components/schemas/RaceParticipant"
+          description: The participants of the race, ordered by highest score, then earliest join time, then ID.
+    Races:
+      type: object
+      required: [races]
+      properties:
+        races:
+          type: array
+          items:
+            $ref: "#/components/schemas/Race"
+        next:
+          type: string
+          description: Pass as after to read the next page. Omitted when this is the last page.
     Error:
       type: object
       required: [message]

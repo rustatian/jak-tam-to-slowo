@@ -461,6 +461,36 @@ Resources:
             ApiId: !Ref HttpApi
             Path: /v1/groups/{groupId}/grammar-checks/{checkId}
             Method: GET
+        StartRace:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /v1/groups/{groupId}/races
+            Method: POST
+        ListRaces:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /v1/groups/{groupId}/races
+            Method: GET
+        GetCurrentRace:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /v1/groups/{groupId}/races/current
+            Method: GET
+        CancelRace:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /v1/groups/{groupId}/races/{raceId}
+            Method: DELETE
+        JoinRace:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /v1/groups/{groupId}/races/{raceId}/participants
+            Method: POST
 
   # Cognito calls this function before each sign-up and waits at most 5 seconds for its answer.
   # https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-working-with-lambda-triggers.html#important-lambda-considerations
