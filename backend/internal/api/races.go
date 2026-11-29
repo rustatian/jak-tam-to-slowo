@@ -451,17 +451,16 @@ func (s *Server) getRaceStudyQueue(ctx context.Context, req events.APIGatewayV2H
 	if err != nil {
 		return serverError(ctx, req, me.Id, err)
 	}
+	defer seenRows.Close()
 	seen := map[string]int{}
 	for seenRows.Next() {
 		var cardID string
 		var n int
 		if err := seenRows.Scan(&cardID, &n); err != nil {
-			seenRows.Close()
 			return serverError(ctx, req, me.Id, err)
 		}
 		seen[cardID] = n
 	}
-	seenRows.Close()
 	if err := seenRows.Err(); err != nil {
 		return serverError(ctx, req, me.Id, err)
 	}

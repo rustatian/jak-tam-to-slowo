@@ -78,16 +78,18 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 		case err == nil:
 			var scored *RaceScore
 			var ev RaceScore
+			var storedRaceID pgtype.UUID
 			err := tx.QueryRow(ctx,
 				"SELECT e.race_id, e.delta, e.score_after, e.version, r.status, r.winner_id "+
 					"FROM race_events e JOIN races r ON r.id = e.race_id "+
 					"WHERE e.user_id = $1 AND e.attempt_id = $2",
-				me.Id, attempt).Scan(&ev.RaceId, &ev.Delta, &ev.ScoreAfter, &ev.Version, &ev.Status, &ev.WinnerId)
+				me.Id, attempt).Scan(&storedRaceID, &ev.Delta, &ev.ScoreAfter, &ev.Version, &ev.Status, &ev.WinnerId)
 			switch {
 			case err == nil:
-				if body.RaceId == nil || *body.RaceId != ev.RaceId {
+				if body.RaceId == nil || storedRaceID != raceID {
 					return errOtherRace
 				}
+				ev.RaceId = storedRaceID.String()
 				scored = &ev
 			case !errors.Is(err, pgx.ErrNoRows):
 				return err
@@ -188,7 +190,7 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 			return err
 		}
 		if body.RaceId != nil && raceStatus == Open && raceStartedAt != nil {
-			// Bumping races.version first serializes concurrent scorers and cancellers on PostgreSQL 16 (row lock)
+			// Updating races.version first serializes concurrent scorers and cancellations on PostgreSQL 16 (row lock)
 			// and Aurora DSQL (OCC 40001 retry) without SELECT ... FOR UPDATE.
 			var newVersion, target int
 			err := tx.QueryRow(ctx,
@@ -237,7 +239,7 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 					return err
 				}
 				review.Race = &RaceScore{
-					RaceId:     *body.RaceId,
+					RaceId:     raceID.String(),
 					Delta:      delta,
 					ScoreAfter: newScore,
 					Version:    newVersion,

@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -675,6 +676,41 @@ func TestRaceReviewIdempotency(t *testing.T) {
 		resp4, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subOla, otherRaceBody, map[string]string{"groupId": rodzina}))
 		if err != nil || resp4.StatusCode != 409 {
 			t.Fatalf("other raceId replay = %d, want 409: %s", resp4.StatusCode, resp4.Body)
+		}
+	})
+
+	t.Run("uppercase raceId normalizes to canonical UUID on create and replay", func(t *testing.T) {
+		pool, srv, rodzina, _ := raceFixture(t)
+		ctx := context.Background()
+		cardID := insertTranslationCard(t, pool, rodzina, "kot", "кот", false, time.Now())
+		race := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
+		joinRaceOK(t, srv, subAdam, rodzina, race.Id)
+
+		attempt := "00000000-0000-0000-0000-000000000303"
+		upperRaceID := strings.ToUpper(race.Id)
+		body := fmt.Sprintf(`{"attemptId":%q,"cardId":%q,"progressVersion":0,"direction":"ru-pl","answer":"kot","raceId":%q}`, attempt, cardID, upperRaceID)
+		resp1, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subOla, body, map[string]string{"groupId": rodzina}))
+		if err != nil || resp1.StatusCode != 201 {
+			t.Fatalf("create with uppercase raceId failed: %v %d %s", err, resp1.StatusCode, resp1.Body)
+		}
+		var rev1 Review
+		if err := json.Unmarshal([]byte(resp1.Body), &rev1); err != nil {
+			t.Fatal(err)
+		}
+		if rev1.Race == nil || rev1.Race.RaceId != race.Id {
+			t.Errorf("create raceId = %+v, want %q", rev1.Race, race.Id)
+		}
+
+		resp2, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subOla, body, map[string]string{"groupId": rodzina}))
+		if err != nil || resp2.StatusCode != 200 {
+			t.Fatalf("replay with uppercase raceId failed: %v %d %s", err, resp2.StatusCode, resp2.Body)
+		}
+		var rev2 Review
+		if err := json.Unmarshal([]byte(resp2.Body), &rev2); err != nil {
+			t.Fatal(err)
+		}
+		if rev2.Race == nil || rev2.Race.RaceId != race.Id || rev2.Race.ScoreAfter != 1 {
+			t.Errorf("replay race = %+v, want raceId=%q scoreAfter=1", rev2.Race, race.Id)
 		}
 	})
 
