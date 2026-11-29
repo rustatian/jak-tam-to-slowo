@@ -160,11 +160,15 @@ func (s *Server) removeMember(ctx context.Context, req events.APIGatewayV2HTTPRe
 	if fail != nil {
 		return *fail
 	}
+	groupID := req.PathParameters["groupId"]
+	var becameEmpty bool
 	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
-		wasMember, err := leaveGroup(ctx, tx, req.PathParameters["userId"], req.PathParameters["groupId"])
+		becameEmpty = false
+		wasMember, empty, err := leaveGroup(ctx, tx, req.PathParameters["userId"], groupID)
 		if err == nil && !wasMember {
 			return errNotMember
 		}
+		becameEmpty = empty
 		return err
 	})
 	if errors.Is(err, errNotMember) {
@@ -173,21 +177,36 @@ func (s *Server) removeMember(ctx context.Context, req events.APIGatewayV2HTTPRe
 	if err != nil {
 		return serverError(ctx, req, me.Id, err)
 	}
+	if becameEmpty {
+		if err := s.deleteEmptyGroup(ctx, groupID); err != nil {
+			return serverError(ctx, req, me.Id, err)
+		}
+	}
 	return noContent()
 }
 
-// leaveGroup takes a user out of a group; wasMember reports that the user was a member. A change of the members
-// of a group starts with a write of the group row that changes no value. Two such changes of one group then
-// conflict, and db.Tx runs the second one again, so it sees the first.
-func leaveGroup(ctx context.Context, tx pgx.Tx, userID, groupID string) (wasMember bool, err error) {
+// leaveGroup takes a user out of a group; wasMember reports that the user was a member and empty reports that no
+// member remains. A change of the members of a group starts with a write of the group row that changes no value.
+// Two such changes of one group then conflict, and db.Tx runs the second one again, so it sees the first.
+// When empty is true, pending invitations are removed inside tx so no member can join while the caller deletes the
+// remaining rows of the group in batches with deleteEmptyGroup.
+func leaveGroup(ctx context.Context, tx pgx.Tx, userID, groupID string) (wasMember, empty bool, err error) {
 	if _, err := tx.Exec(ctx, "UPDATE groups SET name = name WHERE id = $1", groupID); err != nil {
-		return false, err
+		return false, false, err
 	}
 	tag, err := tx.Exec(ctx, "UPDATE users SET group_id = NULL WHERE id = $1 AND group_id = $2", userID, groupID)
 	if err != nil || tag.RowsAffected() == 0 {
-		return false, err
+		return false, false, err
 	}
-	// A group exists only while it has a member.
-	_, err = tx.Exec(ctx, "DELETE FROM groups g WHERE g.id = $1 AND NOT EXISTS (SELECT 1 FROM users u WHERE u.group_id = g.id)", groupID)
-	return true, err
+	var hasMembers bool
+	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM users WHERE group_id = $1)", groupID).Scan(&hasMembers); err != nil {
+		return false, false, err
+	}
+	if hasMembers {
+		return true, false, nil
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM invitations WHERE group_id = $1 AND expires_at > now()", groupID); err != nil {
+		return false, false, err
+	}
+	return true, true, nil
 }

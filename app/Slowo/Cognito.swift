@@ -115,6 +115,13 @@ struct Cognito: Sendable {
         ])
     }
 
+    /// Deletes the signed-in user from the user pool.
+    func deleteUser(accessToken: String) async throws {
+        let _: Empty = try await call("DeleteUser", [
+            "AccessToken": accessToken,
+        ])
+    }
+
     private func tokens(_ result: AuthAnswer.Result, refreshToken: String) -> Tokens {
         Tokens(
             accessToken: result.accessToken,

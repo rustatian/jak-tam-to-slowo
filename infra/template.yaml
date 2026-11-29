@@ -321,6 +321,12 @@ Resources:
             ApiId: !Ref HttpApi
             Path: /v1/me
             Method: PATCH
+        DeleteMe:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /v1/me
+            Method: DELETE
         PutAiConsent:
           Type: HttpApi
           Properties:

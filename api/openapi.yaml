@@ -44,6 +44,16 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalError"
+    delete:
+      operationId: deleteMe
+      summary: Delete the signed-in user's backend data in batches.
+      responses:
+        "204":
+          description: The user's data is deleted. Calling again after deletion also returns 204.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /v1/me/ai-consent:
     put:
       operationId: giveAiConsent

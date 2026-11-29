@@ -128,6 +128,18 @@ let cognitoCases: [CognitoCase] = [
         outcome: .done
     ),
     CognitoCase(
+        name: "delete the signed-in user",
+        call: {
+            try await $0.deleteUser(accessToken: "a1")
+            return nil
+        },
+        status: 200,
+        answer: "",
+        target: "DeleteUser",
+        body: #"{"AccessToken":"a1"}"#,
+        outcome: .done
+    ),
+    CognitoCase(
         name: "sign-up sends the invitation as validation data",
         call: {
             try await $0.signUp(email: " ola@example.com\n", password: "Haslo-1a", invitation: "T1")

@@ -4,6 +4,7 @@ import Observation
 enum ProfileError: Error, Equatable {
     /// The server rejected the request with this message.
     case rejected(String)
+    case deleteFailed
     case unexpected
 }
 
@@ -58,5 +59,11 @@ final class Profile {
             throw ProfileError.unexpected
         }
         try await load()
+    }
+
+    func deleteAccount() async throws {
+        guard case .noContent = try await api.deleteMe(.init()) else {
+            throw ProfileError.deleteFailed
+        }
     }
 }

@@ -30,6 +30,8 @@ type Server struct {
 	// AI calls the AI model. An error means that the model gave no answer: an *AIError is an answer of the API with a
 	// status outside 2xx.
 	AI func(ctx context.Context, req AIRequest) (AIResponse, error)
+	// deleteBatchSize overrides the batch size for batched deletes in tests. Zero uses defaultDeleteBatchSize.
+	deleteBatchSize int
 }
 
 // Handle picks the route by its route key.
@@ -39,6 +41,8 @@ func (s *Server) Handle(ctx context.Context, req events.APIGatewayV2HTTPRequest)
 		return s.getMe(ctx, req), nil
 	case "PATCH /v1/me":
 		return s.patchMe(ctx, req), nil
+	case "DELETE /v1/me":
+		return s.deleteMe(ctx, req), nil
 	case "PUT /v1/me/ai-consent":
 		return s.putConsent(ctx, req), nil
 	case "DELETE /v1/me/ai-consent":

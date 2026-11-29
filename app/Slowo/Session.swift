@@ -120,6 +120,17 @@ final class Session {
         signOut()
     }
 
+    /// Deletes the account in Cognito, then signs out. A user that Cognito already deleted still signs out.
+    func deleteAccount() async throws {
+        let token = try await validAccessToken()
+        do {
+            try await cognito.deleteUser(accessToken: token)
+        } catch CognitoError.service("UserNotFoundException") {
+            // A previous try may have deleted the Cognito user before clearing the local tokens.
+        }
+        signOut()
+    }
+
     func signOut() {
         refreshing?.cancel()
         refreshing = nil

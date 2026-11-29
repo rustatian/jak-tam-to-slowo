@@ -187,6 +187,89 @@ func logOut(_ c: LogOutCase) async throws {
     #expect(try store.load() == nil)
 }
 
+struct DeleteAccountCase: Sendable, CustomTestStringConvertible {
+    enum Outcome: Equatable, Sendable {
+        case done
+        case cognito(CognitoError)
+        case offline
+    }
+
+    let name: String
+    let expiresIn: TimeInterval
+    let steps: [FakeCognito.Step]
+    let targets: [String]
+    let outcome: Outcome
+    let signedIn: Bool
+    let stored: Tokens?
+
+    var testDescription: String { name }
+}
+
+let freshStored = Tokens(accessToken: "a1", refreshToken: "r1", expiresAt: start.addingTimeInterval(3600))
+
+@MainActor
+@Test(arguments: [
+    DeleteAccountCase(
+        name: "delete account calls DeleteUser and signs out",
+        expiresIn: 3600,
+        steps: [FakeCognito.Step(answer: "")],
+        targets: ["DeleteUser"],
+        outcome: .done,
+        signedIn: false,
+        stored: nil
+    ),
+    DeleteAccountCase(
+        name: "delete account refreshes an expiring token first",
+        expiresIn: 4 * 60,
+        steps: [FakeCognito.Step(answer: rotated), FakeCognito.Step(answer: "")],
+        targets: ["GetTokensFromRefreshToken", "DeleteUser"],
+        outcome: .done,
+        signedIn: false,
+        stored: nil
+    ),
+    DeleteAccountCase(
+        name: "delete account still signs out when Cognito already removed the user",
+        expiresIn: 3600,
+        steps: [FakeCognito.Step(status: 400, answer: #"{"__type":"UserNotFoundException"}"#)],
+        targets: ["DeleteUser"],
+        outcome: .done,
+        signedIn: false,
+        stored: nil
+    ),
+    DeleteAccountCase(
+        name: "delete account keeps the session on network failure",
+        expiresIn: 3600,
+        steps: [.offline],
+        targets: ["DeleteUser"],
+        outcome: .offline,
+        signedIn: true,
+        stored: freshStored
+    ),
+])
+func deleteAccount(_ c: DeleteAccountCase) async throws {
+    let store = TokenStore(service: "test." + UUID().uuidString)
+    defer { try? store.delete() }
+    try store.save(Tokens(accessToken: "a1", refreshToken: "r1", expiresAt: start.addingTimeInterval(c.expiresIn)))
+    let fake = FakeCognito(steps: c.steps)
+    let session = Session(cognito: fake.cognito(now: { start }), store: store, now: { start })
+
+    let outcome: DeleteAccountCase.Outcome
+    do {
+        try await session.deleteAccount()
+        outcome = .done
+    } catch let error as CognitoError {
+        outcome = .cognito(error)
+    } catch is URLError {
+        outcome = .offline
+    }
+
+    let targets = fake.requests.compactMap { $0.value(forHTTPHeaderField: "X-Amz-Target")?.split(separator: ".").last.map(String.init) }
+    #expect(targets == c.targets)
+    #expect(outcome == c.outcome)
+    #expect(session.isSignedIn == c.signedIn)
+    #expect(try store.load() == c.stored)
+}
+
 struct ConfirmSignUpCase: Sendable, CustomTestStringConvertible {
     enum Outcome: Equatable, Sendable {
         case done

@@ -10,6 +10,7 @@ final class FakeAPI: APIProtocol {
     struct Answers: Sendable {
         var getMe: [Operations.GetMe.Output] = []
         var updateMe: [Operations.UpdateMe.Output] = []
+        var deleteMe: [Operations.DeleteMe.Output] = []
         var giveAiConsent: [Operations.GiveAiConsent.Output] = []
         var withdrawAiConsent: [Operations.WithdrawAiConsent.Output] = []
         var createGroup: [Operations.CreateGroup.Output] = []
@@ -76,6 +77,13 @@ final class FakeAPI: APIProtocol {
                 s.updates.append(change)
             }
             return try Self.next(&s.answers.updateMe)
+        }
+    }
+
+    func deleteMe(_ input: Operations.DeleteMe.Input) async throws -> Operations.DeleteMe.Output {
+        try state.withLock { s in
+            s.calls.append("deleteMe")
+            return try Self.next(&s.answers.deleteMe)
         }
     }
 
@@ -389,6 +397,21 @@ let profileCases: [ProfileCase] = [
         action: { try await $0.giveConsent() },
         calls: ["getMe", "giveAiConsent"], error: .unexpected, me: oldMe
     ),
+    ProfileCase(
+        name: "deleting the account calls DELETE /v1/me",
+        answers: .init(getMe: [.ok(.init(body: .json(oldMe)))], deleteMe: [.noContent(.init())]),
+        action: { try await $0.deleteAccount() },
+        calls: ["getMe", "deleteMe"], error: nil, me: oldMe
+    ),
+    ProfileCase(
+        name: "a failed account delete throws deleteFailed",
+        answers: .init(
+            getMe: [.ok(.init(body: .json(oldMe)))],
+            deleteMe: [.internalServerError(.init(body: .json(.init(message: "internal error"))))]
+        ),
+        action: { try await $0.deleteAccount() },
+        calls: ["getMe", "deleteMe"], error: .deleteFailed, me: oldMe
+    ),
 ]
 
 @MainActor
@@ -442,6 +465,7 @@ struct ErrorMessageCase: Sendable, CustomTestStringConvertible {
 
 @Test(arguments: [
     ErrorMessageCase(name: "a rejected name", error: ProfileError.rejected("displayName must have 1 to 40 characters"), message: "Nazwa musi mieć od 1 do 40 znaków."),
+    ErrorMessageCase(name: "a failed account delete", error: ProfileError.deleteFailed, message: "Nie udało się usunąć konta. Spróbuj ponownie."),
     ErrorMessageCase(name: "a failed save", error: ProfileError.unexpected, message: "Nie udało się zapisać zmian."),
     ErrorMessageCase(name: "a rejected group name", error: GroupError.badName, message: "Nazwa musi mieć od 1 do 40 znaków."),
     ErrorMessageCase(name: "a failed group call", error: GroupError.unexpected, message: "Coś poszło nie tak. Spróbuj ponownie."),
