@@ -62,7 +62,17 @@ struct RaceStudyView: View {
             }
         }
         .onAppear { visible = true }
-        .onDisappear { visible = false }
+        .onDisappear {
+            visible = false
+            if races.endedRace != nil {
+                races.clearEndedRace()
+            }
+        }
+        .onChange(of: profile.me?.groupId) { _, groupId in
+            if groupId == nil {
+                dismiss()
+            }
+        }
         .task(id: races.current?.id) {
             if races.current != nil {
                 await loadStudy()

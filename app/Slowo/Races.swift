@@ -96,7 +96,7 @@ final class Races {
 
     /// Refreshes the open race silently while the race screen is open.
     func poll() async {
-        guard let groupId = profile.me?.groupId, self.groupId == groupId else { return }
+        guard loaded, let groupId = profile.me?.groupId, self.groupId == groupId else { return }
         let previousId = current?.id
         do {
             guard let fetched = try await fetchCurrent(groupId), self.groupId == groupId else { return }

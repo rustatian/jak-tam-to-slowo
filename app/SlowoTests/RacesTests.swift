@@ -263,6 +263,18 @@ let racesCases: [RacesCase] = [
         error: nil, loaded: true, current: nil, past: [finishedByAdam], next: nil, endedRace: finishedByAdam
     ),
     RacesCase(
+        name: "poll does nothing before initial load succeeds",
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped)))]
+        ),
+        action: { races, _ in
+            await races.poll()
+        },
+        calls: [],
+        inputs: [],
+        error: nil, loaded: false, current: nil, past: [], next: nil, endedRace: nil
+    ),
+    RacesCase(
         name: "poll ignores transient server errors",
         answers: .init(
             getMe: [.ok(.init(body: .json(grouped)))],
