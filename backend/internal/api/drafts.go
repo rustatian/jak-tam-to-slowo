@@ -16,8 +16,6 @@ import (
 
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/jackc/pgx/v5"
-
-	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
 )
 
 // createDraft stores a queued draft job of the signed-in user and starts the job function for it. The user must have
@@ -48,13 +46,13 @@ func (s *Server) createDraft(ctx context.Context, req events.APIGatewayV2HTTPReq
 		return jsonResponse(http.StatusBadRequest, Error{Message: "meaningRu must have 1 to 200 characters"})
 	}
 	draft := Draft{Status: DraftStatusQueued}
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, "INSERT INTO jobs (user_id, kind, input) VALUES ($1, 'draft', $2) RETURNING id", me.Id, body).Scan(&draft.Id)
 	})
 	if err != nil {
 		return serverError(ctx, req, me.Id, err)
 	}
-	// The start is after the commit: db.Tx can run its function again, and the job function reads the committed row.
+	// The start is after the commit so the job function reads the committed row.
 	if err := s.StartJob(ctx, me.Id, draft.Id); err != nil {
 		slog.ErrorContext(ctx, req.RouteKey, "sub", me.Id, "error", err)
 		return jsonResponse(http.StatusBadGateway, Error{Message: "the draft job did not start"})
@@ -142,9 +140,7 @@ func (s *Server) claimJob(ctx context.Context, userID, jobID string) (kind strin
 	if !ok {
 		return "", nil, false, nil
 	}
-	err = db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
-		// Each run sets kind, input and claimed: on Aurora DSQL a second claim fails at the commit, and db.Tx runs this
-		// function again.
+	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		kind, input, claimed = "", nil, false
 		err := tx.QueryRow(ctx, "UPDATE jobs SET status = 'running' WHERE user_id = $1 AND id = $2 AND status = 'queued' AND created_at > now() - interval '60 seconds' RETURNING kind, input",
 			userID, id).Scan(&kind, &input)
@@ -223,7 +219,7 @@ func (s *Server) endJob(ctx context.Context, event JobEvent, result map[string]a
 	if !ok {
 		return nil
 	}
-	return db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		const running = " WHERE user_id = $1 AND id = $2 AND status = 'running'"
 		if fail != "" {
 			_, err := tx.Exec(ctx, "UPDATE jobs SET status = 'failed', error = $3"+running, event.UserID, id, fail)

@@ -11,8 +11,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
 )
 
 // deleteBatch is the maximum number of rows deleted in one transaction, well under Aurora DSQL's 3,000-row limit.
@@ -67,7 +65,7 @@ func (h *Handler) Handle(ctx context.Context, event events.EventBridgeEvent) err
 		return nil
 	}
 	// The invitation can be gone, so zero changed rows is no error.
-	return db.Tx(ctx, h.DB, func(tx pgx.Tx) error {
+	return pgx.BeginFunc(ctx, h.DB, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, "UPDATE invitations SET failure = $1 WHERE id = $2", failure, id)
 		return err
 	})
@@ -76,7 +74,7 @@ func (h *Handler) Handle(ctx context.Context, event events.EventBridgeEvent) err
 func (h *Handler) deleteExpiredInvitations(ctx context.Context) error {
 	for {
 		var n int
-		if err := db.Tx(ctx, h.DB, func(tx pgx.Tx) error {
+		if err := pgx.BeginFunc(ctx, h.DB, func(tx pgx.Tx) error {
 			n = 0
 			rows, err := tx.Query(ctx, "SELECT id FROM invitations WHERE expires_at <= now() LIMIT $1", deleteBatch)
 			if err != nil {
@@ -108,7 +106,7 @@ func (h *Handler) deleteOldJobs(ctx context.Context) error {
 	}
 	for {
 		var n int
-		if err := db.Tx(ctx, h.DB, func(tx pgx.Tx) error {
+		if err := pgx.BeginFunc(ctx, h.DB, func(tx pgx.Tx) error {
 			n = 0
 			rows, err := tx.Query(ctx, "SELECT user_id, id FROM jobs WHERE created_at < now() - interval '1 hour' LIMIT $1", deleteBatch)
 			if err != nil {

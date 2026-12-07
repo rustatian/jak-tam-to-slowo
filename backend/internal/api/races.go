@@ -16,8 +16,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
-
-	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
 )
 
 const (
@@ -49,8 +47,8 @@ func scanRace(row pgx.Row) (Race, error) {
 }
 
 func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && pgErr.Code == "23505"
 }
 
 // loadRaceParticipants returns the participants of each race ID, ordered by score descending, join time ascending, then ID.
@@ -106,11 +104,11 @@ func (s *Server) startRace(ctx context.Context, req events.APIGatewayV2HTTPReque
 	}
 	groupID := req.PathParameters["groupId"]
 	var race Race
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var err error
 		race, err = scanRace(tx.QueryRow(ctx,
-			"INSERT INTO races (group_id, open_group_id, direction, target, created_by) "+
-				"VALUES ($1, $1, $2, $3, $4) RETURNING "+raceColumns,
+			"INSERT INTO races (group_id, direction, target, created_by) "+
+				"VALUES ($1, $2, $3, $4) RETURNING "+raceColumns,
 			groupID, body.Direction, body.Target, me.Id))
 		if isUniqueViolation(err) {
 			return errOpenRaceExists
@@ -145,7 +143,7 @@ func (s *Server) getCurrentRace(ctx context.Context, req events.APIGatewayV2HTTP
 		return *fail
 	}
 	race, err := scanRace(s.DB.QueryRow(ctx,
-		"SELECT "+raceColumns+" FROM races WHERE open_group_id = $1",
+		"SELECT "+raceColumns+" FROM races WHERE group_id = $1 AND status = 'open'",
 		req.PathParameters["groupId"]))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return noContent()
@@ -252,10 +250,10 @@ func (s *Server) joinRace(ctx context.Context, req events.APIGatewayV2HTTPReques
 	groupID := req.PathParameters["groupId"]
 	var race Race
 	var status int
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var err error
 		race, err = scanRace(tx.QueryRow(ctx,
-			"SELECT "+raceColumns+" FROM races WHERE group_id = $1 AND id = $2",
+			"SELECT "+raceColumns+" FROM races WHERE group_id = $1 AND id = $2 FOR NO KEY UPDATE",
 			groupID, raceID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errRaceNotFound
@@ -275,8 +273,7 @@ func (s *Server) joinRace(ctx context.Context, req events.APIGatewayV2HTTPReques
 		if tag.RowsAffected() == 0 {
 			status = http.StatusOK
 		} else {
-			// Updating the race row bumps version, sets started_at on the second participant, and creates a write
-			// conflict with a concurrent cancel or finish on Aurora DSQL.
+			// Updating the race row bumps version and sets started_at on the second participant.
 			race, err = scanRace(tx.QueryRow(ctx,
 				"UPDATE races SET started_at = CASE WHEN (SELECT COUNT(*) FROM race_participants WHERE race_id = $2) >= 2 "+
 					"THEN COALESCE(started_at, now()) ELSE started_at END, version = version + 1 "+
@@ -322,10 +319,10 @@ func (s *Server) cancelRace(ctx context.Context, req events.APIGatewayV2HTTPRequ
 		return jsonResponse(http.StatusNotFound, Error{Message: "race not found"})
 	}
 	groupID := req.PathParameters["groupId"]
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var status RaceStatus
 		err := tx.QueryRow(ctx,
-			"SELECT status FROM races WHERE group_id = $1 AND id = $2",
+			"SELECT status FROM races WHERE group_id = $1 AND id = $2 FOR NO KEY UPDATE",
 			groupID, raceID).Scan(&status)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errRaceNotFound
@@ -346,7 +343,7 @@ func (s *Server) cancelRace(ctx context.Context, req events.APIGatewayV2HTTPRequ
 			return errRaceNotOpen
 		}
 		tag, err := tx.Exec(ctx,
-			"UPDATE races SET status = 'cancelled', open_group_id = NULL, finished_at = now(), version = version + 1 "+
+			"UPDATE races SET status = 'cancelled', finished_at = now(), version = version + 1 "+
 				"WHERE group_id = $1 AND id = $2 AND status = 'open'",
 			groupID, raceID)
 		if err != nil {

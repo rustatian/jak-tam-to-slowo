@@ -145,7 +145,7 @@ func TestGetRaceStudyQueue(t *testing.T) {
 				setup: func(t *testing.T, pool *pgxpool.Pool, srv *Server, rodzina, _ string) string {
 					r := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
 					if _, err := pool.Exec(context.Background(),
-						"UPDATE races SET status = 'finished', open_group_id = NULL, winner_id = $2, started_at = now(), finished_at = now(), version = 2 WHERE id = $1",
+						"UPDATE races SET status = 'finished', winner_id = $2, started_at = now(), finished_at = now(), version = 2 WHERE id = $1",
 						r.Id, subOla); err != nil {
 						t.Fatal(err)
 					}
@@ -556,7 +556,7 @@ func TestRaceReviewScoring(t *testing.T) {
 						winner = &w
 					}
 					if _, err := pool.Exec(ctx,
-						"UPDATE races SET status = $2, open_group_id = NULL, winner_id = $3, finished_at = now(), version = version + 1 WHERE id = $1",
+						"UPDATE races SET status = $2, winner_id = $3, finished_at = now(), version = version + 1 WHERE id = $1",
 						raceID, tt.endStatus, winner); err != nil {
 						t.Fatal(err)
 					}
@@ -617,7 +617,7 @@ func TestRaceReviewScoring(t *testing.T) {
 				if rev.Race.WinnerId == nil || *rev.Race.WinnerId != tt.wantWinner {
 					t.Errorf("winnerId = %v, want %q", rev.Race.WinnerId, tt.wantWinner)
 				}
-				// Winning clears open_group_id so a new race can start immediately.
+				// Finishing clears the active-race uniqueness slot so a new race can start immediately.
 				next := startRaceOK(t, srv, subOla, rodzina, `{"direction":"pl-ru","target":5}`)
 				if next.Id == raceID {
 					t.Error("expected a new race ID after win")

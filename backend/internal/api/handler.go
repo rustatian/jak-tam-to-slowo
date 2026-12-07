@@ -16,7 +16,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/apns"
-	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
 )
 
 // Server serves the API Gateway HTTP API routes of the API Lambda.
@@ -33,8 +32,6 @@ type Server struct {
 	AI func(ctx context.Context, req AIRequest) (AIResponse, error)
 	// Push sends an APNs notification. When nil, push notifications are skipped.
 	Push func(ctx context.Context, n apns.Notification) error
-	// deleteBatchSize overrides the batch size for batched deletes in tests. Zero uses defaultDeleteBatchSize.
-	deleteBatchSize int
 }
 
 // Handle picks the route by its route key.
@@ -146,12 +143,15 @@ func (s *Server) me(ctx context.Context, sub string) (Me, error) {
 	if err != nil {
 		return Me{}, fmt.Errorf("email: %w", err)
 	}
-	// A concurrent first call makes one transaction fail with 40001; its retry reads the other call's row.
-	err = db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "INSERT INTO users (id, email) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING", sub, email); err != nil {
+	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "INSERT INTO users (id, email) VALUES ($1, $2) ON CONFLICT DO NOTHING", sub, email); err != nil {
 			return err
 		}
-		me, _, err = readUser(ctx, tx, sub)
+		var found bool
+		me, found, err = readUser(ctx, tx, sub)
+		if err == nil && !found {
+			return errors.New("email belongs to another account")
+		}
 		return err
 	})
 	return me, err
@@ -160,8 +160,12 @@ func (s *Server) me(ctx context.Context, sub string) (Me, error) {
 func readUser(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, sub string) (Me, bool, error) {
+	subID, ok := parseUUID(sub)
+	if !ok {
+		return Me{}, false, nil
+	}
 	var me Me
-	err := q.QueryRow(ctx, "SELECT id, email, display_name, direction, COALESCE(reminder, false), ai_consent_at, group_id FROM users WHERE id = $1", sub).
+	err := q.QueryRow(ctx, "SELECT id, email, display_name, direction, COALESCE(reminder, false), ai_consent_at, group_id FROM users WHERE id = $1", subID).
 		Scan(&me.Id, &me.Email, &me.DisplayName, &me.Direction, &me.Reminder, &me.AiConsentAt, &me.GroupId)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Me{}, false, nil

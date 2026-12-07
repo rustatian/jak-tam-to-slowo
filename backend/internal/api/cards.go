@@ -19,8 +19,6 @@ import (
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
 	"golang.org/x/text/unicode/norm"
-
-	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
 )
 
 var (
@@ -68,7 +66,7 @@ func (s *Server) createCard(ctx context.Context, req events.APIGatewayV2HTTPRequ
 		return jsonResponse(http.StatusBadRequest, Error{Message: msg})
 	}
 	var card Card
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var err error
 		card, err = scanCard(tx.QueryRow(ctx,
 			"INSERT INTO cards (group_id, kind, pl, ru, example_pl, example_ru, meaning_ru, alternatives_pl, alternatives_ru, grammar) "+
@@ -175,8 +173,7 @@ func (s *Server) listCards(ctx context.Context, req events.APIGatewayV2HTTPReque
 		rank[c.Id] = r
 		return r == noMatch
 	})
-	// Aurora DSQL sorts text only by bytes, so the order is made here with a new Collator, as in listMembers.
-	// https://docs.aws.amazon.com/aurora-dsql/latest/userguide/working-with-postgresql-compatibility-migration-guide.html#working-with-postgresql-compatibility-unsupported-limitations
+	// C.UTF-8 sorts by code point, so Polish ordering uses a Collator, as in listMembers.
 	polish := collate.New(language.Polish)
 	compare := func(a, b cardKey) int {
 		return cmp.Or(cmp.Compare(a.Rank, b.Rank), polish.CompareString(a.Pl, b.Pl), cmp.Compare(a.ID, b.ID))
@@ -233,7 +230,7 @@ func (s *Server) patchCard(ctx context.Context, req events.APIGatewayV2HTTPReque
 		return jsonResponse(http.StatusNotFound, Error{Message: "card not found"})
 	}
 	var card Card
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var kind CardKind
 		if err := tx.QueryRow(ctx, "SELECT kind FROM cards WHERE group_id = $1 AND id = $2 AND NOT archived",
 			req.PathParameters["groupId"], cardID).Scan(&kind); err != nil {
@@ -280,7 +277,7 @@ func (s *Server) archiveCard(ctx context.Context, req events.APIGatewayV2HTTPReq
 		return jsonResponse(http.StatusNotFound, Error{Message: "card not found"})
 	}
 	var archived bool
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, "UPDATE cards SET archived = true WHERE group_id = $1 AND id = $2 AND NOT archived",
 			req.PathParameters["groupId"], cardID)
 		archived = tag.RowsAffected() == 1

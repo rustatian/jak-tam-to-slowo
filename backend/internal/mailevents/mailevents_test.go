@@ -179,11 +179,12 @@ func TestHandleScheduleJobs(t *testing.T) {
 			if _, err := db.Migrate(ctx, pool, migrations.FS); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := pool.Exec(ctx, "INSERT INTO users (id, email) VALUES ('u1', 'a@example.com')"); err != nil {
+			const userID = "00000000-0000-4000-8000-000000000001"
+			if _, err := pool.Exec(ctx, "INSERT INTO users (id, email) VALUES ($1, 'a@example.com')", userID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := pool.Exec(ctx, `INSERT INTO jobs (user_id, kind, input, created_at) SELECT 'u1', 'draft', '{"text":"słowo"}', now() - $1::interval FROM generate_series(1, $2)`,
-				tt.age, tt.count); err != nil {
+			if _, err := pool.Exec(ctx, `INSERT INTO jobs (user_id, kind, input, created_at) SELECT $1, 'draft', '{"text":"słowo"}', now() - $2::interval FROM generate_series(1, $3)`,
+				userID, tt.age, tt.count); err != nil {
 				t.Fatal(err)
 			}
 

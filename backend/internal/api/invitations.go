@@ -15,8 +15,6 @@ import (
 
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/jackc/pgx/v5"
-
-	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
 )
 
 // Mail is one plain-text email.
@@ -104,7 +102,7 @@ func (s *Server) createInvitation(ctx context.Context, req events.APIGatewayV2HT
 	token := rand.Text()
 	invitation := Invitation{Email: email}
 	var group, inviter string
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		// The limit is in the WHERE clause, so two requests at the same instant cannot both pass at the last one.
 		tag, err := tx.Exec(ctx, "UPDATE users SET invites_count = CASE WHEN invites_day = "+utcDay+" THEN invites_count + 1 ELSE 1 END, invites_day = "+utcDay+
 			" WHERE id = $1 AND (invites_day IS DISTINCT FROM "+utcDay+" OR invites_count < $2)", me.Id, maxInvitesPerDay)
@@ -126,12 +124,12 @@ func (s *Server) createInvitation(ctx context.Context, req events.APIGatewayV2HT
 	if err != nil {
 		return serverError(ctx, req, me.Id, err)
 	}
-	// The send is after the commit: db.Tx can run a transaction again, and the email goes out once.
+	// The send is after the commit so the email goes out once.
 	m := invitationMail(email, inviter, group, token)
 	m.Invitation = invitation.Id
 	if err := s.Send(ctx, m); err != nil {
 		slog.ErrorContext(ctx, req.RouteKey, "sub", me.Id, "error", err)
-		err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+		err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, "DELETE FROM invitations WHERE id = $1", invitation.Id)
 			return err
 		})
@@ -141,7 +139,7 @@ func (s *Server) createInvitation(ctx context.Context, req events.APIGatewayV2HT
 		return jsonResponse(http.StatusBadGateway, Error{Message: "the invitation email was not sent"})
 	}
 	// One pending invitation for an address in a group: remove older rows after the new email goes out.
-	if err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	if err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, "DELETE FROM invitations WHERE group_id = $1 AND email = $2 AND id != $3", groupID, email, invitation.Id)
 		return err
 	}); err != nil {
@@ -190,7 +188,7 @@ func (s *Server) cancelInvitation(ctx context.Context, req events.APIGatewayV2HT
 		return jsonResponse(http.StatusNotFound, Error{Message: "invitation not found"})
 	}
 	var cancelled bool
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, "DELETE FROM invitations WHERE id = $1 AND group_id = $2",
 			invitationID, req.PathParameters["groupId"])
 		cancelled = tag.RowsAffected() == 1
@@ -243,9 +241,7 @@ func (s *Server) acceptInvitation(ctx context.Context, req events.APIGatewayV2HT
 		return serverError(ctx, req, sub, err)
 	}
 	hash := tokenHash(req.PathParameters["token"])
-	var emptyGroupID string
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
-		emptyGroupID = ""
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var invitationID string
 		var groupID *string
 		err := tx.QueryRow(ctx, "SELECT id, group_id FROM invitations WHERE token_hash = $1 AND expires_at > now()", hash).Scan(&invitationID, &groupID)
@@ -264,11 +260,21 @@ func (s *Server) acceptInvitation(ctx context.Context, req events.APIGatewayV2HT
 			if newName, ok = trimmedText(*body.GroupName, 40); !ok {
 				return errGroupName
 			}
+		} else {
+			var one int
+			err = tx.QueryRow(ctx, "SELECT 1 FROM groups WHERE id = $1 FOR NO KEY UPDATE", groupID).Scan(&one)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errNoInvitation
+			}
+			if err != nil {
+				return err
+			}
 		}
 		var current *string
 		if err := tx.QueryRow(ctx, "SELECT group_id FROM users WHERE id = $1", sub).Scan(&current); err != nil {
 			return err
 		}
+		var emptyGroupID string
 		if current != nil {
 			if groupID != nil && *current == *groupID {
 				return errAlreadyMember
@@ -286,18 +292,24 @@ func (s *Server) acceptInvitation(ctx context.Context, req events.APIGatewayV2HT
 		}
 		if groupID == nil {
 			err = tx.QueryRow(ctx, "INSERT INTO groups (name) VALUES ($1) RETURNING id", newName).Scan(&groupID)
-		} else {
-			// A join changes the members of the group too, so it starts with the same write of the group row as leaveGroup.
-			_, err = tx.Exec(ctx, "UPDATE groups SET name = name WHERE id = $1", groupID)
+			if err != nil {
+				return err
+			}
 		}
+		// Delete the invitation atomically so two concurrent acceptances cannot both join.
+		tag, err := tx.Exec(ctx, "DELETE FROM invitations WHERE id = $1", invitationID)
 		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errNoInvitation
 		}
 		if _, err := tx.Exec(ctx, "UPDATE users SET group_id = $1 WHERE id = $2", groupID, sub); err != nil {
 			return err
 		}
-		// The delete also removes the address of the invited person from the database.
-		_, err = tx.Exec(ctx, "DELETE FROM invitations WHERE id = $1", invitationID)
+		if emptyGroupID != "" {
+			_, err = tx.Exec(ctx, "DELETE FROM groups WHERE id = $1", emptyGroupID)
+		}
 		return err
 	})
 	switch {
@@ -311,11 +323,6 @@ func (s *Server) acceptInvitation(ctx context.Context, req events.APIGatewayV2HT
 		return jsonResponse(http.StatusBadRequest, Error{Message: "name must have 1 to 40 characters"})
 	case err != nil:
 		return serverError(ctx, req, sub, err)
-	}
-	if emptyGroupID != "" {
-		if err := s.deleteEmptyGroup(ctx, emptyGroupID); err != nil {
-			return serverError(ctx, req, sub, err)
-		}
 	}
 	return noContent()
 }

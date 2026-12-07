@@ -12,8 +12,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
-
-	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
 )
 
 var (
@@ -62,7 +60,7 @@ func (s *Server) createGroup(ctx context.Context, req events.APIGatewayV2HTTPReq
 		return serverError(ctx, req, sub, err)
 	}
 	var group Group
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, "INSERT INTO groups (name) VALUES ($1) RETURNING id, name, created_at", name).
 			Scan(&group.Id, &group.Name, &group.CreatedAt); err != nil {
 			return err
@@ -117,7 +115,7 @@ func (s *Server) patchGroup(ctx context.Context, req events.APIGatewayV2HTTPRequ
 		update.Name = &name
 	}
 	var group Group
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, "UPDATE groups SET name = COALESCE($2, name) WHERE id = $1 RETURNING id, name, created_at", req.PathParameters["groupId"], update.Name).
 			Scan(&group.Id, &group.Name, &group.CreatedAt)
 	})
@@ -144,8 +142,7 @@ func (s *Server) listMembers(ctx context.Context, req events.APIGatewayV2HTTPReq
 	if err != nil {
 		return serverError(ctx, req, me.Id, err)
 	}
-	// Aurora DSQL has only the C collation, which sorts by bytes, so the order for readers is made here.
-	// https://docs.aws.amazon.com/aurora-dsql/latest/userguide/working-with-postgresql-compatibility-migration-guide.html#working-with-postgresql-compatibility-unsupported-limitations
+	// C.UTF-8 sorts by Unicode code point, so Polish ordering uses golang.org/x/text/collate.
 	// A Collator keeps the state of a comparison in itself, so each call makes its own.
 	polish := collate.New(language.Polish)
 	slices.SortFunc(members, func(a, b Member) int {
@@ -161,15 +158,19 @@ func (s *Server) removeMember(ctx context.Context, req events.APIGatewayV2HTTPRe
 		return *fail
 	}
 	groupID := req.PathParameters["groupId"]
-	var becameEmpty bool
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
-		becameEmpty = false
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		wasMember, empty, err := leaveGroup(ctx, tx, req.PathParameters["userId"], groupID)
-		if err == nil && !wasMember {
+		if err != nil {
+			return err
+		}
+		if !wasMember {
 			return errNotMember
 		}
-		becameEmpty = empty
-		return err
+		if empty {
+			_, err = tx.Exec(ctx, "DELETE FROM groups WHERE id = $1", groupID)
+			return err
+		}
+		return nil
 	})
 	if errors.Is(err, errNotMember) {
 		return jsonResponse(http.StatusNotFound, Error{Message: "member not found"})
@@ -177,24 +178,20 @@ func (s *Server) removeMember(ctx context.Context, req events.APIGatewayV2HTTPRe
 	if err != nil {
 		return serverError(ctx, req, me.Id, err)
 	}
-	if becameEmpty {
-		if err := s.deleteEmptyGroup(ctx, groupID); err != nil {
-			return serverError(ctx, req, me.Id, err)
-		}
-	}
 	return noContent()
 }
 
-// leaveGroup takes a user out of a group; wasMember reports that the user was a member and empty reports that no
-// member remains. A change of the members of a group starts with a write of the group row that changes no value.
-// Two such changes of one group then conflict, and db.Tx runs the second one again, so it sees the first.
-// When empty is true, pending invitations are removed inside tx so no member can join while the caller deletes the
-// remaining rows of the group in batches with deleteEmptyGroup.
+// leaveGroup removes a user from a group; wasMember reports whether the user belonged to the group and empty
+// reports whether no member remains. Locking the group row with FOR NO KEY UPDATE serializes concurrent membership changes.
 func leaveGroup(ctx context.Context, tx pgx.Tx, userID, groupID string) (wasMember, empty bool, err error) {
-	if _, err := tx.Exec(ctx, "UPDATE groups SET name = name WHERE id = $1", groupID); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM groups WHERE id = $1 FOR NO KEY UPDATE", groupID); err != nil {
 		return false, false, err
 	}
-	tag, err := tx.Exec(ctx, "UPDATE users SET group_id = NULL WHERE id = $1 AND group_id = $2", userID, groupID)
+	targetID, ok := parseUUID(userID)
+	if !ok {
+		return false, false, nil
+	}
+	tag, err := tx.Exec(ctx, "UPDATE users SET group_id = NULL WHERE id = $1 AND group_id = $2", targetID, groupID)
 	if err != nil || tag.RowsAffected() == 0 {
 		return false, false, err
 	}
@@ -202,11 +199,5 @@ func leaveGroup(ctx context.Context, tx pgx.Tx, userID, groupID string) (wasMemb
 	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM users WHERE group_id = $1)", groupID).Scan(&hasMembers); err != nil {
 		return false, false, err
 	}
-	if hasMembers {
-		return true, false, nil
-	}
-	if _, err := tx.Exec(ctx, "DELETE FROM invitations WHERE group_id = $1 AND expires_at > now()", groupID); err != nil {
-		return false, false, err
-	}
-	return true, true, nil
+	return true, !hasMembers, nil
 }

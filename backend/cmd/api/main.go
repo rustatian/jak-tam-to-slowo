@@ -31,10 +31,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	pool, err := db.Open(ctx, db.Config{Endpoint: os.Getenv("DSQL_ENDPOINT"), Region: cfg.Region, User: "app", Credentials: cfg.Credentials})
+	pool, err := db.OpenURL(ctx, os.Getenv("DATABASE_URL"))
 	if err != nil {
 		log.Fatal(err)
 	}
+	defer func() { _ = pool.Close() }()
 	users := cognitoidentityprovider.NewFromConfig(cfg)
 	poolID := os.Getenv("USER_POOL_ID")
 	mailer := sesv2.NewFromConfig(cfg)
@@ -51,7 +52,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	srv := &api.Server{DB: pool, AI: vertex.Caller(aiClient, aiLocation), Push: push, EmailOf: func(ctx context.Context, sub string) (string, error) {
+	srv := &api.Server{DB: pool.Pool, AI: vertex.Caller(aiClient, aiLocation), Push: push, EmailOf: func(ctx context.Context, sub string) (string, error) {
 		// The pool uses email as the username attribute, so AdminGetUser takes the sub as the username.
 		out, err := users.AdminGetUser(ctx, &cognitoidentityprovider.AdminGetUserInput{UserPoolId: &poolID, Username: &sub})
 		if err != nil {

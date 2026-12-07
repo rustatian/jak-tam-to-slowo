@@ -13,8 +13,6 @@ import (
 
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/jackc/pgx/v5"
-
-	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
 )
 
 // createGrammarCheck stores a queued grammar check of the signed-in user and starts the job function for it. The user
@@ -36,13 +34,13 @@ func (s *Server) createGrammarCheck(ctx context.Context, req events.APIGatewayV2
 		return jsonResponse(http.StatusBadRequest, Error{Message: "text must have 1 to 500 characters"})
 	}
 	check := GrammarCheck{Status: GrammarCheckStatusQueued}
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, "INSERT INTO jobs (user_id, kind, input) VALUES ($1, 'grammar', $2) RETURNING id", me.Id, body).Scan(&check.Id)
 	})
 	if err != nil {
 		return serverError(ctx, req, me.Id, err)
 	}
-	// The start is after the commit: db.Tx can run its function again, and the job function reads the committed row.
+	// The start is after the commit so the job function reads the committed row.
 	if err := s.StartJob(ctx, me.Id, check.Id); err != nil {
 		slog.ErrorContext(ctx, req.RouteKey, "sub", me.Id, "error", err)
 		return jsonResponse(http.StatusBadGateway, Error{Message: "the grammar check did not start"})

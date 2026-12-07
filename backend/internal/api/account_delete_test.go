@@ -27,7 +27,6 @@ func deleteMeReq(sub string) events.APIGatewayV2HTTPRequest {
 
 func TestDeleteMeWithRemainingMember(t *testing.T) {
 	pool, srv, rodzina, _ := raceFixture(t)
-	srv.deleteBatchSize = 2
 	ctx := context.Background()
 
 	// Create 5 translation cards, reviews, progress, jobs, an invitation, and a finished race won by Ola.
@@ -60,7 +59,7 @@ func TestDeleteMeWithRemainingMember(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO invitations (group_id, email, token_hash, invited_by, expires_at) VALUES ($1, 'new@example.com', 'hash1', $2, now() + interval '1 day')", rodzina, subOla); err != nil {
 		t.Fatalf("insert invitation: %v", err)
 	}
-	// Insert 3 devices for Ola (more than batch size 2) and 1 device for Adam.
+	// Insert 3 devices for Ola and 1 device for Adam.
 	for i := range 3 {
 		if _, err := pool.Exec(ctx, "INSERT INTO devices (token, user_id, environment) VALUES ($1, $2, 'production')", fmt.Sprintf("%064x", i+1), subOla); err != nil {
 			t.Fatalf("insert ola device %d: %v", i, err)
@@ -139,9 +138,8 @@ func TestDeleteMeWithRemainingMember(t *testing.T) {
 	}
 }
 
-func TestDeleteMeAsLastMemberDeletesGroupInBatches(t *testing.T) {
+func TestDeleteMeAsLastMemberDeletesGroup(t *testing.T) {
 	pool, srv, rodzina, _ := groupFixture(t)
-	srv.deleteBatchSize = 2
 	ctx := context.Background()
 
 	// Remove Adam so Ola is the only member.
@@ -206,9 +204,8 @@ func TestDeleteMeAsLastMemberDeletesGroupInBatches(t *testing.T) {
 	}
 }
 
-func TestRemoveLastMemberDeletesGroupInBatches(t *testing.T) {
+func TestRemoveLastMemberDeletesGroup(t *testing.T) {
 	pool, srv, rodzina, _ := groupFixture(t)
-	srv.deleteBatchSize = 2
 	ctx := context.Background()
 
 	if resp, err := srv.Handle(ctx, groupRequest("DELETE /v1/groups/{groupId}/members/{userId}", subAdam, "", map[string]string{"groupId": rodzina, "userId": subAdam})); err != nil || resp.StatusCode != 204 {

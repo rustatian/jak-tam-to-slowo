@@ -20,11 +20,11 @@ import (
 
 // The users of groupFixture. subNone has no row.
 const (
-	subOla  = "sub-ola"
-	subAdam = "sub-adam"
-	subEwa  = "sub-ewa"
-	subJan  = "sub-jan"
-	subNone = "sub-none"
+	subAdam = "10000000-0000-4000-8000-000000000001"
+	subEwa  = "10000000-0000-4000-8000-000000000002"
+	subJan  = "10000000-0000-4000-8000-000000000003"
+	subOla  = "10000000-0000-4000-8000-000000000005"
+	subNone = "10000000-0000-4000-8000-000000000099"
 )
 
 const (
@@ -284,10 +284,10 @@ func TestGroupMembers(t *testing.T) {
 		// Polish order: the case does not decide, and ą is a letter after a. Byte order gives Az, Zofia, adam, Ąb.
 		{name: "sorts the names for Polish readers", sub: subOla, wantStatus: 200,
 			setup: `UPDATE users SET group_id = (SELECT id FROM groups WHERE name = 'Rodzina'),
-				display_name = CASE id WHEN 'sub-ola' THEN 'Zofia' WHEN 'sub-adam' THEN 'adam' WHEN 'sub-ewa' THEN 'Ąb' ELSE 'Az' END`,
+				display_name = CASE id WHEN '` + subOla + `' THEN 'Zofia' WHEN '` + subAdam + `' THEN 'adam' WHEN '` + subEwa + `' THEN 'Ąb' ELSE 'Az' END`,
 			wantMembers: []Member{{Id: subAdam, DisplayName: "adam"}, {Id: subJan, DisplayName: "Az"}, {Id: subEwa, DisplayName: "Ąb"}, {Id: subOla, DisplayName: "Zofia"}}},
 		{name: "members with one name are in the order of their IDs", sub: subOla, wantStatus: 200,
-			setup:       `UPDATE users SET display_name = 'Ola' WHERE id IN ('sub-ola', 'sub-adam')`,
+			setup:       `UPDATE users SET display_name = 'Ola' WHERE id IN ('` + subOla + `', '` + subAdam + `')`,
 			wantMembers: []Member{{Id: subAdam, DisplayName: "Ola"}, {Id: subOla, DisplayName: "Ola"}}},
 	}
 	for _, tt := range tests {

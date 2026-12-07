@@ -8,7 +8,6 @@ import (
 	"os"
 
 	"github.com/aws/aws-lambda-go/lambda"
-	"github.com/aws/aws-sdk-go-v2/config"
 
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/api"
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
@@ -17,18 +16,14 @@ import (
 
 func main() {
 	ctx := context.Background()
-	cfg, err := config.LoadDefaultConfig(ctx)
+	pool, err := db.OpenURL(ctx, os.Getenv("DATABASE_URL"))
 	if err != nil {
 		log.Fatal(err)
 	}
-	// cmd/migrate maps the database role app to the role of this function too.
-	pool, err := db.Open(ctx, db.Config{Endpoint: os.Getenv("DSQL_ENDPOINT"), Region: cfg.Region, User: "app", Credentials: cfg.Credentials})
-	if err != nil {
-		log.Fatal(err)
-	}
+	defer func() { _ = pool.Close() }()
 	aiClient, aiLocation, err := vertex.NewClient(ctx)
 	if err != nil {
 		log.Fatal(err)
 	}
-	lambda.Start((&api.Server{DB: pool, AI: vertex.Caller(aiClient, aiLocation)}).RunJob)
+	lambda.Start((&api.Server{DB: pool.Pool, AI: vertex.Caller(aiClient, aiLocation)}).RunJob)
 }

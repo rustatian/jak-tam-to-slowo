@@ -2,130 +2,100 @@ package db
 
 import (
 	"context"
-	"errors"
-	"sync"
-	"sync/atomic"
+	"net"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-
-	"github.com/rustatian/jak-tam-to-slowo/backend/internal/dbtest"
 )
 
-func TestTx(t *testing.T) {
-	boom := errors.New("boom")
+func TestOpenValidation(t *testing.T) {
 	tests := []struct {
-		name      string
-		fnErr     error
-		wantCalls int32
-		wantErr   func(error) bool
-		wantRows  int
+		name string
+		cfg  Config
 	}{
-		{name: "commits a successful function", fnErr: nil, wantCalls: 1, wantErr: func(err error) bool { return err == nil }, wantRows: 1},
-		{name: "returns another error at once", fnErr: boom, wantCalls: 1, wantErr: func(err error) bool { return errors.Is(err, boom) }, wantRows: 0},
-		{name: "gives up after 5 serialization failures", fnErr: &pgconn.PgError{Code: "40001"}, wantCalls: 5, wantErr: isSerializationFailure, wantRows: 0},
+		{name: "missing instance", cfg: Config{User: "slowo-api@jak-tam-to-slowo.iam", Database: "slowo"}},
+		{name: "missing user", cfg: Config{Instance: "jak-tam-to-slowo:europe-west4:slowo-pg18", Database: "slowo"}},
+		{name: "missing database", cfg: Config{Instance: "jak-tam-to-slowo:europe-west4:slowo-pg18", User: "slowo-api@jak-tam-to-slowo.iam"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
-			pool := dbtest.New(t)
-			if _, err := pool.Exec(ctx, "CREATE TABLE items (id int PRIMARY KEY)"); err != nil {
-				t.Fatal(err)
+			if _, err := Open(t.Context(), tt.cfg); err == nil {
+				t.Error("Open() = nil, want error")
 			}
-			var calls atomic.Int32
-			err := Tx(ctx, pool, func(tx pgx.Tx) error {
-				calls.Add(1)
-				if _, err := tx.Exec(ctx, "INSERT INTO items VALUES (1) ON CONFLICT DO NOTHING"); err != nil {
-					return err
-				}
-				return tt.fnErr
-			})
-			if !tt.wantErr(err) {
-				t.Errorf("Tx error = %v", err)
-			}
-			if got := calls.Load(); got != tt.wantCalls {
-				t.Errorf("fn ran %d times, want %d", got, tt.wantCalls)
-			}
-			var rows int
-			if err := pool.QueryRow(ctx, "SELECT count(*) FROM items").Scan(&rows); err != nil {
-				t.Fatal(err)
-			}
-			if rows != tt.wantRows {
-				t.Errorf("rows = %d, want %d", rows, tt.wantRows)
+			if _, err := poolConfig(tt.cfg, nil); err == nil {
+				t.Error("poolConfig() = nil, want error")
 			}
 		})
-	}
-}
-
-func TestTxRetriesRealConflict(t *testing.T) {
-	ctx := context.Background()
-	pool := dbtest.New(t)
-	for _, sql := range []string{"CREATE TABLE counter (id int PRIMARY KEY, n int NOT NULL)", "INSERT INTO counter VALUES (1, 0)"} {
-		if _, err := pool.Exec(ctx, sql); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var barrier sync.WaitGroup
-	barrier.Add(2)
-	var calls atomic.Int32
-	increment := func() error {
-		first := true
-		return Tx(ctx, pool, func(tx pgx.Tx) error {
-			calls.Add(1)
-			var n int
-			if err := tx.QueryRow(ctx, "SELECT n FROM counter WHERE id = 1").Scan(&n); err != nil {
-				return err
-			}
-			if first {
-				first = false
-				barrier.Done()
-				barrier.Wait()
-			}
-			_, err := tx.Exec(ctx, "UPDATE counter SET n = $1 WHERE id = 1", n+1)
-			return err
-		})
-	}
-	errs := make(chan error, 2)
-	for range 2 {
-		go func() { errs <- increment() }()
-	}
-	for range 2 {
-		if err := <-errs; err != nil {
-			t.Fatal(err)
-		}
-	}
-	var n int
-	if err := pool.QueryRow(ctx, "SELECT n FROM counter WHERE id = 1").Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n != 2 {
-		t.Errorf("n = %d, want 2", n)
-	}
-	if got := calls.Load(); got != 3 {
-		t.Errorf("fn ran %d times, want 3 (one retry)", got)
 	}
 }
 
 func TestPoolConfig(t *testing.T) {
-	cfg, err := poolConfig(Config{Endpoint: "x.dsql.eu-central-1.on.aws", Region: "eu-central-1", User: "app"})
+	dialCalled := false
+	dial := func(context.Context, string, string) (net.Conn, error) {
+		dialCalled = true
+		return nil, nil
+	}
+	cfg, err := poolConfig(Config{
+		Instance: "jak-tam-to-slowo:europe-west4:slowo-pg18",
+		User:     "slowo-api@jak-tam-to-slowo.iam",
+		Database: "slowo",
+	}, dial)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.MaxConnLifetime != 55*time.Minute {
 		t.Errorf("MaxConnLifetime = %v, want 55m", cfg.MaxConnLifetime)
 	}
-	if cfg.MaxConnIdleTime != 5*time.Minute {
-		t.Errorf("MaxConnIdleTime = %v, want 5m", cfg.MaxConnIdleTime)
-	}
-	if cfg.ConnConfig.User != "app" || cfg.ConnConfig.Host != "x.dsql.eu-central-1.on.aws" || cfg.ConnConfig.Database != "postgres" {
+	if cfg.ConnConfig.User != "slowo-api@jak-tam-to-slowo.iam" || cfg.ConnConfig.Host != "localhost" || cfg.ConnConfig.Database != "slowo" {
 		t.Errorf("conn config = %s@%s/%s", cfg.ConnConfig.User, cfg.ConnConfig.Host, cfg.ConnConfig.Database)
 	}
-	if cfg.ConnConfig.TLSConfig == nil || cfg.ConnConfig.TLSConfig.ServerName != "x.dsql.eu-central-1.on.aws" {
-		t.Error("TLS must verify the endpoint name (sslmode=verify-full)")
+	if cfg.ConnConfig.RuntimeParams["TimeZone"] != "UTC" {
+		t.Errorf("TimeZone = %q, want UTC", cfg.ConnConfig.RuntimeParams["TimeZone"])
 	}
-	if cfg.BeforeConnect == nil {
-		t.Error("BeforeConnect is nil; each new connection needs a fresh IAM token")
+	if cfg.ConnConfig.TLSConfig != nil {
+		t.Error("driver TLS must be nil because Cloud SQL connector provides TLS 1.3")
+	}
+	if cfg.ConnConfig.DialFunc == nil {
+		t.Fatal("DialFunc is nil")
+	}
+	_, _ = cfg.ConnConfig.DialFunc(t.Context(), "", "")
+	if !dialCalled {
+		t.Error("DialFunc did not invoke the provided dialer")
+	}
+}
+
+func TestURLConfigTimeZone(t *testing.T) {
+	tests := []struct {
+		name  string
+		url   string
+		key   string
+		want  string
+		noUTC bool
+	}{
+		{name: "defaults to UTC", url: "postgres://postgres:test@localhost:5432/slowo", key: "TimeZone", want: "UTC"},
+		{name: "preserves TimeZone parameter", url: "postgres://postgres:test@localhost:5432/slowo?TimeZone=Europe/Warsaw", key: "TimeZone", want: "Europe/Warsaw"},
+		{name: "preserves lowercase timezone parameter", url: "postgres://postgres:test@localhost:5432/slowo?timezone=Europe/Warsaw", key: "timezone", want: "Europe/Warsaw", noUTC: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := urlConfig(tt.url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.ConnConfig.RuntimeParams[tt.key]; got != tt.want {
+				t.Errorf("RuntimeParams[%q] = %q, want %q", tt.key, got, tt.want)
+			}
+			if tt.noUTC {
+				if _, ok := cfg.ConnConfig.RuntimeParams["TimeZone"]; ok {
+					t.Errorf("RuntimeParams[TimeZone] unexpectedly set when lowercase timezone was given")
+				}
+			}
+		})
+	}
+}
+
+func TestCloseNilPool(t *testing.T) {
+	var p *Pool
+	if err := p.Close(); err != nil {
+		t.Errorf("(*Pool)(nil).Close() = %v, want nil", err)
 	}
 }

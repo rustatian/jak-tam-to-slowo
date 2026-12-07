@@ -16,8 +16,6 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-
-	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
 )
 
 var (
@@ -66,46 +64,54 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 	var status int
 	var model *aiGrade // the grade of the AI model, nil before the call
 	var asked Card     // the card for the call of the model
-	count := func(tx pgx.Tx) error {
-		// A stored attempt gets its stored grade and counts nothing.
+	lookupReplay := func(tx pgx.Tx) (found bool, err error) {
 		var stored Grade
 		var storedCardID pgtype.UUID
-		err := tx.QueryRow(ctx, "SELECT grade, card_id FROM reviews WHERE user_id = $1 AND attempt_id = $2",
+		err = tx.QueryRow(ctx, "SELECT grade, card_id FROM reviews WHERE user_id = $1 AND attempt_id = $2",
 			me.Id, attempt).Scan(&stored, &storedCardID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !cardValid || storedCardID != cardID {
+			return false, errOtherCard
+		}
+		var scored *RaceScore
+		var ev RaceScore
+		var storedRaceID pgtype.UUID
+		err = tx.QueryRow(ctx,
+			"SELECT e.race_id, e.delta, e.score_after, e.version, r.status, r.winner_id "+
+				"FROM race_events e JOIN races r ON r.id = e.race_id "+
+				"WHERE e.user_id = $1 AND e.attempt_id = $2",
+			me.Id, attempt).Scan(&storedRaceID, &ev.Delta, &ev.ScoreAfter, &ev.Version, &ev.Status, &ev.WinnerId)
 		switch {
-		case err == nil && (!cardValid || storedCardID != cardID):
-			return errOtherCard
 		case err == nil:
-			var scored *RaceScore
-			var ev RaceScore
-			var storedRaceID pgtype.UUID
-			err := tx.QueryRow(ctx,
-				"SELECT e.race_id, e.delta, e.score_after, e.version, r.status, r.winner_id "+
-					"FROM race_events e JOIN races r ON r.id = e.race_id "+
-					"WHERE e.user_id = $1 AND e.attempt_id = $2",
-				me.Id, attempt).Scan(&storedRaceID, &ev.Delta, &ev.ScoreAfter, &ev.Version, &ev.Status, &ev.WinnerId)
-			switch {
-			case err == nil:
-				if body.RaceId == nil || storedRaceID != raceID {
-					return errOtherRace
-				}
-				ev.RaceId = storedRaceID.String()
-				scored = &ev
-			case !errors.Is(err, pgx.ErrNoRows):
-				return err
+			if body.RaceId == nil || storedRaceID != raceID {
+				return false, errOtherRace
 			}
-			card, err := scanCard(tx.QueryRow(ctx, "SELECT "+cardColumns+" FROM cards WHERE group_id = $1 AND id = $2",
-				req.PathParameters["groupId"], cardID))
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errCardNotFound
-			}
-			if err != nil {
-				return err
-			}
-			review = Review{Grade: stored, Correction: grade(card, body.Direction, body.Answer).Correction, Race: scored}
-			status = http.StatusOK
-			return nil
+			ev.RaceId = storedRaceID.String()
+			scored = &ev
 		case !errors.Is(err, pgx.ErrNoRows):
+			return false, err
+		}
+		card, err := scanCard(tx.QueryRow(ctx, "SELECT "+cardColumns+" FROM cards WHERE group_id = $1 AND id = $2",
+			req.PathParameters["groupId"], cardID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, errCardNotFound
+		}
+		if err != nil {
+			return false, err
+		}
+		review = Review{Grade: stored, Correction: grade(card, body.Direction, body.Answer).Correction, Race: scored}
+		status = http.StatusOK
+		return true, nil
+	}
+	count := func(tx pgx.Tx) error {
+		// A stored attempt gets its stored grade and counts nothing.
+		found, err := lookupReplay(tx)
+		if err != nil || found {
 			return err
 		}
 		if !cardValid {
@@ -124,6 +130,10 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 			return err
 		}
 		if version != body.ProgressVersion {
+			found, err := lookupReplay(tx)
+			if err != nil || found {
+				return err
+			}
 			return errNotCurrent
 		}
 		var raceStatus RaceStatus
@@ -165,33 +175,56 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 			asked = card
 			return errAskModel
 		}
+		// Claim the attempt ID before updating progress so duplicate concurrent requests under READ COMMITTED
+		// serialize here and replay cleanly without mutating card_progress twice.
+		tag, err := tx.Exec(ctx, "INSERT INTO reviews (user_id, attempt_id, card_id, grade) VALUES ($1, $2, $3, $4) ON CONFLICT (user_id, attempt_id) DO NOTHING",
+			me.Id, attempt, card.Id, review.Grade)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			found, err := lookupReplay(tx)
+			if err != nil {
+				return err
+			}
+			if found {
+				return nil
+			}
+			return errOtherCard
+		}
 		now := time.Now()
 		// add is the counts and the time of this answer. Each grade that is not correct counts as a miss.
 		add := progress{incorrect: 1, lastIncorrectAt: &now}
 		if review.Grade == Correct {
 			add = progress{correct: 1, lastCorrectAt: &now}
 		}
-		// EXCLUDED is the row proposed for insertion, so the update adds the counts of this answer and keeps the time
-		// that this answer does not set.
-		// https://www.postgresql.org/docs/16/sql-insert.html#SQL-ON-CONFLICT
-		_, err = tx.Exec(ctx, "INSERT INTO card_progress (user_id, card_id, correct, incorrect, last_correct_at, last_incorrect_at, version) "+
-			"VALUES ($1, $2, $3, $4, $5, $6, 1) ON CONFLICT (card_id, user_id) DO UPDATE SET "+
-			"correct = card_progress.correct + EXCLUDED.correct, incorrect = card_progress.incorrect + EXCLUDED.incorrect, "+
-			"last_correct_at = COALESCE(EXCLUDED.last_correct_at, card_progress.last_correct_at), "+
-			"last_incorrect_at = COALESCE(EXCLUDED.last_incorrect_at, card_progress.last_incorrect_at), "+
-			"version = card_progress.version + 1",
-			me.Id, card.Id, add.correct, add.incorrect, add.lastCorrectAt, add.lastIncorrectAt)
+		// Guard the progress version atomically; on conflict pgx.BeginFunc rolls back the reviews insert above.
+		var rowsAffected int64
+		if body.ProgressVersion == 0 {
+			tag, execErr := tx.Exec(ctx, "INSERT INTO card_progress (user_id, card_id, correct, incorrect, last_correct_at, last_incorrect_at, version) "+
+				"VALUES ($1, $2, $3, $4, $5, $6, 1) ON CONFLICT (card_id, user_id) DO NOTHING",
+				me.Id, card.Id, add.correct, add.incorrect, add.lastCorrectAt, add.lastIncorrectAt)
+			err = execErr
+			rowsAffected = tag.RowsAffected()
+		} else {
+			tag, execErr := tx.Exec(ctx, "UPDATE card_progress SET "+
+				"correct = card_progress.correct + $3, incorrect = card_progress.incorrect + $4, "+
+				"last_correct_at = COALESCE($5, card_progress.last_correct_at), "+
+				"last_incorrect_at = COALESCE($6, card_progress.last_incorrect_at), "+
+				"version = card_progress.version + 1 "+
+				"WHERE card_id = $1 AND user_id = $2 AND version = $7",
+				card.Id, me.Id, add.correct, add.incorrect, add.lastCorrectAt, add.lastIncorrectAt, body.ProgressVersion)
+			err = execErr
+			rowsAffected = tag.RowsAffected()
+		}
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, "INSERT INTO reviews (user_id, attempt_id, card_id, grade) VALUES ($1, $2, $3, $4)",
-			me.Id, attempt, card.Id, review.Grade)
-		if err != nil {
-			return err
+		if rowsAffected == 0 {
+			return errNotCurrent
 		}
 		if body.RaceId != nil && raceStatus == Open && raceStartedAt != nil {
-			// Updating races.version first serializes concurrent scorers and cancellations on PostgreSQL 16 (row lock)
-			// and Aurora DSQL (OCC 40001 retry) without SELECT ... FOR UPDATE.
+			// Updating races.version first serializes concurrent scorers and cancellations via row lock.
 			var newVersion, target int
 			err := tx.QueryRow(ctx,
 				"UPDATE races SET version = version + 1 "+
@@ -226,7 +259,7 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 					w := me.Id
 					winnerID = &w
 					if _, err := tx.Exec(ctx,
-						"UPDATE races SET status = 'finished', open_group_id = NULL, winner_id = $3, finished_at = now() "+
+						"UPDATE races SET status = 'finished', winner_id = $3, finished_at = now() "+
 							"WHERE group_id = $1 AND id = $2",
 						req.PathParameters["groupId"], raceID, me.Id); err != nil {
 						return err
@@ -250,19 +283,14 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 		}
 		return nil
 	}
-	// The reads and the writes use one transaction. When another request writes the progress row after the reads,
-	// the transaction fails with SQLSTATE 40001 and db.Tx runs the function again. That run answers 200 when the
-	// other request stored the same attempt, and 409 when it had another attempt. The call of the model runs outside
-	// the transaction, because db.Tx can run the function again. So for an answer that the model grades, the handler
-	// runs the function one more time after the call. Each run sets review and status.
-	err := db.Tx(ctx, s.DB, count)
+	err := pgx.BeginFunc(ctx, s.DB, count)
 	if errors.Is(err, errAskModel) {
 		g, ok := s.gradeWithAI(ctx, me.Id, asked, body.Direction, body.Answer)
 		if !ok {
 			return jsonResponse(http.StatusServiceUnavailable, Error{Message: "AI grading is not available"})
 		}
 		model = &g
-		err = db.Tx(ctx, s.DB, count)
+		err = pgx.BeginFunc(ctx, s.DB, count)
 	}
 	switch {
 	case errors.Is(err, errCardNotFound):

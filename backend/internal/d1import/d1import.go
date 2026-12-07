@@ -13,8 +13,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
 )
 
 // Options selects the target of an import.
@@ -101,10 +99,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, files fs.FS, opts Options) (Re
 		progressArgs = append(progressArgs, []any{user, p.CardID, p.Correct, p.Incorrect, oldTime(p.LastCorrectAt), oldTime(p.LastIncorrectAt), p.Version})
 	}
 
-	// shortcut: all rows go into one transaction, and Aurora DSQL lets one transaction change 3,000 rows. Insert in
-	// parts before an export has more cards and progress rows than that.
-	// https://docs.aws.amazon.com/aurora-dsql/latest/userguide/CHAP_quotas.html#SECTION_database-limits
-	err = db.Tx(ctx, pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		var n int
 		if err := tx.QueryRow(ctx, "SELECT count(*) FROM cards WHERE group_id = $1", opts.Group).Scan(&n); err != nil {
 			return err

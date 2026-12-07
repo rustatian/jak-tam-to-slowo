@@ -15,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/apns"
-	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
 )
 
 const (
@@ -67,7 +66,7 @@ func (s *Server) putDevice(ctx context.Context, req events.APIGatewayV2HTTPReque
 	if _, err := s.me(ctx, sub); err != nil {
 		return serverError(ctx, req, sub, err)
 	}
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx,
 			"INSERT INTO devices (token, user_id, environment, updated_at) VALUES ($1, $2, $3, now()) "+
 				"ON CONFLICT (token) DO UPDATE SET user_id = EXCLUDED.user_id, environment = EXCLUDED.environment, updated_at = now()",
@@ -80,25 +79,16 @@ func (s *Server) putDevice(ctx context.Context, req events.APIGatewayV2HTTPReque
 		if err != nil {
 			return err
 		}
-		stale, err := pgx.CollectRows(rows, scanString)
+		stale, err := pgx.CollectRows(rows, pgx.RowTo[string])
 		if err != nil {
 			return err
 		}
-		if len(stale) == 0 {
-			return nil
-		}
-		var batch pgx.Batch
-		for _, old := range stale {
-			batch.Queue("DELETE FROM devices WHERE token = $1", old)
-		}
-		br := tx.SendBatch(ctx, &batch)
-		for range stale {
-			if _, err := br.Exec(); err != nil {
-				_ = br.Close()
+		if len(stale) > 0 {
+			if _, err := tx.Exec(ctx, "DELETE FROM devices WHERE token = ANY($1::text[])", stale); err != nil {
 				return err
 			}
 		}
-		return br.Close()
+		return nil
 	})
 	if err != nil {
 		return serverError(ctx, req, sub, err)
@@ -116,7 +106,7 @@ func (s *Server) deleteDevice(ctx context.Context, req events.APIGatewayV2HTTPRe
 	if !ok {
 		return jsonResponse(http.StatusBadRequest, Error{Message: "token must be 64 to 200 hexadecimal characters"})
 	}
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, "DELETE FROM devices WHERE user_id = $1 AND token = $2", sub, token)
 		return err
 	})
@@ -229,20 +219,7 @@ func (s *Server) notifyRace(ctx context.Context, groupID, raceID, actorID, actor
 	if len(unregistered) == 0 {
 		return
 	}
-	if err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
-		var batch pgx.Batch
-		for _, tok := range unregistered {
-			batch.Queue("DELETE FROM devices WHERE token = $1", tok)
-		}
-		br := tx.SendBatch(ctx, &batch)
-		for range unregistered {
-			if _, err := br.Exec(); err != nil {
-				_ = br.Close()
-				return err
-			}
-		}
-		return br.Close()
-	}); err != nil {
+	if _, err := s.DB.Exec(ctx, "DELETE FROM devices WHERE token = ANY($1::text[])", unregistered); err != nil {
 		slog.ErrorContext(ctx, "race push unregistered token cleanup failed", "count", len(unregistered), "error", err)
 	}
 }

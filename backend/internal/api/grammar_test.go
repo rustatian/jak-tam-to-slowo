@@ -142,39 +142,39 @@ func TestGetGrammarCheck(t *testing.T) {
 		want       GrammarCheck // the check of a 200 row; its ID is the ID of the path
 	}{
 		{name: "a queued check", sub: subOla, checkID: j1, wantStatus: 200, want: GrammarCheck{Status: GrammarCheckStatusQueued},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'grammar', 'queued', '{"text":"Idę do sklep."}', NULL, NULL, now())`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'grammar', 'queued', '{"text":"Idę do sklep."}', NULL, NULL, now())`},
 		{name: "a running check", sub: subOla, checkID: j1, wantStatus: 200, want: GrammarCheck{Status: GrammarCheckStatusRunning},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'grammar', 'running', '{"text":"Idę do sklep."}', NULL, NULL, now())`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'grammar', 'running', '{"text":"Idę do sklep."}', NULL, NULL, now())`},
 		{name: "a done check with a card", sub: subOla, checkID: j1, wantStatus: 200, want: GrammarCheck{Status: GrammarCheckStatusDone, Cards: card},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'grammar', 'done', '{"text":"Idę do sklep."}', '` + pieResult + `', NULL, now())`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'grammar', 'done', '{"text":"Idę do sklep."}', '` + pieResult + `', NULL, now())`},
 		{name: "a done check with no card", sub: subOla, checkID: j1, wantStatus: 200, want: GrammarCheck{Status: GrammarCheckStatusDone},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'grammar', 'done', '{"text":"Idę do sklep."}', '{"cards":[]}', NULL, now())`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'grammar', 'done', '{"text":"Idę do sklep."}', '{"cards":[]}', NULL, now())`},
 		{name: "a refused check", sub: subOla, checkID: j1, wantStatus: 200, want: GrammarCheck{Status: GrammarCheckStatusFailed, Error: new(GrammarCheckErrorRefused)},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'grammar', 'failed', '{"text":"Idę do sklep."}', NULL, 'refused', now())`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'grammar', 'failed', '{"text":"Idę do sklep."}', NULL, 'refused', now())`},
 		{name: "an invalid check", sub: subOla, checkID: j1, wantStatus: 200, want: GrammarCheck{Status: GrammarCheckStatusFailed, Error: new(GrammarCheckErrorInvalid)},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'grammar', 'failed', '{"text":"Idę do sklep."}', NULL, 'invalid', now())`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'grammar', 'failed', '{"text":"Idę do sklep."}', NULL, 'invalid', now())`},
 		{name: "an unavailable check", sub: subOla, checkID: j1, wantStatus: 200, want: GrammarCheck{Status: GrammarCheckStatusFailed, Error: new(GrammarCheckErrorUnavailable)},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'grammar', 'failed', '{"text":"Idę do sklep."}', NULL, 'unavailable', now())`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'grammar', 'failed', '{"text":"Idę do sklep."}', NULL, 'unavailable', now())`},
 		{name: "a queued check of 321 seconds reads as failed", sub: subOla, checkID: j1, wantStatus: 200,
 			want:  GrammarCheck{Status: GrammarCheckStatusFailed, Error: new(GrammarCheckErrorUnavailable)},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'grammar', 'queued', '{"text":"Idę do sklep."}', NULL, NULL, now() - interval '321 seconds')`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'grammar', 'queued', '{"text":"Idę do sklep."}', NULL, NULL, now() - interval '321 seconds')`},
 		{name: "a running check of 321 seconds reads as failed", sub: subOla, checkID: j1, wantStatus: 200,
 			want:  GrammarCheck{Status: GrammarCheckStatusFailed, Error: new(GrammarCheckErrorUnavailable)},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'grammar', 'running', '{"text":"Idę do sklep."}', NULL, NULL, now() - interval '321 seconds')`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'grammar', 'running', '{"text":"Idę do sklep."}', NULL, NULL, now() - interval '321 seconds')`},
 		{name: "a running check of 319 seconds is running", sub: subOla, checkID: j1, wantStatus: 200, want: GrammarCheck{Status: GrammarCheckStatusRunning},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'grammar', 'running', '{"text":"Idę do sklep."}', NULL, NULL, now() - interval '319 seconds')`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'grammar', 'running', '{"text":"Idę do sklep."}', NULL, NULL, now() - interval '319 seconds')`},
 		{name: "a done check of 321 seconds stays done", sub: subOla, checkID: j1, wantStatus: 200, want: GrammarCheck{Status: GrammarCheckStatusDone, Cards: card},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'grammar', 'done', '{"text":"Idę do sklep."}', '` + pieResult + `', NULL, now() - interval '321 seconds')`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'grammar', 'done', '{"text":"Idę do sklep."}', '` + pieResult + `', NULL, now() - interval '321 seconds')`},
 		{name: "a user without AI consent reads a check", sub: subAdam, checkID: j2, wantStatus: 200, want: GrammarCheck{Status: GrammarCheckStatusQueued},
-			setup: addJob + `('sub-adam', '` + j2 + `', 'grammar', 'queued', '{"text":"Idę do sklep."}', NULL, NULL, now())`},
+			setup: addJob + `('` + subAdam + `', '` + j2 + `', 'grammar', 'queued', '{"text":"Idę do sklep."}', NULL, NULL, now())`},
 		{name: "the check of another member is not found", sub: subOla, checkID: j2, wantStatus: 404, wantBody: checkNotFound,
-			setup: addJob + `('sub-adam', '` + j2 + `', 'grammar', 'queued', '{"text":"Idę do sklep."}', NULL, NULL, now())`},
+			setup: addJob + `('` + subAdam + `', '` + j2 + `', 'grammar', 'queued', '{"text":"Idę do sklep."}', NULL, NULL, now())`},
 		{name: "a draft is not found", sub: subOla, checkID: j1, wantStatus: 404, wantBody: checkNotFound,
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', '{"text":"Idę do sklep."}', NULL, NULL, now())`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'draft', 'queued', '{"text":"Idę do sklep."}', NULL, NULL, now())`},
 		{name: "an ID that is not a UUID is not found", sub: subOla, checkID: "nope", wantStatus: 404, wantBody: checkNotFound,
-			setup: addJob + `('sub-ola', '` + j1 + `', 'grammar', 'queued', '{"text":"Idę do sklep."}', NULL, NULL, now())`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'grammar', 'queued', '{"text":"Idę do sklep."}', NULL, NULL, now())`},
 		{name: "a member of another group is refused", sub: subEwa, checkID: j1, wantStatus: 403, wantBody: notMember,
-			setup: addJob + `('sub-ola', '` + j1 + `', 'grammar', 'queued', '{"text":"Idę do sklep."}', NULL, NULL, now())`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'grammar', 'queued', '{"text":"Idę do sklep."}', NULL, NULL, now())`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -293,7 +293,7 @@ func TestRunGrammarCheck(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			pool, srv, _, _ := groupFixture(t)
-			if _, err := pool.Exec(ctx, addJob+`('sub-ola', '`+j1+`', 'grammar', 'queued', '{"text":"Idę do sklep."}', NULL, NULL, now())`); err != nil {
+			if _, err := pool.Exec(ctx, addJob+`('`+subOla+`', '`+j1+`', 'grammar', 'queued', '{"text":"Idę do sklep."}', NULL, NULL, now())`); err != nil {
 				t.Fatal(err)
 			}
 			calls := 0
@@ -390,7 +390,7 @@ func TestRunGrammarCheckRequest(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			pool, srv, _, _ := groupFixture(t)
-			if _, err := pool.Exec(ctx, addJob+`('sub-ola', '`+j1+`', 'grammar', 'queued', '{"text":"Idę do sklep."}', NULL, NULL, now())`); err != nil {
+			if _, err := pool.Exec(ctx, addJob+`('`+subOla+`', '`+j1+`', 'grammar', 'queued', '{"text":"Idę do sklep."}', NULL, NULL, now())`); err != nil {
 				t.Fatal(err)
 			}
 			type call struct {
