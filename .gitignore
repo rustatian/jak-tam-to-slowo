@@ -5,6 +5,12 @@
 .dev.vars*
 .env*
 .local/
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+!*.tfvars.example
 xcuserdata/
 .DS_Store
 *.profraw
