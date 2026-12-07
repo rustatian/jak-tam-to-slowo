@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aws/aws-lambda-go/events"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -297,6 +296,7 @@ func TestCreateReview(t *testing.T) {
 		sub         string
 		card        string // the card of wantRow; K1 when empty
 		body        string
+		nilAI       bool
 		model       AIResponse // the answer of the fake model
 		modelErr    error
 		duringModel string // the SQL text that the fake model runs before it answers
@@ -422,6 +422,8 @@ func TestCreateReview(t *testing.T) {
 		{name: "consent and a card of another group", setup: giveConsent, sub: subOla, body: reviewBody(attemptA1, cardK3.Id, 0, RuPl, "chata"), wantStatus: 404, wantBody: cardNotFound},
 		{name: "a failed call of the model", setup: giveConsent, sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, "chata"),
 			modelErr: &AIError{Status: 529}, wantStatus: 503, wantBody: noAIGrade, wantCalls: 1},
+		{name: "a nil AI caller returns 503", setup: giveConsent, sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, "chata"),
+			nilAI: true, wantStatus: 503, wantBody: noAIGrade},
 		{name: "the attempt is stored while the model grades", setup: giveConsent, sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, "chata"),
 			model: modelAnswer("correct", "x"),
 			duringModel: addProgress + "('" + subOla + "', '00000000-0000-0000-0000-000000000001', 0, 1, NULL, now(), 1);" +
@@ -448,25 +450,24 @@ func TestCreateReview(t *testing.T) {
 			wantReviews := reviewRows(t, pool)
 			// The rows of duringModel are not changes of the request, so the fake reads the snapshots again.
 			var calls atomic.Int64
-			srv.AI = func(_ context.Context, req AIRequest) (AIResponse, error) {
-				calls.Add(1)
-				if want := cmp.Or(tt.wantInput, modelInput); req.Input != want {
-					t.Errorf("input of the model = %s, want %s", req.Input, want)
+			if !tt.nilAI {
+				srv.AI = func(_ context.Context, req AIRequest) (AIResponse, error) {
+					calls.Add(1)
+					if want := cmp.Or(tt.wantInput, modelInput); req.Input != want {
+						t.Errorf("input of the model = %s, want %s", req.Input, want)
+					}
+					if _, err := pool.Exec(ctx, tt.duringModel); err != nil {
+						t.Fatal(err)
+					}
+					before = progressRows(t, pool)
+					wantReviews = reviewRows(t, pool)
+					return tt.model, tt.modelErr
 				}
-				if _, err := pool.Exec(ctx, tt.duringModel); err != nil {
-					t.Fatal(err)
-				}
-				before = progressRows(t, pool)
-				wantReviews = reviewRows(t, pool)
-				return tt.model, tt.modelErr
 			}
 
 			start := time.Now()
-			resp, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", tt.sub, tt.body, map[string]string{"groupId": rodzina}))
+			resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", tt.sub, tt.body)
 			end := time.Now()
-			if err != nil {
-				t.Fatalf("Handle returned error %v", err)
-			}
 			if resp.StatusCode != tt.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", resp.StatusCode, tt.wantStatus, resp.Body)
 			}
@@ -561,12 +562,11 @@ func TestCreateReviewAtTheSameInstant(t *testing.T) {
 			}
 			key := progressKey{subOla, cardK1.Id}
 			before := progressRows(t, pool)
-			send := func(attemptID, answer string) <-chan events.APIGatewayV2HTTPResponse {
-				req := groupRequest("POST /v1/groups/{groupId}/reviews", subOla, reviewBody(attemptID, cardK1.Id, tt.progressVersion, RuPl, answer), map[string]string{"groupId": rodzina})
-				out := make(chan events.APIGatewayV2HTTPResponse, 1)
+			send := func(attemptID, answer string) <-chan testResponse {
+				body := reviewBody(attemptID, cardK1.Id, tt.progressVersion, RuPl, answer)
+				out := make(chan testResponse, 1)
 				go func() {
-					resp, _ := srv.Handle(ctx, req)
-					out <- resp
+					out <- callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, body)
 				}()
 				return out
 			}
@@ -635,10 +635,7 @@ func TestCreateReviewTimestampAfterAI(t *testing.T) {
 		return modelAnswer("correct", "Dobrze."), nil
 	}
 
-	resp, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subOla, reviewBody(attemptA1, cardK1.Id, 0, RuPl, "chata"), map[string]string{"groupId": rodzina}))
-	if err != nil {
-		t.Fatalf("Handle returned error %v", err)
-	}
+	resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, reviewBody(attemptA1, cardK1.Id, 0, RuPl, "chata"))
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("status = %d, want 201 (body %s)", resp.StatusCode, resp.Body)
 	}

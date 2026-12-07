@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json/v2"
+	"net/http"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/aws/aws-lambda-go/events"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -20,25 +20,17 @@ func raceFixture(t *testing.T) (pool *pgxpool.Pool, srv *Server, rodzina, praca 
 	t.Helper()
 	pool, srv, rodzina, praca = groupFixture(t)
 	if _, err := pool.Exec(context.Background(),
-		"INSERT INTO users (id, email, display_name, group_id) VALUES ($1, $2, $3, $4)",
+		"INSERT INTO users (id, email, password_hash, display_name, group_id) VALUES ($1, $2, 'test-hash', $3, $4)",
 		subMarek, "marek@example.com", "Marek", rodzina); err != nil {
 		t.Fatal(err)
 	}
+	insertTestSession(t, pool, subMarek)
 	return pool, srv, rodzina, praca
-}
-
-func raceRequest(routeKey, sub, body string, params map[string]string, rawQuery string) events.APIGatewayV2HTTPRequest {
-	req := groupRequest(routeKey, sub, body, params)
-	req.RawQueryString = rawQuery
-	return req
 }
 
 func startRaceOK(t *testing.T, srv *Server, sub, groupID, body string) Race {
 	t.Helper()
-	resp, err := srv.Handle(context.Background(), groupRequest("POST /v1/groups/{groupId}/races", sub, body, map[string]string{"groupId": groupID}))
-	if err != nil {
-		t.Fatalf("startRace error: %v", err)
-	}
+	resp := callHandler(srv, http.MethodPost, "/v1/groups/"+groupID+"/races", sub, body)
 	if resp.StatusCode != 201 {
 		t.Fatalf("startRace status = %d, want 201: %s", resp.StatusCode, resp.Body)
 	}
@@ -186,10 +178,7 @@ func TestStartRace(t *testing.T) {
 			if tt.group == "praca" {
 				groupID = praca
 			}
-			resp, err := srv.Handle(context.Background(), groupRequest("POST /v1/groups/{groupId}/races", tt.sub, tt.body, map[string]string{"groupId": groupID}))
-			if err != nil {
-				t.Fatalf("Handle error: %v", err)
-			}
+			resp := callHandler(srv, http.MethodPost, "/v1/groups/"+groupID+"/races", tt.sub, tt.body)
 			if resp.StatusCode != tt.wantStatus {
 				t.Fatalf("status = %d, want %d: %s", resp.StatusCode, tt.wantStatus, resp.Body)
 			}
@@ -248,20 +237,11 @@ func TestStartRaceConcurrent(t *testing.T) {
 	subs := []string{subOla, subAdam}
 	start := make(chan struct{})
 	for i, sub := range subs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
-			resp, err := srv.Handle(context.Background(), groupRequest(
-				"POST /v1/groups/{groupId}/races", sub, `{"direction":"ru-pl","target":10}`,
-				map[string]string{"groupId": rodzina},
-			))
-			if err != nil {
-				t.Errorf("Handle(%s) error: %v", sub, err)
-				return
-			}
+			resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/races", sub, `{"direction":"ru-pl","target":10}`)
 			statuses[i] = resp.StatusCode
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()
@@ -303,9 +283,8 @@ func TestGetCurrentRace(t *testing.T) {
 			sub:  subOla,
 			setup: func(t *testing.T, srv *Server, rodzina string) string {
 				r := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
-				resp, err := srv.Handle(context.Background(), groupRequest("DELETE /v1/groups/{groupId}/races/{raceId}", subOla, "", map[string]string{"groupId": rodzina, "raceId": r.Id}))
-				if err != nil || resp.StatusCode != 204 {
-					t.Fatalf("cancel failed: %v %d %s", err, resp.StatusCode, resp.Body)
+				if resp := callHandler(srv, http.MethodDelete, "/v1/groups/"+rodzina+"/races/"+r.Id, subOla, ""); resp.StatusCode != 204 {
+					t.Fatalf("cancel failed: %d %s", resp.StatusCode, resp.Body)
 				}
 				return ""
 			},
@@ -325,10 +304,7 @@ func TestGetCurrentRace(t *testing.T) {
 			if tt.setup != nil {
 				wantID = tt.setup(t, srv, rodzina)
 			}
-			resp, err := srv.Handle(context.Background(), groupRequest("GET /v1/groups/{groupId}/races/current", tt.sub, "", map[string]string{"groupId": rodzina}))
-			if err != nil {
-				t.Fatalf("Handle error: %v", err)
-			}
+			resp := callHandler(srv, http.MethodGet, "/v1/groups/"+rodzina+"/races/current", tt.sub, "")
 			if resp.StatusCode != tt.wantStatus {
 				t.Fatalf("status = %d, want %d: %s", resp.StatusCode, tt.wantStatus, resp.Body)
 			}
@@ -375,9 +351,8 @@ func TestJoinRace(t *testing.T) {
 			sub:  subMarek,
 			setup: func(t *testing.T, _ *pgxpool.Pool, srv *Server, rodzina, _ string) string {
 				r := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
-				resp, err := srv.Handle(context.Background(), groupRequest("POST /v1/groups/{groupId}/races/{raceId}/participants", subAdam, "", map[string]string{"groupId": rodzina, "raceId": r.Id}))
-				if err != nil || resp.StatusCode != 201 {
-					t.Fatalf("adam join failed: %v %d %s", err, resp.StatusCode, resp.Body)
+				if resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/races/"+r.Id+"/participants", subAdam, ""); resp.StatusCode != 201 {
+					t.Fatalf("adam join failed: %d %s", resp.StatusCode, resp.Body)
 				}
 				return r.Id
 			},
@@ -402,9 +377,8 @@ func TestJoinRace(t *testing.T) {
 			sub:  subAdam,
 			setup: func(t *testing.T, _ *pgxpool.Pool, srv *Server, rodzina, _ string) string {
 				r := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
-				resp, err := srv.Handle(context.Background(), groupRequest("POST /v1/groups/{groupId}/races/{raceId}/participants", subAdam, "", map[string]string{"groupId": rodzina, "raceId": r.Id}))
-				if err != nil || resp.StatusCode != 201 {
-					t.Fatalf("adam join failed: %v %d %s", err, resp.StatusCode, resp.Body)
+				if resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/races/"+r.Id+"/participants", subAdam, ""); resp.StatusCode != 201 {
+					t.Fatalf("adam join failed: %d %s", resp.StatusCode, resp.Body)
 				}
 				return r.Id
 			},
@@ -418,9 +392,8 @@ func TestJoinRace(t *testing.T) {
 			sub:  subAdam,
 			setup: func(t *testing.T, _ *pgxpool.Pool, srv *Server, rodzina, _ string) string {
 				r := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
-				resp, err := srv.Handle(context.Background(), groupRequest("DELETE /v1/groups/{groupId}/races/{raceId}", subOla, "", map[string]string{"groupId": rodzina, "raceId": r.Id}))
-				if err != nil || resp.StatusCode != 204 {
-					t.Fatalf("cancel failed: %v %d %s", err, resp.StatusCode, resp.Body)
+				if resp := callHandler(srv, http.MethodDelete, "/v1/groups/"+rodzina+"/races/"+r.Id, subOla, ""); resp.StatusCode != 204 {
+					t.Fatalf("cancel failed: %d %s", resp.StatusCode, resp.Body)
 				}
 				return r.Id
 			},
@@ -484,10 +457,7 @@ func TestJoinRace(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			pool, srv, rodzina, praca := raceFixture(t)
 			raceID := tt.setup(t, pool, srv, rodzina, praca)
-			resp, err := srv.Handle(context.Background(), groupRequest("POST /v1/groups/{groupId}/races/{raceId}/participants", tt.sub, "", map[string]string{"groupId": rodzina, "raceId": raceID}))
-			if err != nil {
-				t.Fatalf("Handle error: %v", err)
-			}
+			resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/races/"+raceID+"/participants", tt.sub, "")
 			if resp.StatusCode != tt.wantStatus {
 				t.Fatalf("status = %d, want %d: %s", resp.StatusCode, tt.wantStatus, resp.Body)
 			}
@@ -535,9 +505,8 @@ func TestCancelRace(t *testing.T) {
 			sub:  subAdam,
 			setup: func(t *testing.T, _ *pgxpool.Pool, srv *Server, rodzina, _ string) string {
 				r := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
-				resp, err := srv.Handle(context.Background(), groupRequest("POST /v1/groups/{groupId}/races/{raceId}/participants", subAdam, "", map[string]string{"groupId": rodzina, "raceId": r.Id}))
-				if err != nil || resp.StatusCode != 201 {
-					t.Fatalf("join failed: %v %d %s", err, resp.StatusCode, resp.Body)
+				if resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/races/"+r.Id+"/participants", subAdam, ""); resp.StatusCode != 201 {
+					t.Fatalf("join failed: %d %s", resp.StatusCode, resp.Body)
 				}
 				return r.Id
 			},
@@ -557,9 +526,8 @@ func TestCancelRace(t *testing.T) {
 			sub:  subAdam,
 			setup: func(t *testing.T, _ *pgxpool.Pool, srv *Server, rodzina, _ string) string {
 				r := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
-				resp, err := srv.Handle(context.Background(), groupRequest("DELETE /v1/groups/{groupId}/races/{raceId}", subOla, "", map[string]string{"groupId": rodzina, "raceId": r.Id}))
-				if err != nil || resp.StatusCode != 204 {
-					t.Fatalf("cancel failed: %v %d %s", err, resp.StatusCode, resp.Body)
+				if resp := callHandler(srv, http.MethodDelete, "/v1/groups/"+rodzina+"/races/"+r.Id, subOla, ""); resp.StatusCode != 204 {
+					t.Fatalf("cancel failed: %d %s", resp.StatusCode, resp.Body)
 				}
 				return r.Id
 			},
@@ -571,9 +539,8 @@ func TestCancelRace(t *testing.T) {
 			sub:  subOla,
 			setup: func(t *testing.T, _ *pgxpool.Pool, srv *Server, rodzina, _ string) string {
 				r := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
-				resp, err := srv.Handle(context.Background(), groupRequest("DELETE /v1/groups/{groupId}/races/{raceId}", subOla, "", map[string]string{"groupId": rodzina, "raceId": r.Id}))
-				if err != nil || resp.StatusCode != 204 {
-					t.Fatalf("cancel failed: %v %d %s", err, resp.StatusCode, resp.Body)
+				if resp := callHandler(srv, http.MethodDelete, "/v1/groups/"+rodzina+"/races/"+r.Id, subOla, ""); resp.StatusCode != 204 {
+					t.Fatalf("cancel failed: %d %s", resp.StatusCode, resp.Body)
 				}
 				return r.Id
 			},
@@ -637,10 +604,7 @@ func TestCancelRace(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			pool, srv, rodzina, praca := raceFixture(t)
 			raceID := tt.setup(t, pool, srv, rodzina, praca)
-			resp, err := srv.Handle(context.Background(), groupRequest("DELETE /v1/groups/{groupId}/races/{raceId}", tt.sub, "", map[string]string{"groupId": rodzina, "raceId": raceID}))
-			if err != nil {
-				t.Fatalf("Handle error: %v", err)
-			}
+			resp := callHandler(srv, http.MethodDelete, "/v1/groups/"+rodzina+"/races/"+raceID, tt.sub, "")
 			if resp.StatusCode != tt.wantStatus {
 				t.Fatalf("status = %d, want %d: %s", resp.StatusCode, tt.wantStatus, resp.Body)
 			}
@@ -661,10 +625,7 @@ func TestCancelRace(t *testing.T) {
 func TestListRaces(t *testing.T) {
 	t.Run("empty list returns empty JSON array", func(t *testing.T) {
 		_, srv, rodzina, _ := raceFixture(t)
-		resp, err := srv.Handle(context.Background(), raceRequest("GET /v1/groups/{groupId}/races", subOla, "", map[string]string{"groupId": rodzina}, ""))
-		if err != nil {
-			t.Fatalf("Handle error: %v", err)
-		}
+		resp := callHandler(srv, http.MethodGet, "/v1/groups/"+rodzina+"/races", subOla, "")
 		if resp.StatusCode != 200 {
 			t.Fatalf("status = %d, want 200: %s", resp.StatusCode, resp.Body)
 		}
@@ -695,10 +656,11 @@ func TestListRaces(t *testing.T) {
 		_, srv, rodzina, _ := raceFixture(t)
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
-				resp, err := srv.Handle(context.Background(), raceRequest("GET /v1/groups/{groupId}/races", tt.sub, "", map[string]string{"groupId": rodzina}, tt.rawQuery))
-				if err != nil {
-					t.Fatalf("Handle error: %v", err)
+				path := "/v1/groups/" + rodzina + "/races"
+				if tt.rawQuery != "" {
+					path += "?" + tt.rawQuery
 				}
+				resp := callHandler(srv, http.MethodGet, path, tt.sub, "")
 				if resp.StatusCode != tt.wantStatus {
 					t.Fatalf("status = %d, want %d: %s", resp.StatusCode, tt.wantStatus, resp.Body)
 				}
@@ -724,8 +686,6 @@ func TestListRaces(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		ola := subOla
-		adam := subAdam
 		idOld := "00000000-0000-0000-0000-000000000010"
 		idTieLow := "00000000-0000-0000-0000-000000000020"
 		idTieHigh := "00000000-0000-0000-0000-000000000021"
@@ -733,9 +693,9 @@ func TestListRaces(t *testing.T) {
 		idOther := "00000000-0000-0000-0000-000000000040"
 
 		insertPast(rodzina, idOld, "cancelled", nil, nil, t1)
-		insertPast(rodzina, idTieLow, "finished", &ola, &ola, t2)
-		insertPast(rodzina, idTieHigh, "finished", &adam, &adam, t2)
-		insertPast(rodzina, idNewest, "finished", &ola, &adam, t3)
+		insertPast(rodzina, idTieLow, "finished", new(subOla), new(subOla), t2)
+		insertPast(rodzina, idTieHigh, "finished", new(subAdam), new(subAdam), t2)
+		insertPast(rodzina, idNewest, "finished", new(subOla), new(subAdam), t3)
 		insertPast(praca, idOther, "finished", nil, nil, t3)
 		// Also create an open race in rodzina: must be excluded from past races.
 		startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
@@ -752,15 +712,12 @@ func TestListRaces(t *testing.T) {
 		var gotIDs []string
 		var all []Race
 		after := ""
-		for page := 0; page < 5; page++ {
+		for page := range 5 {
 			q := "limit=2"
 			if after != "" {
 				q += "&after=" + after
 			}
-			resp, err := srv.Handle(ctx, raceRequest("GET /v1/groups/{groupId}/races", subOla, "", map[string]string{"groupId": rodzina}, q))
-			if err != nil {
-				t.Fatalf("page %d error: %v", page, err)
-			}
+			resp := callHandler(srv, http.MethodGet, "/v1/groups/"+rodzina+"/races?"+q, subOla, "")
 			if resp.StatusCode != 200 {
 				t.Fatalf("page %d status = %d: %s", page, resp.StatusCode, resp.Body)
 			}
@@ -806,12 +763,11 @@ func TestListRaces(t *testing.T) {
 
 func TestJoinRacePreservesStartedAt(t *testing.T) {
 	_, srv, rodzina, _ := raceFixture(t)
-	ctx := context.Background()
 	r := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
 
-	resp2, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/races/{raceId}/participants", subAdam, "", map[string]string{"groupId": rodzina, "raceId": r.Id}))
-	if err != nil || resp2.StatusCode != 201 {
-		t.Fatalf("second join failed: %v %d %s", err, resp2.StatusCode, resp2.Body)
+	resp2 := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/races/"+r.Id+"/participants", subAdam, "")
+	if resp2.StatusCode != 201 {
+		t.Fatalf("second join failed: %d %s", resp2.StatusCode, resp2.Body)
 	}
 	var after2 Race
 	if err := json.Unmarshal([]byte(resp2.Body), &after2); err != nil {
@@ -823,9 +779,9 @@ func TestJoinRacePreservesStartedAt(t *testing.T) {
 
 	time.Sleep(5 * time.Millisecond)
 
-	resp3, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/races/{raceId}/participants", subMarek, "", map[string]string{"groupId": rodzina, "raceId": r.Id}))
-	if err != nil || resp3.StatusCode != 201 {
-		t.Fatalf("third join failed: %v %d %s", err, resp3.StatusCode, resp3.Body)
+	resp3 := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/races/"+r.Id+"/participants", subMarek, "")
+	if resp3.StatusCode != 201 {
+		t.Fatalf("third join failed: %d %s", resp3.StatusCode, resp3.Body)
 	}
 	var after3 Race
 	if err := json.Unmarshal([]byte(resp3.Body), &after3); err != nil {
@@ -845,27 +801,14 @@ func TestJoinAndCancelRaceConcurrent(t *testing.T) {
 	var joinStatus, cancelStatus int
 	start := make(chan struct{})
 
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		<-start
-		resp, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/races/{raceId}/participants", subAdam, "", map[string]string{"groupId": rodzina, "raceId": r.Id}))
-		if err != nil {
-			t.Errorf("join error: %v", err)
-			return
-		}
-		joinStatus = resp.StatusCode
-	}()
-	go func() {
-		defer wg.Done()
+		joinStatus = callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/races/"+r.Id+"/participants", subAdam, "").StatusCode
+	})
+	wg.Go(func() {
 		<-start
-		resp, err := srv.Handle(ctx, groupRequest("DELETE /v1/groups/{groupId}/races/{raceId}", subOla, "", map[string]string{"groupId": rodzina, "raceId": r.Id}))
-		if err != nil {
-			t.Errorf("cancel error: %v", err)
-			return
-		}
-		cancelStatus = resp.StatusCode
-	}()
+		cancelStatus = callHandler(srv, http.MethodDelete, "/v1/groups/"+rodzina+"/races/"+r.Id, subOla, "").StatusCode
+	})
 	close(start)
 	wg.Wait()
 

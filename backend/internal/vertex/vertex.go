@@ -8,52 +8,22 @@ import (
 	"os"
 	"strings"
 
-	"cloud.google.com/go/auth"
-	"cloud.google.com/go/auth/credentials/externalaccount"
 	"google.golang.org/genai"
 
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/api"
 )
 
-// NewClient builds a Vertex AI client from VERTEX_* environment variables and returns the client and location.
-// With VERTEX_WIF_PROVIDER and VERTEX_SERVICE_ACCOUNT it exchanges the AWS Lambda IAM role through Google Cloud
-// Workload Identity Federation. Without those two variables it uses Application Default Credentials for local runs.
-// https://pkg.go.dev/cloud.google.com/go/auth/credentials/externalaccount
+// NewClient builds a Vertex AI client from VERTEX_PROJECT and VERTEX_LOCATION using Application Default Credentials.
 func NewClient(ctx context.Context) (*genai.Client, string, error) {
 	project := os.Getenv("VERTEX_PROJECT")
 	if project == "" {
 		return nil, "", errors.New("VERTEX_PROJECT is required")
 	}
 	location := cmp.Or(os.Getenv("VERTEX_LOCATION"), "eu")
-	provider := os.Getenv("VERTEX_WIF_PROVIDER")
-	serviceAccount := os.Getenv("VERTEX_SERVICE_ACCOUNT")
-	var creds *auth.Credentials
-	if provider != "" || serviceAccount != "" {
-		if provider == "" || serviceAccount == "" {
-			return nil, "", errors.New("VERTEX_WIF_PROVIDER and VERTEX_SERVICE_ACCOUNT must both be set")
-		}
-		var err error
-		creds, err = externalaccount.NewCredentials(&externalaccount.Options{
-			Audience:                       "//iam.googleapis.com/" + provider,
-			SubjectTokenType:               "urn:ietf:params:aws:token-type:aws4_request",
-			TokenURL:                       "https://sts.googleapis.com/v1/token",
-			ServiceAccountImpersonationURL: "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/" + serviceAccount + ":generateAccessToken",
-			QuotaProjectID:                 project,
-			CredentialSource: &externalaccount.CredentialSource{
-				EnvironmentID:               "aws1",
-				RegionalCredVerificationURL: "https://sts.{region}.amazonaws.com?Action=GetCallerIdentity&Version=2011-06-15",
-			},
-			Scopes: []string{"https://www.googleapis.com/auth/cloud-platform"},
-		})
-		if err != nil {
-			return nil, "", err
-		}
-	}
 	client, err := genai.NewClient(ctx, &genai.ClientConfig{
-		Backend:     genai.BackendVertexAI,
-		Project:     project,
-		Location:    location,
-		Credentials: creds,
+		Backend:  genai.BackendVertexAI,
+		Project:  project,
+		Location: location,
 	})
 	if err != nil {
 		return nil, "", err

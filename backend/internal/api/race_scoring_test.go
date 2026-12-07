@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -39,12 +40,9 @@ func insertGrammarCard(t *testing.T, pool *pgxpool.Pool, groupID string) string 
 
 func joinRaceOK(t *testing.T, srv *Server, sub, groupID, raceID string) Race {
 	t.Helper()
-	resp, err := srv.Handle(context.Background(), groupRequest(
-		"POST /v1/groups/{groupId}/races/{raceId}/participants", sub, "",
-		map[string]string{"groupId": groupID, "raceId": raceID},
-	))
-	if err != nil || (resp.StatusCode != 200 && resp.StatusCode != 201) {
-		t.Fatalf("joinRace failed: %v %d %s", err, resp.StatusCode, resp.Body)
+	resp := callHandler(srv, http.MethodPost, "/v1/groups/"+groupID+"/races/"+raceID+"/participants", sub, "")
+	if resp.StatusCode != 200 && resp.StatusCode != 201 {
+		t.Fatalf("joinRace failed: %d %s", resp.StatusCode, resp.Body)
 	}
 	var race Race
 	if err := json.Unmarshal([]byte(resp.Body), &race); err != nil {
@@ -130,9 +128,8 @@ func TestGetRaceStudyQueue(t *testing.T) {
 				sub:  subOla,
 				setup: func(t *testing.T, _ *pgxpool.Pool, srv *Server, rodzina, _ string) string {
 					r := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
-					resp, err := srv.Handle(context.Background(), groupRequest("DELETE /v1/groups/{groupId}/races/{raceId}", subOla, "", map[string]string{"groupId": rodzina, "raceId": r.Id}))
-					if err != nil || resp.StatusCode != 204 {
-						t.Fatalf("cancel failed: %v %d", err, resp.StatusCode)
+					if resp := callHandler(srv, http.MethodDelete, "/v1/groups/"+rodzina+"/races/"+r.Id, subOla, ""); resp.StatusCode != 204 {
+						t.Fatalf("cancel failed: %d", resp.StatusCode)
 					}
 					return r.Id
 				},
@@ -160,13 +157,7 @@ func TestGetRaceStudyQueue(t *testing.T) {
 			t.Run(tt.name, func(t *testing.T) {
 				pool, srv, rodzina, praca := raceFixture(t)
 				raceID := tt.setup(t, pool, srv, rodzina, praca)
-				resp, err := srv.Handle(context.Background(), groupRequest(
-					"GET /v1/groups/{groupId}/races/{raceId}/study", tt.sub, "",
-					map[string]string{"groupId": rodzina, "raceId": raceID},
-				))
-				if err != nil {
-					t.Fatalf("Handle error: %v", err)
-				}
+				resp := callHandler(srv, http.MethodGet, "/v1/groups/"+rodzina+"/races/"+raceID+"/study", tt.sub, "")
 				if resp.StatusCode != tt.wantStatus {
 					t.Fatalf("status = %d, want %d: %s", resp.StatusCode, tt.wantStatus, resp.Body)
 				}
@@ -230,12 +221,9 @@ func TestGetRaceStudyQueue(t *testing.T) {
 
 		readQueue := func() RaceStudyQueue {
 			t.Helper()
-			resp, err := srv.Handle(ctx, groupRequest(
-				"GET /v1/groups/{groupId}/races/{raceId}/study", subOla, "",
-				map[string]string{"groupId": rodzina, "raceId": race.Id},
-			))
-			if err != nil || resp.StatusCode != 200 {
-				t.Fatalf("getRaceStudyQueue failed: %v %d %s", err, resp.StatusCode, resp.Body)
+			resp := callHandler(srv, http.MethodGet, "/v1/groups/"+rodzina+"/races/"+race.Id+"/study", subOla, "")
+			if resp.StatusCode != 200 {
+				t.Fatalf("getRaceStudyQueue failed: %d %s", resp.StatusCode, resp.Body)
 			}
 			var q RaceStudyQueue
 			if err := json.Unmarshal([]byte(resp.Body), &q); err != nil {
@@ -266,9 +254,8 @@ func TestGetRaceStudyQueue(t *testing.T) {
 		// cKnownNotDue is the 11th card (lowest weight 1/6), so after answering cMostMissed in this race,
 		// cMostMissed rotates behind all unseen cards and cKnownNotDue enters the top 10.
 		body := fmt.Sprintf(`{"attemptId":"00000000-0000-0000-0000-000000000101","cardId":%q,"progressVersion":1,"direction":"pl-ru","answer":"трудное","raceId":%q}`, cMostMissed, race.Id)
-		resp, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subOla, body, map[string]string{"groupId": rodzina}))
-		if err != nil || resp.StatusCode != 201 {
-			t.Fatalf("review failed: %v %d %s", err, resp.StatusCode, resp.Body)
+		if resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, body); resp.StatusCode != 201 {
+			t.Fatalf("review failed: %d %s", resp.StatusCode, resp.Body)
 		}
 
 		q2 := readQueue()
@@ -552,8 +539,7 @@ func TestRaceReviewScoring(t *testing.T) {
 				if tt.endStatus != "" {
 					var winner *string
 					if tt.endStatus == "finished" {
-						w := subAdam
-						winner = &w
+						winner = new(subAdam)
 					}
 					if _, err := pool.Exec(ctx,
 						"UPDATE races SET status = $2, winner_id = $3, finished_at = now(), version = version + 1 WHERE id = $1",
@@ -565,10 +551,7 @@ func TestRaceReviewScoring(t *testing.T) {
 
 			body := fmt.Sprintf(`{"attemptId":"00000000-0000-0000-0000-000000000201","cardId":%q,"progressVersion":0,"direction":%q,"answer":%q,"raceId":%q}`,
 				cardID, tt.direction, tt.answer, raceID)
-			resp, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", tt.sub, body, map[string]string{"groupId": rodzina}))
-			if err != nil {
-				t.Fatalf("Handle error: %v", err)
-			}
+			resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", tt.sub, body)
 			if aiCalls != tt.wantAICalls {
 				t.Errorf("aiCalls = %d, want %d", aiCalls, tt.wantAICalls)
 			}
@@ -639,15 +622,14 @@ func TestRaceReviewIdempotency(t *testing.T) {
 
 		attempt := "00000000-0000-0000-0000-000000000301"
 		body := fmt.Sprintf(`{"attemptId":%q,"cardId":%q,"progressVersion":0,"direction":"ru-pl","answer":"kot","raceId":%q}`, attempt, cardID, race.Id)
-		resp1, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subOla, body, map[string]string{"groupId": rodzina}))
-		if err != nil || resp1.StatusCode != 201 {
-			t.Fatalf("first review failed: %v %d %s", err, resp1.StatusCode, resp1.Body)
+		if resp1 := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, body); resp1.StatusCode != 201 {
+			t.Fatalf("first review failed: %d %s", resp1.StatusCode, resp1.Body)
 		}
 
 		// Replay exact same request -> 200 with stored RaceScore, no double score.
-		resp2, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subOla, body, map[string]string{"groupId": rodzina}))
-		if err != nil || resp2.StatusCode != 200 {
-			t.Fatalf("replay failed: %v %d %s", err, resp2.StatusCode, resp2.Body)
+		resp2 := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, body)
+		if resp2.StatusCode != 200 {
+			t.Fatalf("replay failed: %d %s", resp2.StatusCode, resp2.Body)
 		}
 		var rev Review
 		if err := json.Unmarshal([]byte(resp2.Body), &rev); err != nil {
@@ -666,22 +648,19 @@ func TestRaceReviewIdempotency(t *testing.T) {
 
 		// Replay with omitted raceId -> 409.
 		noRaceBody := fmt.Sprintf(`{"attemptId":%q,"cardId":%q,"progressVersion":0,"direction":"ru-pl","answer":"kot"}`, attempt, cardID)
-		resp3, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subOla, noRaceBody, map[string]string{"groupId": rodzina}))
-		if err != nil || resp3.StatusCode != 409 {
+		if resp3 := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, noRaceBody); resp3.StatusCode != 409 {
 			t.Fatalf("omitted raceId replay = %d, want 409: %s", resp3.StatusCode, resp3.Body)
 		}
 
 		// Replay with a different raceId -> 409.
 		otherRaceBody := fmt.Sprintf(`{"attemptId":%q,"cardId":%q,"progressVersion":0,"direction":"ru-pl","answer":"kot","raceId":"00000000-0000-0000-0000-000000000999"}`, attempt, cardID)
-		resp4, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subOla, otherRaceBody, map[string]string{"groupId": rodzina}))
-		if err != nil || resp4.StatusCode != 409 {
+		if resp4 := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, otherRaceBody); resp4.StatusCode != 409 {
 			t.Fatalf("other raceId replay = %d, want 409: %s", resp4.StatusCode, resp4.Body)
 		}
 	})
 
 	t.Run("uppercase raceId normalizes to canonical UUID on create and replay", func(t *testing.T) {
 		pool, srv, rodzina, _ := raceFixture(t)
-		ctx := context.Background()
 		cardID := insertTranslationCard(t, pool, rodzina, "kot", "кот", false, time.Now())
 		race := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
 		joinRaceOK(t, srv, subAdam, rodzina, race.Id)
@@ -689,9 +668,9 @@ func TestRaceReviewIdempotency(t *testing.T) {
 		attempt := "00000000-0000-0000-0000-000000000303"
 		upperRaceID := strings.ToUpper(race.Id)
 		body := fmt.Sprintf(`{"attemptId":%q,"cardId":%q,"progressVersion":0,"direction":"ru-pl","answer":"kot","raceId":%q}`, attempt, cardID, upperRaceID)
-		resp1, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subOla, body, map[string]string{"groupId": rodzina}))
-		if err != nil || resp1.StatusCode != 201 {
-			t.Fatalf("create with uppercase raceId failed: %v %d %s", err, resp1.StatusCode, resp1.Body)
+		resp1 := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, body)
+		if resp1.StatusCode != 201 {
+			t.Fatalf("create with uppercase raceId failed: %d %s", resp1.StatusCode, resp1.Body)
 		}
 		var rev1 Review
 		if err := json.Unmarshal([]byte(resp1.Body), &rev1); err != nil {
@@ -701,9 +680,9 @@ func TestRaceReviewIdempotency(t *testing.T) {
 			t.Errorf("create raceId = %+v, want %q", rev1.Race, race.Id)
 		}
 
-		resp2, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subOla, body, map[string]string{"groupId": rodzina}))
-		if err != nil || resp2.StatusCode != 200 {
-			t.Fatalf("replay with uppercase raceId failed: %v %d %s", err, resp2.StatusCode, resp2.Body)
+		resp2 := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, body)
+		if resp2.StatusCode != 200 {
+			t.Fatalf("replay with uppercase raceId failed: %d %s", resp2.StatusCode, resp2.Body)
 		}
 		var rev2 Review
 		if err := json.Unmarshal([]byte(resp2.Body), &rev2); err != nil {
@@ -722,15 +701,14 @@ func TestRaceReviewIdempotency(t *testing.T) {
 
 		attempt := "00000000-0000-0000-0000-000000000302"
 		body := fmt.Sprintf(`{"attemptId":%q,"cardId":%q,"progressVersion":0,"direction":"ru-pl","answer":"kot","raceId":%q}`, attempt, cardID, race.Id)
-		resp1, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subOla, body, map[string]string{"groupId": rodzina}))
-		if err != nil || resp1.StatusCode != 201 {
-			t.Fatalf("waiting review failed: %v %d %s", err, resp1.StatusCode, resp1.Body)
+		if resp1 := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, body); resp1.StatusCode != 201 {
+			t.Fatalf("waiting review failed: %d %s", resp1.StatusCode, resp1.Body)
 		}
 		joinRaceOK(t, srv, subAdam, rodzina, race.Id)
 
-		resp2, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subOla, body, map[string]string{"groupId": rodzina}))
-		if err != nil || resp2.StatusCode != 200 {
-			t.Fatalf("waiting replay failed: %v %d %s", err, resp2.StatusCode, resp2.Body)
+		resp2 := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, body)
+		if resp2.StatusCode != 200 {
+			t.Fatalf("waiting replay failed: %d %s", resp2.StatusCode, resp2.Body)
 		}
 		var rev Review
 		if err := json.Unmarshal([]byte(resp2.Body), &rev); err != nil {
@@ -767,21 +745,15 @@ func TestRaceReviewConcurrent(t *testing.T) {
 		start := make(chan struct{})
 		var wg sync.WaitGroup
 		for i := range 2 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				<-start
 				body := fmt.Sprintf(`{"attemptId":%q,"cardId":%q,"progressVersion":0,"direction":"ru-pl","answer":"kot","raceId":%q}`, attempts[i], cardID, race.Id)
-				resp, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subs[i], body, map[string]string{"groupId": rodzina}))
-				if err != nil {
-					t.Errorf("Handle(%s) error: %v", subs[i], err)
-					return
-				}
+				resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subs[i], body)
 				statuses[i] = resp.StatusCode
 				if err := json.Unmarshal([]byte(resp.Body), &reviews[i]); err != nil {
 					t.Errorf("unmarshal(%s): %v", subs[i], err)
 				}
-			}()
+			})
 		}
 		close(start)
 		wg.Wait()
@@ -828,18 +800,12 @@ func TestRaceReviewConcurrent(t *testing.T) {
 		start := make(chan struct{})
 		var wg sync.WaitGroup
 		for i, c := range cards {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				<-start
 				body := fmt.Sprintf(`{"attemptId":%q,"cardId":%q,"progressVersion":0,"direction":"ru-pl","answer":%q,"raceId":%q}`, c.attempt, c.id, c.answer, race.Id)
-				resp, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subOla, body, map[string]string{"groupId": rodzina}))
-				if err != nil {
-					t.Errorf("Handle error: %v", err)
-					return
-				}
+				resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, body)
 				statuses[i] = resp.StatusCode
-			}()
+			})
 		}
 		close(start)
 		wg.Wait()

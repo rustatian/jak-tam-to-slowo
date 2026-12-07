@@ -6,14 +6,12 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/aws/aws-lambda-go/events"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -31,35 +29,42 @@ var (
 
 // createReview grades an answer of the signed-in learner to a card of the group in the path, and counts it in the
 // progress row of the learner for the card.
-func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	me, fail := s.member(ctx, req)
-	if fail != nil {
-		return *fail
+func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.member(w, r)
+	if !ok {
+		return
 	}
 	var body ReviewCreate
-	if err := json.Unmarshal([]byte(req.Body), &body); err != nil {
-		return jsonResponse(http.StatusBadRequest, Error{Message: "invalid JSON body"})
+	if !decodeJSON(w, r, &body) {
+		return
 	}
 	attempt, ok := parseUUID(body.AttemptId)
 	if !ok {
-		return jsonResponse(http.StatusBadRequest, Error{Message: "attemptId must be a UUID"})
+		writeJSON(w, http.StatusBadRequest, Error{Message: "attemptId must be a UUID"})
+		return
 	}
 	var raceID pgtype.UUID
 	if body.RaceId != nil {
 		raceID, ok = parseUUID(*body.RaceId)
 		if !ok {
-			return jsonResponse(http.StatusBadRequest, Error{Message: "raceId must be a UUID"})
+			writeJSON(w, http.StatusBadRequest, Error{Message: "raceId must be a UUID"})
+			return
 		}
 	}
 	cardID, cardValid := parseUUID(body.CardId)
 	switch {
 	case body.ProgressVersion < 0:
-		return jsonResponse(http.StatusBadRequest, Error{Message: "progressVersion must be 0 or more"})
+		writeJSON(w, http.StatusBadRequest, Error{Message: "progressVersion must be 0 or more"})
+		return
 	case !body.Direction.Valid():
-		return jsonResponse(http.StatusBadRequest, Error{Message: "direction must be ru-pl or pl-ru"})
+		writeJSON(w, http.StatusBadRequest, Error{Message: "direction must be ru-pl or pl-ru"})
+		return
 	case utf8.RuneCountInString(body.Answer) > 500:
-		return jsonResponse(http.StatusBadRequest, Error{Message: "answer must have at most 500 characters"})
+		writeJSON(w, http.StatusBadRequest, Error{Message: "answer must have at most 500 characters"})
+		return
 	}
+	ctx := r.Context()
+	groupID := r.PathValue("groupId")
 	var review Review
 	var status int
 	var model *aiGrade // the grade of the AI model, nil before the call
@@ -97,7 +102,7 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 			return false, err
 		}
 		card, err := scanCard(tx.QueryRow(ctx, "SELECT "+cardColumns+" FROM cards WHERE group_id = $1 AND id = $2",
-			req.PathParameters["groupId"], cardID))
+			groupID, cardID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, errCardNotFound
 		}
@@ -122,7 +127,7 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 		card, err := scanCard(tx.QueryRow(ctx, "SELECT "+cardColumns+", COALESCE(version, 0) "+
 			"FROM cards LEFT JOIN card_progress ON card_progress.card_id = cards.id AND card_progress.user_id = $3 "+
 			"WHERE group_id = $1 AND cards.id = $2 AND NOT archived",
-			req.PathParameters["groupId"], cardID, me.Id), &version)
+			groupID, cardID, me.Id), &version)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errCardNotFound
 		}
@@ -145,7 +150,7 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 			var raceDir Direction
 			err := tx.QueryRow(ctx,
 				"SELECT direction, status, started_at FROM races WHERE group_id = $1 AND id = $2",
-				req.PathParameters["groupId"], raceID).Scan(&raceDir, &raceStatus, &raceStartedAt)
+				groupID, raceID).Scan(&raceDir, &raceStatus, &raceStartedAt)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errRaceNotFound
 			}
@@ -230,7 +235,7 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 				"UPDATE races SET version = version + 1 "+
 					"WHERE group_id = $1 AND id = $2 AND status = 'open' AND started_at IS NOT NULL "+
 					"RETURNING version, target",
-				req.PathParameters["groupId"], raceID).Scan(&newVersion, &target)
+				groupID, raceID).Scan(&newVersion, &target)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
@@ -256,12 +261,11 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 				var winnerID *string
 				if newScore == target {
 					finalStatus = Finished
-					w := me.Id
-					winnerID = &w
+					winnerID = new(me.Id)
 					if _, err := tx.Exec(ctx,
 						"UPDATE races SET status = 'finished', winner_id = $3, finished_at = now() "+
 							"WHERE group_id = $1 AND id = $2",
-						req.PathParameters["groupId"], raceID, me.Id); err != nil {
+						groupID, raceID, me.Id); err != nil {
 						return err
 					}
 				}
@@ -287,35 +291,37 @@ func (s *Server) createReview(ctx context.Context, req events.APIGatewayV2HTTPRe
 	if errors.Is(err, errAskModel) {
 		g, ok := s.gradeWithAI(ctx, me.Id, asked, body.Direction, body.Answer)
 		if !ok {
-			return jsonResponse(http.StatusServiceUnavailable, Error{Message: "AI grading is not available"})
+			writeJSON(w, http.StatusServiceUnavailable, Error{Message: "AI grading is not available"})
+			return
 		}
 		model = &g
 		err = pgx.BeginFunc(ctx, s.DB, count)
 	}
 	switch {
 	case errors.Is(err, errCardNotFound):
-		return jsonResponse(http.StatusNotFound, Error{Message: "card not found"})
+		writeJSON(w, http.StatusNotFound, Error{Message: "card not found"})
 	case errors.Is(err, errRaceNotFound):
-		return jsonResponse(http.StatusNotFound, Error{Message: "race not found"})
+		writeJSON(w, http.StatusNotFound, Error{Message: "race not found"})
 	case errors.Is(err, errNotRaceParticipant):
-		return jsonResponse(http.StatusForbidden, Error{Message: "not a participant of this race"})
+		writeJSON(w, http.StatusForbidden, Error{Message: "not a participant of this race"})
 	case errors.Is(err, errRaceCardKind):
-		return jsonResponse(http.StatusBadRequest, Error{Message: "only translation cards count in a race"})
+		writeJSON(w, http.StatusBadRequest, Error{Message: "only translation cards count in a race"})
 	case errors.Is(err, errRaceDirection):
-		return jsonResponse(http.StatusBadRequest, Error{Message: "direction must match the race direction"})
+		writeJSON(w, http.StatusBadRequest, Error{Message: "direction must match the race direction"})
 	case errors.Is(err, errNotCurrent):
-		return jsonResponse(http.StatusConflict, Error{Message: "progressVersion is not current"})
+		writeJSON(w, http.StatusConflict, Error{Message: "progressVersion is not current"})
 	case errors.Is(err, errOtherCard):
-		return jsonResponse(http.StatusConflict, Error{Message: "attemptId is used for another card"})
+		writeJSON(w, http.StatusConflict, Error{Message: "attemptId is used for another card"})
 	case errors.Is(err, errOtherRace):
-		return jsonResponse(http.StatusConflict, Error{Message: "attemptId is used for another race"})
+		writeJSON(w, http.StatusConflict, Error{Message: "attemptId is used for another race"})
 	case err != nil:
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+	default:
+		if status == http.StatusCreated && review.Race != nil && review.Race.Status == Finished {
+			s.notifyRace(ctx, groupID, review.Race.RaceId, me.Id, me.DisplayName, "finished", 0)
+		}
+		writeJSON(w, status, review)
 	}
-	if status == http.StatusCreated && review.Race != nil && review.Race.Status == Finished {
-		s.notifyRace(ctx, req.PathParameters["groupId"], review.Race.RaceId, me.Id, me.DisplayName, "finished", 0)
-	}
-	return jsonResponse(status, review)
 }
 
 // grade grades an answer to the card for the direction of the prompt. Only the terms of the answer side count. A
@@ -402,6 +408,9 @@ func gradeOutcome(resp AIResponse, callErr error) (g aiGrade, cause string) {
 // grammar card gets the grammar prompt, the grammar schema and an input without the direction, because it always asks
 // for the Polish text of the gap. ok is false when the call failed or the answer broke a rule of gradeOutcome.
 func (s *Server) gradeWithAI(ctx context.Context, sub string, card Card, direction Direction, answer string) (g aiGrade, ok bool) {
+	if s.AI == nil {
+		return aiGrade{}, false
+	}
 	system, input := gradePrompt, any(nil)
 	if card.Kind == CardKindGrammar {
 		// The input has no slots and no topic, because they name the form of pl, and the grade must accept each
@@ -456,12 +465,6 @@ func (s *Server) gradeWithAI(ctx context.Context, sub string, card Card, directi
 	duration := time.Since(start)
 	cancel()
 	g, cause := gradeOutcome(resp, callErr)
-	// The line has no text of the card, of the answer or of the explanation.
-	level, args := slog.LevelInfo, []any{"sub", sub, "cause", cause, "model", resp.Model, "finishReason", resp.FinishReason,
-		"blockedReason", resp.BlockedReason, "duration", duration, "requestId", resp.RequestID, "location", resp.Location, "usage", resp.Usage}
-	if callErr != nil {
-		level, args = slog.LevelError, append(args, "error", callErr)
-	}
-	slog.Log(ctx, level, "review grade", args...)
+	logAICall(ctx, "review grade", sub, "", cause, resp, duration, callErr)
 	return g, cause == ""
 }

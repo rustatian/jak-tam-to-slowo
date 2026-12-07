@@ -2,12 +2,10 @@ package api
 
 import (
 	"cmp"
-	"context"
 	"net/http"
 	"slices"
 	"time"
 
-	"github.com/aws/aws-lambda-go/events"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -71,18 +69,19 @@ func studyQueue(rows []studyRow, now time.Time) StudyQueue {
 }
 
 // getStudyQueue answers the study queue of the signed-in learner in the group in the path.
-func (s *Server) getStudyQueue(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	me, fail := s.member(ctx, req)
-	if fail != nil {
-		return *fail
+func (s *Server) getStudyQueue(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.member(w, r)
+	if !ok {
+		return
 	}
 	// A new card has no progress row, so the join gives NULL in each progress column, and pgx refuses NULL for an int.
-	rows, err := s.DB.Query(ctx, "SELECT "+cardColumns+", created_at, COALESCE(correct, 0), COALESCE(incorrect, 0), last_correct_at, last_incorrect_at, COALESCE(version, 0) "+
+	rows, err := s.DB.Query(r.Context(), "SELECT "+cardColumns+", created_at, COALESCE(correct, 0), COALESCE(incorrect, 0), last_correct_at, last_incorrect_at, COALESCE(version, 0) "+
 		"FROM cards LEFT JOIN card_progress ON card_progress.card_id = cards.id AND card_progress.user_id = $2 "+
 		"WHERE group_id = $1 AND NOT archived",
-		req.PathParameters["groupId"], me.Id)
+		r.PathValue("groupId"), me.Id)
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (studyRow, error) {
 		var r studyRow
@@ -92,7 +91,8 @@ func (s *Server) getStudyQueue(ctx context.Context, req events.APIGatewayV2HTTPR
 		return r, err
 	})
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
-	return jsonResponse(http.StatusOK, studyQueue(list, time.Now()))
+	writeJSON(w, http.StatusOK, studyQueue(list, time.Now()))
 }

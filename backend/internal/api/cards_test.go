@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json/v2"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
@@ -268,10 +269,7 @@ func TestCreateCard(t *testing.T) {
 				groupID = rodzina
 			}
 
-			resp, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/cards", tt.sub, tt.body, map[string]string{"groupId": groupID}))
-			if err != nil {
-				t.Fatalf("Handle returned error %v", err)
-			}
+			resp := callHandler(srv, http.MethodPost, "/v1/groups/"+groupID+"/cards", tt.sub, tt.body)
 			if resp.StatusCode != tt.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", resp.StatusCode, tt.wantStatus, resp.Body)
 			}
@@ -370,10 +368,7 @@ func TestListCards(t *testing.T) {
 				}
 			}
 
-			resp, err := srv.Handle(ctx, groupRequest("GET /v1/groups/{groupId}/cards", tt.sub, "", map[string]string{"groupId": rodzina}))
-			if err != nil {
-				t.Fatalf("Handle returned error %v", err)
-			}
+			resp := callHandler(srv, http.MethodGet, "/v1/groups/"+rodzina+"/cards", tt.sub, "")
 			if resp.StatusCode != tt.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", resp.StatusCode, tt.wantStatus, resp.Body)
 			}
@@ -520,13 +515,12 @@ func TestSearchCards(t *testing.T) {
 			if _, err := pool.Exec(ctx, searchFixture+"; "+grammarFixture); err != nil {
 				t.Fatal(err)
 			}
-			req := groupRequest("GET /v1/groups/{groupId}/cards", tt.sub, "", map[string]string{"groupId": rodzina})
-			req.RawQueryString = tt.query
-
-			resp, err := srv.Handle(ctx, req)
-			if err != nil {
-				t.Fatalf("Handle returned error %v", err)
+			path := "/v1/groups/" + rodzina + "/cards"
+			if tt.query != "" {
+				path += "?" + tt.query
 			}
+
+			resp := callHandler(srv, http.MethodGet, path, tt.sub, "")
 			if resp.StatusCode != tt.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", resp.StatusCode, tt.wantStatus, resp.Body)
 			}
@@ -612,13 +606,12 @@ func TestListCardPages(t *testing.T) {
 			// The loop asks for at most one page more than wantPages: a next value on the last wanted page adds a page, so
 			// the row fails.
 			for i := range len(tt.wantPages) + 1 {
-				req := groupRequest("GET /v1/groups/{groupId}/cards", subOla, "", map[string]string{"groupId": rodzina})
-				req.RawQueryString = query
-
-				resp, err := srv.Handle(ctx, req)
-				if err != nil {
-					t.Fatalf("Handle returned error %v", err)
+				path := "/v1/groups/" + rodzina + "/cards"
+				if query != "" {
+					path += "?" + query
 				}
+
+				resp := callHandler(srv, http.MethodGet, path, subOla, "")
 				if resp.StatusCode != 200 {
 					t.Fatalf("page %d: status = %d, want 200 (body %s)", i+1, resp.StatusCode, resp.Body)
 				}
@@ -727,11 +720,7 @@ func TestPatchCard(t *testing.T) {
 				groupID = praca
 			}
 
-			resp, err := srv.Handle(ctx, groupRequest("PATCH /v1/groups/{groupId}/cards/{cardId}", tt.sub, tt.body,
-				map[string]string{"groupId": groupID, "cardId": tt.card}))
-			if err != nil {
-				t.Fatalf("Handle returned error %v", err)
-			}
+			resp := callHandler(srv, http.MethodPatch, "/v1/groups/"+groupID+"/cards/"+tt.card, tt.sub, tt.body)
 			if resp.StatusCode != tt.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", resp.StatusCode, tt.wantStatus, resp.Body)
 			}
@@ -792,11 +781,7 @@ func TestArchiveCard(t *testing.T) {
 				groupID = rodzina
 			}
 
-			resp, err := srv.Handle(ctx, groupRequest("DELETE /v1/groups/{groupId}/cards/{cardId}", tt.sub, "",
-				map[string]string{"groupId": groupID, "cardId": tt.card}))
-			if err != nil {
-				t.Fatalf("Handle returned error %v", err)
-			}
+			resp := callHandler(srv, http.MethodDelete, "/v1/groups/"+groupID+"/cards/"+tt.card, tt.sub, "")
 			if resp.StatusCode != tt.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", resp.StatusCode, tt.wantStatus, resp.Body)
 			}

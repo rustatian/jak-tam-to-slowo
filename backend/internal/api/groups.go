@@ -3,12 +3,10 @@ package api
 import (
 	"cmp"
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"slices"
 
-	"github.com/aws/aws-lambda-go/events"
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
@@ -20,45 +18,40 @@ var (
 )
 
 // member returns the signed-in user when the user is a member of the group in the path.
-// Otherwise fail holds the answer. A handler passes the path's group ID to SQL only after this check:
-// PostgreSQL refuses a uuid parameter that is not a UUID (SQLSTATE 22P02, invalid_text_representation).
-// https://www.postgresql.org/docs/16/errcodes-appendix.html
-func (s *Server) member(ctx context.Context, req events.APIGatewayV2HTTPRequest) (me Me, fail *events.APIGatewayV2HTTPResponse) {
-	sub := subject(req)
-	if sub == "" {
-		resp := jsonResponse(http.StatusUnauthorized, Error{Message: "unauthorized"})
-		return Me{}, &resp
-	}
-	me, _, err := readUser(ctx, s.DB, sub)
+// Otherwise it writes the HTTP error response and returns ok=false. A handler passes the path's group ID to SQL
+// only after this check: PostgreSQL refuses a uuid parameter that is not a UUID (SQLSTATE 22P02).
+// https://www.postgresql.org/docs/18/errcodes-appendix.html
+func (s *Server) member(w http.ResponseWriter, r *http.Request) (Me, bool) {
+	sub := caller(r).userID
+	me, found, err := readUser(r.Context(), s.DB, sub)
 	if err != nil {
-		resp := serverError(ctx, req, sub, err)
-		return Me{}, &resp
+		serverError(w, r, sub, err)
+		return Me{}, false
 	}
-	if me.GroupId == nil || *me.GroupId != req.PathParameters["groupId"] {
-		resp := jsonResponse(http.StatusForbidden, Error{Message: "not a member of this group"})
-		return Me{}, &resp
+	if !found {
+		writeJSON(w, http.StatusUnauthorized, Error{Message: "unauthorized"})
+		return Me{}, false
 	}
-	return me, nil
+	if me.GroupId == nil || *me.GroupId != r.PathValue("groupId") {
+		writeJSON(w, http.StatusForbidden, Error{Message: "not a member of this group"})
+		return Me{}, false
+	}
+	return me, true
 }
 
 // createGroup makes a group with the signed-in user as its first member.
-func (s *Server) createGroup(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub := subject(req)
-	if sub == "" {
-		return jsonResponse(http.StatusUnauthorized, Error{Message: "unauthorized"})
-	}
+func (s *Server) createGroup(w http.ResponseWriter, r *http.Request) {
+	sub := caller(r).userID
 	var body GroupCreate
-	if err := json.Unmarshal([]byte(req.Body), &body); err != nil {
-		return jsonResponse(http.StatusBadRequest, Error{Message: "invalid JSON body"})
+	if !decodeJSON(w, r, &body) {
+		return
 	}
 	name, ok := trimmedText(body.Name, 40)
 	if !ok {
-		return jsonResponse(http.StatusBadRequest, Error{Message: "name must have 1 to 40 characters"})
+		writeJSON(w, http.StatusBadRequest, Error{Message: "name must have 1 to 40 characters"})
+		return
 	}
-	// The first call of a new user can be this one, so the row is made first.
-	if _, err := s.me(ctx, sub); err != nil {
-		return serverError(ctx, req, sub, err)
-	}
+	ctx := r.Context()
 	var group Group
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, "INSERT INTO groups (name) VALUES ($1) RETURNING id, name, created_at", name).
@@ -76,63 +69,72 @@ func (s *Server) createGroup(ctx context.Context, req events.APIGatewayV2HTTPReq
 		return nil
 	})
 	if errors.Is(err, errInGroup) {
-		return jsonResponse(http.StatusConflict, Error{Message: "already in a group"})
+		writeJSON(w, http.StatusConflict, Error{Message: "already in a group"})
+		return
 	}
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		serverError(w, r, sub, err)
+		return
 	}
-	return jsonResponse(http.StatusCreated, group)
+	writeJSON(w, http.StatusCreated, group)
 }
 
-func (s *Server) getGroup(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	me, fail := s.member(ctx, req)
-	if fail != nil {
-		return *fail
+func (s *Server) getGroup(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.member(w, r)
+	if !ok {
+		return
 	}
 	var group Group
-	if err := s.DB.QueryRow(ctx, "SELECT id, name, created_at FROM groups WHERE id = $1", req.PathParameters["groupId"]).
+	if err := s.DB.QueryRow(r.Context(), "SELECT id, name, created_at FROM groups WHERE id = $1", r.PathValue("groupId")).
 		Scan(&group.Id, &group.Name, &group.CreatedAt); err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
-	return jsonResponse(http.StatusOK, group)
+	writeJSON(w, http.StatusOK, group)
 }
 
 // patchGroup changes the group fields that the body names. A field that the body leaves out keeps its value.
-func (s *Server) patchGroup(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	me, fail := s.member(ctx, req)
-	if fail != nil {
-		return *fail
+func (s *Server) patchGroup(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.member(w, r)
+	if !ok {
+		return
 	}
 	var update GroupUpdate
-	if err := json.Unmarshal([]byte(req.Body), &update); err != nil {
-		return jsonResponse(http.StatusBadRequest, Error{Message: "invalid JSON body"})
+	if !decodeJSON(w, r, &update) {
+		return
 	}
 	if update.Name != nil {
 		name, ok := trimmedText(*update.Name, 40)
 		if !ok {
-			return jsonResponse(http.StatusBadRequest, Error{Message: "name must have 1 to 40 characters"})
+			writeJSON(w, http.StatusBadRequest, Error{Message: "name must have 1 to 40 characters"})
+			return
 		}
 		update.Name = &name
 	}
+	ctx := r.Context()
+	groupID := r.PathValue("groupId")
 	var group Group
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, "UPDATE groups SET name = COALESCE($2, name) WHERE id = $1 RETURNING id, name, created_at", req.PathParameters["groupId"], update.Name).
+		return tx.QueryRow(ctx, "UPDATE groups SET name = COALESCE($2, name) WHERE id = $1 RETURNING id, name, created_at", groupID, update.Name).
 			Scan(&group.Id, &group.Name, &group.CreatedAt)
 	})
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
-	return jsonResponse(http.StatusOK, group)
+	writeJSON(w, http.StatusOK, group)
 }
 
-func (s *Server) listMembers(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	me, fail := s.member(ctx, req)
-	if fail != nil {
-		return *fail
+func (s *Server) listMembers(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.member(w, r)
+	if !ok {
+		return
 	}
-	rows, err := s.DB.Query(ctx, "SELECT id, display_name FROM users WHERE group_id = $1", req.PathParameters["groupId"])
+	ctx := r.Context()
+	rows, err := s.DB.Query(ctx, "SELECT id, display_name FROM users WHERE group_id = $1", r.PathValue("groupId"))
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	members, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Member, error) {
 		var m Member
@@ -140,7 +142,8 @@ func (s *Server) listMembers(ctx context.Context, req events.APIGatewayV2HTTPReq
 		return m, err
 	})
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	// C.UTF-8 sorts by Unicode code point, so Polish ordering uses golang.org/x/text/collate.
 	// A Collator keeps the state of a comparison in itself, so each call makes its own.
@@ -148,18 +151,20 @@ func (s *Server) listMembers(ctx context.Context, req events.APIGatewayV2HTTPReq
 	slices.SortFunc(members, func(a, b Member) int {
 		return cmp.Or(polish.CompareString(a.DisplayName, b.DisplayName), cmp.Compare(a.Id, b.Id))
 	})
-	return jsonResponse(http.StatusOK, GroupMembers{Members: members})
+	writeJSON(w, http.StatusOK, GroupMembers{Members: members})
 }
 
 // removeMember takes a user out of the group. A member who names their own ID leaves.
-func (s *Server) removeMember(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	me, fail := s.member(ctx, req)
-	if fail != nil {
-		return *fail
+func (s *Server) removeMember(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.member(w, r)
+	if !ok {
+		return
 	}
-	groupID := req.PathParameters["groupId"]
+	ctx := r.Context()
+	groupID := r.PathValue("groupId")
+	targetUserID := r.PathValue("userId")
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		wasMember, empty, err := leaveGroup(ctx, tx, req.PathParameters["userId"], groupID)
+		wasMember, empty, err := leaveGroup(ctx, tx, targetUserID, groupID)
 		if err != nil {
 			return err
 		}
@@ -173,12 +178,14 @@ func (s *Server) removeMember(ctx context.Context, req events.APIGatewayV2HTTPRe
 		return nil
 	})
 	if errors.Is(err, errNotMember) {
-		return jsonResponse(http.StatusNotFound, Error{Message: "member not found"})
+		writeJSON(w, http.StatusNotFound, Error{Message: "member not found"})
+		return
 	}
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
-	return noContent()
+	writeNoContent(w)
 }
 
 // leaveGroup removes a user from a group; wasMember reports whether the user belonged to the group and empty

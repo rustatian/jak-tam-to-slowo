@@ -7,15 +7,12 @@ CREATE TABLE groups (
 CREATE TABLE users (
 	id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
 	email text NOT NULL UNIQUE,
-	password_hash text NOT NULL DEFAULT '',
+	password_hash text NOT NULL,
 	display_name text NOT NULL DEFAULT '',
 	direction text NOT NULL DEFAULT 'ru-pl' CHECK (direction IN ('ru-pl', 'pl-ru')),
 	ai_consent_at timestamptz,
 	reminder boolean,
 	group_id uuid REFERENCES groups (id) ON DELETE SET NULL,
-	-- Compatibility columns retained until the auth cutover removes invitations.
-	invites_day date,
-	invites_count integer,
 	created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -116,28 +113,4 @@ CREATE TABLE devices (
 	user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
 	environment text NOT NULL DEFAULT 'production' CHECK (environment IN ('production', 'sandbox')),
 	updated_at timestamptz NOT NULL DEFAULT now()
-);
-
--- Compatibility tables retained until auth and synchronous AI replace invitations and async jobs.
-CREATE TABLE invitations (
-	id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-	group_id uuid REFERENCES groups (id) ON DELETE CASCADE,
-	email text NOT NULL,
-	token_hash text NOT NULL UNIQUE,
-	invited_by uuid REFERENCES users (id) ON DELETE SET NULL,
-	failure text,
-	created_at timestamptz NOT NULL DEFAULT now(),
-	expires_at timestamptz NOT NULL
-);
-
-CREATE TABLE jobs (
-	user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-	id uuid NOT NULL DEFAULT gen_random_uuid(),
-	kind text NOT NULL,
-	status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed')),
-	input jsonb NOT NULL,
-	result jsonb,
-	error text,
-	created_at timestamptz NOT NULL DEFAULT now(),
-	PRIMARY KEY (user_id, id)
 );

@@ -1,72 +1,127 @@
 package api
 
 import (
-	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
-	"github.com/aws/aws-lambda-go/events"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func TestHandle(t *testing.T) {
-	const sub = "6c8f2a4e-1d3b-4f5a-9e7c-2b1a0d9e8f7a"
-	jwt := func(claims map[string]string) *events.APIGatewayV2HTTPRequestContextAuthorizerDescription {
-		return &events.APIGatewayV2HTTPRequestContextAuthorizerDescription{
-			JWT: &events.APIGatewayV2HTTPRequestContextAuthorizerJWTDescription{Claims: claims},
-		}
+type testResponse struct {
+	StatusCode int
+	Headers    http.Header
+	Body       string
+}
+
+func tokenFor(sub string) string {
+	if sub == "" {
+		return ""
 	}
+	return "tok-" + sub
+}
+
+func insertTestSession(t testing.TB, pool *pgxpool.Pool, sub string) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(),
+		"INSERT INTO sessions (user_id, access_token_hash, refresh_token_hash, access_expires_at, refresh_expires_at) "+
+			"VALUES ($1, $2, $3, now() + interval '1 hour', now() + interval '90 days')",
+		sub, hashToken(tokenFor(sub)), hashToken("ref-"+sub)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func callHandler(srv *Server, method, path, sub, body string) testResponse {
+	return callWithToken(srv, method, path, tokenFor(sub), body, nil, "")
+}
+
+func callWithToken(srv *Server, method, path, bearer, body string, headers map[string]string, remoteAddr string) testResponse {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	if remoteAddr != "" {
+		req.RemoteAddr = remoteAddr
+	}
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	return testResponse{
+		StatusCode: rec.Code,
+		Headers:    rec.Header(),
+		Body:       rec.Body.String(),
+	}
+}
+
+func TestHandle(t *testing.T) {
+	const groupID = "00000000-0000-4000-8000-000000000001"
+	const cardID = "00000000-0000-4000-8000-000000000002"
+	const raceID = "00000000-0000-4000-8000-000000000003"
+	const userID = "00000000-0000-4000-8000-000000000004"
+	devTok := strings.Repeat("a", 64)
+
 	tests := []struct {
 		name       string
-		routeKey   string
-		authorizer *events.APIGatewayV2HTTPRequestContextAuthorizerDescription
+		method     string
+		path       string
+		bearer     string
+		authHeader string
 		wantStatus int
 		wantBody   string
 	}{
-		{name: "me without an authorizer", routeKey: "GET /v1/me", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "me without a JWT authorizer", routeKey: "GET /v1/me", authorizer: &events.APIGatewayV2HTTPRequestContextAuthorizerDescription{}, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "me with an empty sub claim", routeKey: "GET /v1/me", authorizer: jwt(map[string]string{"sub": ""}), wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "patch me without an authorizer", routeKey: "PATCH /v1/me", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "delete me without an authorizer", routeKey: "DELETE /v1/me", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "give consent without an authorizer", routeKey: "PUT /v1/me/ai-consent", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "withdraw consent without an authorizer", routeKey: "DELETE /v1/me/ai-consent", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "create a group without an authorizer", routeKey: "POST /v1/groups", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "read a group without an authorizer", routeKey: "GET /v1/groups/{groupId}", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "rename a group without an authorizer", routeKey: "PATCH /v1/groups/{groupId}", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "list members without an authorizer", routeKey: "GET /v1/groups/{groupId}/members", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "remove a member without an authorizer", routeKey: "DELETE /v1/groups/{groupId}/members/{userId}", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "invite without an authorizer", routeKey: "POST /v1/groups/{groupId}/invitations", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "list invitations without an authorizer", routeKey: "GET /v1/groups/{groupId}/invitations", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "cancel an invitation without an authorizer", routeKey: "DELETE /v1/groups/{groupId}/invitations/{invitationId}", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "accept an invitation without an authorizer", routeKey: "POST /v1/invitations/{token}/acceptance", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "create a card without an authorizer", routeKey: "POST /v1/groups/{groupId}/cards", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "list cards without an authorizer", routeKey: "GET /v1/groups/{groupId}/cards", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "update a card without an authorizer", routeKey: "PATCH /v1/groups/{groupId}/cards/{cardId}", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "archive a card without an authorizer", routeKey: "DELETE /v1/groups/{groupId}/cards/{cardId}", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "read the study queue without an authorizer", routeKey: "GET /v1/groups/{groupId}/study", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "send a review without an authorizer", routeKey: "POST /v1/groups/{groupId}/reviews", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "ask for a draft without an authorizer", routeKey: "POST /v1/groups/{groupId}/drafts", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "read a draft without an authorizer", routeKey: "GET /v1/groups/{groupId}/drafts/{draftId}", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "ask for a grammar check without an authorizer", routeKey: "POST /v1/groups/{groupId}/grammar-checks", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "read a grammar check without an authorizer", routeKey: "GET /v1/groups/{groupId}/grammar-checks/{checkId}", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "start a race without an authorizer", routeKey: "POST /v1/groups/{groupId}/races", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "list races without an authorizer", routeKey: "GET /v1/groups/{groupId}/races", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "read the open race without an authorizer", routeKey: "GET /v1/groups/{groupId}/races/current", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "cancel a race without an authorizer", routeKey: "DELETE /v1/groups/{groupId}/races/{raceId}", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "join a race without an authorizer", routeKey: "POST /v1/groups/{groupId}/races/{raceId}/participants", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "read the race study queue without an authorizer", routeKey: "GET /v1/groups/{groupId}/races/{raceId}/study", authorizer: nil, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
-		{name: "unknown route", routeKey: "GET /nope", authorizer: jwt(map[string]string{"sub": sub}), wantStatus: 404, wantBody: `{"message":"not found"}`},
+		{name: "change password without auth", method: http.MethodPost, path: "/v1/auth/password", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "me without auth", method: http.MethodGet, path: "/v1/me", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "me with non-bearer auth", method: http.MethodGet, path: "/v1/me", authHeader: "Basic abc", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "patch me without auth", method: http.MethodPatch, path: "/v1/me", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "delete me without auth", method: http.MethodDelete, path: "/v1/me", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "give consent without auth", method: http.MethodPut, path: "/v1/me/ai-consent", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "withdraw consent without auth", method: http.MethodDelete, path: "/v1/me/ai-consent", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "register device without auth", method: http.MethodPut, path: "/v1/me/devices/" + devTok, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "delete device without auth", method: http.MethodDelete, path: "/v1/me/devices/" + devTok, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "create group without auth", method: http.MethodPost, path: "/v1/groups", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "read group without auth", method: http.MethodGet, path: "/v1/groups/" + groupID, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "rename group without auth", method: http.MethodPatch, path: "/v1/groups/" + groupID, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "list members without auth", method: http.MethodGet, path: "/v1/groups/" + groupID + "/members", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "remove member without auth", method: http.MethodDelete, path: "/v1/groups/" + groupID + "/members/" + userID, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "create card without auth", method: http.MethodPost, path: "/v1/groups/" + groupID + "/cards", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "list cards without auth", method: http.MethodGet, path: "/v1/groups/" + groupID + "/cards", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "update card without auth", method: http.MethodPatch, path: "/v1/groups/" + groupID + "/cards/" + cardID, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "archive card without auth", method: http.MethodDelete, path: "/v1/groups/" + groupID + "/cards/" + cardID, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "study queue without auth", method: http.MethodGet, path: "/v1/groups/" + groupID + "/study", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "send review without auth", method: http.MethodPost, path: "/v1/groups/" + groupID + "/reviews", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "create draft without auth", method: http.MethodPost, path: "/v1/groups/" + groupID + "/drafts", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "create grammar check without auth", method: http.MethodPost, path: "/v1/groups/" + groupID + "/grammar-checks", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "start race without auth", method: http.MethodPost, path: "/v1/groups/" + groupID + "/races", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "list races without auth", method: http.MethodGet, path: "/v1/groups/" + groupID + "/races", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "read current race without auth", method: http.MethodGet, path: "/v1/groups/" + groupID + "/races/current", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "cancel race without auth", method: http.MethodDelete, path: "/v1/groups/" + groupID + "/races/" + raceID, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "join race without auth", method: http.MethodPost, path: "/v1/groups/" + groupID + "/races/" + raceID + "/participants", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "read race study queue without auth", method: http.MethodGet, path: "/v1/groups/" + groupID + "/races/" + raceID + "/study", wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
+		{name: "unknown route", method: http.MethodGet, path: "/nope", bearer: "tok-any", wantStatus: 404, wantBody: `{"message":"not found"}`},
 	}
+
+	srv := &Server{}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := events.APIGatewayV2HTTPRequest{RouteKey: tt.routeKey, RequestContext: events.APIGatewayV2HTTPRequestContext{Authorizer: tt.authorizer}}
-			resp, err := (&Server{}).Handle(context.Background(), req)
-			if err != nil {
-				t.Fatalf("Handle returned error %v", err)
+			var headers map[string]string
+			if tt.authHeader != "" {
+				headers = map[string]string{"Authorization": tt.authHeader}
 			}
+			resp := callWithToken(srv, tt.method, tt.path, tt.bearer, "", headers, "")
 			if resp.StatusCode != tt.wantStatus {
-				t.Errorf("status = %d, want %d", resp.StatusCode, tt.wantStatus)
+				t.Errorf("status = %d, want %d (body %s)", resp.StatusCode, tt.wantStatus, resp.Body)
 			}
-			if got := resp.Headers["Content-Type"]; got != "application/json" {
+			if got := resp.Headers.Get("Content-Type"); got != "application/json" {
 				t.Errorf("Content-Type = %q, want application/json", got)
+			}
+			if got := resp.Headers.Get("Cache-Control"); got != "private, no-store" {
+				t.Errorf("Cache-Control = %q, want private, no-store", got)
+			}
+			if got := resp.Headers.Get("X-Content-Type-Options"); got != "nosniff" {
+				t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
 			}
 			if resp.Body != tt.wantBody {
 				t.Errorf("body = %s, want %s", resp.Body, tt.wantBody)

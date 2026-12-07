@@ -1,6 +1,13 @@
 package api
 
-import "fmt"
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+)
 
 // AIRequest is one call of the AI model. Schema is the JSON schema of the answer, and Input is the text of the one
 // user message.
@@ -45,5 +52,74 @@ func isRefusal(resp AIResponse) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// logAICall writes a structured log line without learner input or model response text.
+func logAICall(ctx context.Context, msg, sub, outcome, cause string, resp AIResponse, duration time.Duration, callErr error, more ...any) {
+	level := slog.LevelInfo
+	args := []any{
+		"sub", sub,
+		"outcome", cmp.Or(outcome, "done"),
+		"cause", cause,
+		"model", resp.Model,
+		"finishReason", resp.FinishReason,
+		"blockedReason", resp.BlockedReason,
+		"duration", duration,
+		"requestId", resp.RequestID,
+		"location", resp.Location,
+		"usage", resp.Usage,
+	}
+	args = append(args, more...)
+	if callErr != nil {
+		level = slog.LevelError
+		args = append(args, "error", callErr)
+	}
+	slog.Log(ctx, level, msg, args...)
+}
+
+// callSyncAI executes a synchronous AI call with one retry on Invalid answers, logs each attempt, and writes 503/422 errors.
+func (s *Server) callSyncAI(w http.ResponseWriter, r *http.Request, msg, sub string, timeout time.Duration, req AIRequest, eval func(AIResponse, error) (AIFailureError, bool, string)) bool {
+	if s.AI == nil {
+		writeJSON(w, http.StatusServiceUnavailable, Error{Message: "AI service is unavailable"})
+		return false
+	}
+
+	ctx := r.Context()
+	var (
+		fail        AIFailureError
+		unavailable bool
+	)
+	for n := 1; n <= 2; n++ {
+		callCtx, cancel := context.WithTimeout(ctx, timeout)
+		start := time.Now()
+		resp, callErr := s.AI(callCtx, req)
+		duration := time.Since(start)
+		cancel()
+
+		var cause string
+		fail, unavailable, cause = eval(resp, callErr)
+		outcome := cmp.Or(string(fail), "done")
+		if unavailable {
+			outcome = "unavailable"
+		}
+		logAICall(ctx, msg, sub, outcome, cause, resp, duration, callErr, "call", n)
+		if fail != Invalid || ctx.Err() != nil {
+			break
+		}
+	}
+
+	switch {
+	case unavailable:
+		writeJSON(w, http.StatusServiceUnavailable, Error{Message: "AI service is unavailable"})
+		return false
+	case fail == Refused:
+		writeJSON(w, http.StatusUnprocessableEntity, AIFailure{Error: Refused, Message: "the AI model refused the request"})
+		return false
+	case fail == Invalid:
+		writeJSON(w, http.StatusUnprocessableEntity, AIFailure{Error: Invalid, Message: "the AI model gave an invalid answer"})
+		return false
+	default:
+		return true
 	}
 }

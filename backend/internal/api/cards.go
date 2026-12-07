@@ -2,7 +2,6 @@ package api
 
 import (
 	"cmp"
-	"context"
 	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
@@ -14,7 +13,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/aws/aws-lambda-go/events"
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
@@ -38,14 +36,14 @@ func scanCard(row pgx.Row, more ...any) (Card, error) {
 
 // createCard adds a translation card or a grammar card to the group in the path. A body without kind is a translation
 // card.
-func (s *Server) createCard(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	me, fail := s.member(ctx, req)
-	if fail != nil {
-		return *fail
+func (s *Server) createCard(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.member(w, r)
+	if !ok {
+		return
 	}
 	var body CardCreate
-	if err := json.Unmarshal([]byte(req.Body), &body); err != nil {
-		return jsonResponse(http.StatusBadRequest, Error{Message: "invalid JSON body"})
+	if !decodeJSON(w, r, &body) {
+		return
 	}
 	// A list that the body does not have is stored as [].
 	body.AlternativesPl, body.AlternativesRu = cmp.Or(body.AlternativesPl, &[]string{}), cmp.Or(body.AlternativesRu, &[]string{})
@@ -63,21 +61,25 @@ func (s *Server) createCard(ctx context.Context, req events.APIGatewayV2HTTPRequ
 			AlternativesPl: body.AlternativesPl, AlternativesRu: body.AlternativesRu}, kind == CardKindTranslation)
 	}
 	if msg != "" {
-		return jsonResponse(http.StatusBadRequest, Error{Message: msg})
+		writeJSON(w, http.StatusBadRequest, Error{Message: msg})
+		return
 	}
+	ctx := r.Context()
+	groupID := r.PathValue("groupId")
 	var card Card
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var err error
 		card, err = scanCard(tx.QueryRow(ctx,
 			"INSERT INTO cards (group_id, kind, pl, ru, example_pl, example_ru, meaning_ru, alternatives_pl, alternatives_ru, grammar) "+
 				"VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING "+cardColumns,
-			req.PathParameters["groupId"], kind, body.Pl, body.Ru, body.ExamplePl, body.ExampleRu, body.MeaningRu, body.AlternativesPl, body.AlternativesRu, body.Grammar))
+			groupID, kind, body.Pl, body.Ru, body.ExamplePl, body.ExampleRu, body.MeaningRu, body.AlternativesPl, body.AlternativesRu, body.Grammar))
 		return err
 	})
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
-	return jsonResponse(http.StatusCreated, card)
+	writeJSON(w, http.StatusCreated, card)
 }
 
 // cardKey is the sort key of a card in listCards. The next value of a page is the cardKey of its last card.
@@ -92,30 +94,34 @@ type cardKey struct {
 // matches), then the Polish order of pl, then the ID. When the key of q is empty, each card has the rank 1. With after,
 // the page starts at the first card whose cardKey comes after the cardKey in after. With limit, the page has at most
 // limit cards. When more cards follow, next is the cardKey of the last card of the page, as JSON in base64url.
-func (s *Server) listCards(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	me, fail := s.member(ctx, req)
-	if fail != nil {
-		return *fail
+func (s *Server) listCards(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.member(w, r)
+	if !ok {
+		return
 	}
-	query, err := url.ParseQuery(req.RawQueryString)
+	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		return jsonResponse(http.StatusBadRequest, Error{Message: "invalid query string"})
+		writeJSON(w, http.StatusBadRequest, Error{Message: "invalid query string"})
+		return
 	}
 	q := query.Get("q")
 	if utf8.RuneCountInString(q) > 200 {
-		return jsonResponse(http.StatusBadRequest, Error{Message: "q must have at most 200 characters"})
+		writeJSON(w, http.StatusBadRequest, Error{Message: "q must have at most 200 characters"})
+		return
 	}
 	var limit int
 	if query.Has("limit") {
 		limit, err = strconv.Atoi(query.Get("limit"))
 		if err != nil || limit < 1 {
-			return jsonResponse(http.StatusBadRequest, Error{Message: "limit must be a whole number of 1 or more"})
+			writeJSON(w, http.StatusBadRequest, Error{Message: "limit must be a whole number of 1 or more"})
+			return
 		}
 	}
 	var kinds []string
 	for _, raw := range query["kind"] {
 		if !CardKind(raw).Valid() {
-			return jsonResponse(http.StatusBadRequest, Error{Message: "kind must be translation, grammar, or idiom"})
+			writeJSON(w, http.StatusBadRequest, Error{Message: "kind must be translation, grammar, or idiom"})
+			return
 		}
 		kinds = append(kinds, raw)
 	}
@@ -123,21 +129,26 @@ func (s *Server) listCards(ctx context.Context, req events.APIGatewayV2HTTPReque
 	if query.Has("after") {
 		b, err := base64.RawURLEncoding.DecodeString(query.Get("after"))
 		if err != nil || json.Unmarshal(b, &after) != nil || after == nil {
-			return jsonResponse(http.StatusBadRequest, Error{Message: "invalid after"})
+			writeJSON(w, http.StatusBadRequest, Error{Message: "invalid after"})
+			return
 		}
 	}
+	ctx := r.Context()
+	groupID := r.PathValue("groupId")
 	var rows pgx.Rows
 	if len(kinds) == 0 {
-		rows, err = s.DB.Query(ctx, "SELECT "+cardColumns+" FROM cards WHERE group_id = $1 AND NOT archived", req.PathParameters["groupId"])
+		rows, err = s.DB.Query(ctx, "SELECT "+cardColumns+" FROM cards WHERE group_id = $1 AND NOT archived", groupID)
 	} else {
-		rows, err = s.DB.Query(ctx, "SELECT "+cardColumns+" FROM cards WHERE group_id = $1 AND NOT archived AND kind = ANY($2::text[])", req.PathParameters["groupId"], kinds)
+		rows, err = s.DB.Query(ctx, "SELECT "+cardColumns+" FROM cards WHERE group_id = $1 AND NOT archived AND kind = ANY($2::text[])", groupID, kinds)
 	}
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	cards, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Card, error) { return scanCard(row) })
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	k := searchKey(q)
 	// termRank is the rank of one term for k. An empty term has the same key as an empty query, so the rank 0 needs
@@ -190,7 +201,7 @@ func (s *Server) listCards(ctx context.Context, req events.APIGatewayV2HTTPReque
 		b, _ := json.Marshal(key(cards[limit-1]))
 		list.Next = new(base64.RawURLEncoding.EncodeToString(b))
 	}
-	return jsonResponse(http.StatusOK, list)
+	writeJSON(w, http.StatusOK, list)
 }
 
 // polishBase maps the nine Polish letters with a mark to their base letters.
@@ -213,27 +224,31 @@ func searchKey(s string) string {
 
 // patchCard changes the card fields that the body names. A field that the body leaves out keeps its value. A grammar
 // card cannot be changed, so its answer is 409.
-func (s *Server) patchCard(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	me, fail := s.member(ctx, req)
-	if fail != nil {
-		return *fail
+func (s *Server) patchCard(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.member(w, r)
+	if !ok {
+		return
 	}
 	var update CardUpdate
-	if err := json.Unmarshal([]byte(req.Body), &update); err != nil {
-		return jsonResponse(http.StatusBadRequest, Error{Message: "invalid JSON body"})
+	if !decodeJSON(w, r, &update) {
+		return
 	}
 	if msg := checkCard(&update, false); msg != "" {
-		return jsonResponse(http.StatusBadRequest, Error{Message: msg})
+		writeJSON(w, http.StatusBadRequest, Error{Message: msg})
+		return
 	}
-	cardID, ok := parseUUID(req.PathParameters["cardId"])
+	cardID, ok := parseUUID(r.PathValue("cardId"))
 	if !ok {
-		return jsonResponse(http.StatusNotFound, Error{Message: "card not found"})
+		writeJSON(w, http.StatusNotFound, Error{Message: "card not found"})
+		return
 	}
+	ctx := r.Context()
+	groupID := r.PathValue("groupId")
 	var card Card
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var kind CardKind
 		if err := tx.QueryRow(ctx, "SELECT kind FROM cards WHERE group_id = $1 AND id = $2 AND NOT archived",
-			req.PathParameters["groupId"], cardID).Scan(&kind); err != nil {
+			groupID, cardID).Scan(&kind); err != nil {
 			return err
 		}
 		switch kind {
@@ -249,47 +264,53 @@ func (s *Server) patchCard(ctx context.Context, req events.APIGatewayV2HTTPReque
 			"UPDATE cards SET pl = COALESCE($3, pl), ru = COALESCE($4, ru), example_pl = COALESCE($5, example_pl), example_ru = COALESCE($6, example_ru), "+
 				"meaning_ru = COALESCE($7, meaning_ru), alternatives_pl = COALESCE($8, alternatives_pl), alternatives_ru = COALESCE($9, alternatives_ru) "+
 				"WHERE group_id = $1 AND id = $2 AND NOT archived AND kind IN ('translation', 'idiom') RETURNING "+cardColumns,
-			req.PathParameters["groupId"], cardID,
+			groupID, cardID,
 			update.Pl, update.Ru, update.ExamplePl, update.ExampleRu, update.MeaningRu, update.AlternativesPl, update.AlternativesRu))
 		return err
 	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return jsonResponse(http.StatusNotFound, Error{Message: "card not found"})
+		writeJSON(w, http.StatusNotFound, Error{Message: "card not found"})
 	case errors.Is(err, errGrammarCard):
-		return jsonResponse(http.StatusConflict, Error{Message: "a grammar card cannot be changed"})
+		writeJSON(w, http.StatusConflict, Error{Message: "a grammar card cannot be changed"})
 	case errors.Is(err, errTooManyWords):
-		return jsonResponse(http.StatusBadRequest, Error{Message: "pl must have at most 2 words"})
+		writeJSON(w, http.StatusBadRequest, Error{Message: "pl must have at most 2 words"})
 	case err != nil:
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+	default:
+		writeJSON(w, http.StatusOK, card)
 	}
-	return jsonResponse(http.StatusOK, card)
 }
 
 // archiveCard archives the card in the path. The row stays, and no route returns it.
-func (s *Server) archiveCard(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	me, fail := s.member(ctx, req)
-	if fail != nil {
-		return *fail
-	}
-	cardID, ok := parseUUID(req.PathParameters["cardId"])
+func (s *Server) archiveCard(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.member(w, r)
 	if !ok {
-		return jsonResponse(http.StatusNotFound, Error{Message: "card not found"})
+		return
 	}
+	cardID, ok := parseUUID(r.PathValue("cardId"))
+	if !ok {
+		writeJSON(w, http.StatusNotFound, Error{Message: "card not found"})
+		return
+	}
+	ctx := r.Context()
+	groupID := r.PathValue("groupId")
 	var archived bool
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, "UPDATE cards SET archived = true WHERE group_id = $1 AND id = $2 AND NOT archived",
-			req.PathParameters["groupId"], cardID)
+			groupID, cardID)
 		archived = tag.RowsAffected() == 1
 		return err
 	})
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	if !archived {
-		return jsonResponse(http.StatusNotFound, Error{Message: "card not found"})
+		writeJSON(w, http.StatusNotFound, Error{Message: "card not found"})
+		return
 	}
-	return noContent()
+	writeNoContent(w)
 }
 
 // checkCard trims each text and each term that u has, in place. msg is the 400 text of the first broken rule, in

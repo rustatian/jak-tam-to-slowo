@@ -1,110 +1,243 @@
-// Command api is the API Lambda.
 package main
 
 import (
+	"cmp"
 	"context"
-	"encoding/json/v2"
 	"errors"
-	"log"
+	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
 
-	"github.com/aws/aws-lambda-go/lambda"
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider"
-	awslambda "github.com/aws/aws-sdk-go-v2/service/lambda"
-	"github.com/aws/aws-sdk-go-v2/service/lambda/types"
-	"github.com/aws/aws-sdk-go-v2/service/sesv2"
-	"github.com/aws/aws-sdk-go-v2/service/ssm"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/api"
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/apns"
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
-	"github.com/rustatian/jak-tam-to-slowo/backend/internal/sesmail"
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/vertex"
 )
 
+const (
+	defaultPort      = "8080"
+	defaultDatabase  = "slowo"
+	defaultAPNSTopic = "me.rustatian.slowo"
+	pingMaxAttempts  = 10
+	pingTimeout      = 2 * time.Second
+	shutdownTimeout  = 10 * time.Second
+)
+
 func main() {
-	ctx := context.Background()
-	cfg, err := config.LoadDefaultConfig(ctx)
-	if err != nil {
-		log.Fatal(err)
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{
+		ReplaceAttr: cloudLogAttr,
+	}))
+	slog.SetDefault(logger)
+
+	if err := run(); err != nil {
+		logger.Error("server exited with error", "error", err)
+		os.Exit(1)
 	}
-	pool, err := db.OpenURL(ctx, os.Getenv("DATABASE_URL"))
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer func() { _ = pool.Close() }()
-	users := cognitoidentityprovider.NewFromConfig(cfg)
-	poolID := os.Getenv("USER_POOL_ID")
-	mailer := sesv2.NewFromConfig(cfg)
-	from := os.Getenv("MAIL_FROM")
-	// The configuration set of the stack publishes the bounces and the complaints of the emails.
-	configurationSet := os.Getenv("MAIL_CONFIGURATION_SET")
-	functions := awslambda.NewFromConfig(cfg)
-	jobsFunction := os.Getenv("JOBS_FUNCTION")
-	aiClient, aiLocation, err := vertex.NewClient(ctx)
-	if err != nil {
-		log.Fatal(err)
-	}
-	push, err := newPushSender(ctx, cfg)
-	if err != nil {
-		log.Fatal(err)
-	}
-	srv := &api.Server{DB: pool.Pool, AI: vertex.Caller(aiClient, aiLocation), Push: push, EmailOf: func(ctx context.Context, sub string) (string, error) {
-		// The pool uses email as the username attribute, so AdminGetUser takes the sub as the username.
-		out, err := users.AdminGetUser(ctx, &cognitoidentityprovider.AdminGetUserInput{UserPoolId: &poolID, Username: &sub})
-		if err != nil {
-			return "", err
-		}
-		for _, a := range out.UserAttributes {
-			if aws.ToString(a.Name) == "email" {
-				return aws.ToString(a.Value), nil
-			}
-		}
-		return "", errors.New("the user has no email attribute")
-	}, Send: sesmail.Sender(mailer, from, configurationSet), StartJob: func(ctx context.Context, userID, jobID string) error {
-		payload, err := json.Marshal(api.JobEvent{UserID: userID, JobID: jobID})
-		if err != nil {
-			return err
-		}
-		_, err = functions.Invoke(ctx, &awslambda.InvokeInput{FunctionName: &jobsFunction, InvocationType: types.InvocationTypeEvent, Payload: payload})
-		return err
-	}}
-	lambda.Start(srv.Handle)
 }
 
-// newPushSender loads the APNs .p8 private key from SSM Parameter Store when APNS_KEY_ID, APNS_TEAM_ID, and
-// APNS_KEY_PARAMETER are set. It returns nil when APNs is not configured yet.
-func newPushSender(ctx context.Context, cfg aws.Config) (func(context.Context, apns.Notification) error, error) {
-	keyID := os.Getenv("APNS_KEY_ID")
-	teamID := os.Getenv("APNS_TEAM_ID")
-	paramName := os.Getenv("APNS_KEY_PARAMETER")
-	if keyID == "" || teamID == "" || paramName == "" {
-		slog.InfoContext(ctx, "APNs push notifications disabled: APNS_KEY_ID or APNS_TEAM_ID not set")
+func run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	pool, err := openDatabase(ctx)
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	defer func() {
+		if closeErr := pool.Close(); closeErr != nil {
+			slog.Warn("close database pool", "error", closeErr)
+		}
+	}()
+
+	if err := pingWithRetry(ctx, pool.Pool); err != nil {
+		return fmt.Errorf("database ping: %w", err)
+	}
+
+	aiFn, err := configureVertex(ctx)
+	if err != nil {
+		return fmt.Errorf("configure vertex: %w", err)
+	}
+
+	pushFn, err := configureAPNs()
+	if err != nil {
+		return fmt.Errorf("configure apns: %w", err)
+	}
+
+	srv := &api.Server{
+		DB:   pool.Pool,
+		AI:   aiFn,
+		Push: pushFn,
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /live", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
+		pingCtx, cancel := context.WithTimeout(r.Context(), pingTimeout)
+		defer cancel()
+		if err := pool.Ping(pingCtx); err != nil {
+			slog.Warn("readiness check failed", "error", err)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.Handle("/", srv.Handler())
+
+	port := cmp.Or(os.Getenv("PORT"), defaultPort)
+	httpSrv := &http.Server{
+		Addr:              ":" + port,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      300 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		slog.Info("listening", "addr", httpSrv.Addr)
+		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+		slog.Info("shutting down gracefully")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+			return fmt.Errorf("graceful shutdown: %w", err)
+		}
+		return <-errCh
+	}
+}
+
+func openDatabase(ctx context.Context) (*db.Pool, error) {
+	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		return db.OpenURL(ctx, dsn)
+	}
+
+	instance := os.Getenv("CLOUDSQL_INSTANCE")
+	user := os.Getenv("CLOUDSQL_USER")
+	if instance == "" || user == "" {
+		return nil, errors.New("set DATABASE_URL or CLOUDSQL_INSTANCE and CLOUDSQL_USER")
+	}
+
+	var publicIP bool
+	if raw := os.Getenv("CLOUDSQL_PUBLIC_IP"); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			return nil, fmt.Errorf("parse CLOUDSQL_PUBLIC_IP: %w", err)
+		}
+		publicIP = parsed
+	}
+
+	return db.Open(ctx, db.Config{
+		Instance: instance,
+		User:     user,
+		Database: cmp.Or(os.Getenv("CLOUDSQL_DATABASE"), defaultDatabase),
+		PublicIP: publicIP,
+	})
+}
+
+func pingWithRetry(ctx context.Context, pool *pgxpool.Pool) error {
+	backoff := 200 * time.Millisecond
+	var lastErr error
+	for attempt := 1; attempt <= pingMaxAttempts; attempt++ {
+		pingCtx, cancel := context.WithTimeout(ctx, pingTimeout)
+		lastErr = pool.Ping(pingCtx)
+		cancel()
+		if lastErr == nil {
+			return nil
+		}
+		if attempt == pingMaxAttempts || ctx.Err() != nil {
+			break
+		}
+		slog.Warn("waiting for database", "attempt", attempt, "error", lastErr)
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		backoff = min(backoff*2, 2*time.Second)
+	}
+	return lastErr
+}
+
+func configureVertex(ctx context.Context) (func(context.Context, api.AIRequest) (api.AIResponse, error), error) {
+	if os.Getenv("VERTEX_PROJECT") == "" {
+		slog.Warn("vertex disabled: VERTEX_PROJECT is unset")
 		return nil, nil
 	}
-	topic := os.Getenv("APNS_TOPIC")
-	if topic == "" {
-		topic = "me.rustatian.slowo"
-	}
-	ssmClient := ssm.NewFromConfig(cfg)
-	out, err := ssmClient.GetParameter(ctx, &ssm.GetParameterInput{
-		Name:           &paramName,
-		WithDecryption: aws.Bool(true),
-	})
+	client, location, err := vertex.NewClient(ctx)
 	if err != nil {
 		return nil, err
 	}
+	return vertex.Caller(client, location), nil
+}
+
+func configureAPNs() (func(context.Context, apns.Notification) error, error) {
+	privKey := os.Getenv("APNS_PRIVATE_KEY")
+	keyID := os.Getenv("APNS_KEY_ID")
+	teamID := os.Getenv("APNS_TEAM_ID")
+	topic := cmp.Or(os.Getenv("APNS_TOPIC"), defaultAPNSTopic)
+
+	if privKey == "" && keyID == "" && teamID == "" {
+		slog.Warn("apns disabled: APNS_* variables are unset")
+		return nil, nil
+	}
+	if privKey == "" || keyID == "" || teamID == "" {
+		return nil, errors.New("incomplete APNS configuration: set APNS_PRIVATE_KEY, APNS_KEY_ID, and APNS_TEAM_ID")
+	}
+
 	client, err := apns.New(apns.Config{
 		KeyID:         keyID,
 		TeamID:        teamID,
 		Topic:         topic,
-		PrivateKeyPEM: []byte(aws.ToString(out.Parameter.Value)),
+		PrivateKeyPEM: []byte(privKey),
 	})
 	if err != nil {
 		return nil, err
 	}
 	return client.Send, nil
+}
+
+func cloudLogAttr(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) > 0 {
+		return a
+	}
+	switch a.Key {
+	case slog.MessageKey:
+		a.Key = "message"
+	case slog.LevelKey:
+		a.Key = "severity"
+		if level, ok := a.Value.Any().(slog.Level); ok {
+			switch {
+			case level >= slog.LevelError:
+				a.Value = slog.StringValue("ERROR")
+			case level >= slog.LevelWarn:
+				a.Value = slog.StringValue("WARNING")
+			case level >= slog.LevelInfo:
+				a.Value = slog.StringValue("INFO")
+			default:
+				a.Value = slog.StringValue("DEBUG")
+			}
+		}
+	}
+	return a
 }

@@ -3,23 +3,15 @@ package api
 import (
 	"context"
 	"encoding/json/v2"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/aws/aws-lambda-go/events"
 
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/dbtest"
 	"github.com/rustatian/jak-tam-to-slowo/backend/migrations"
 )
-
-func apiRequest(routeKey, sub, body string) events.APIGatewayV2HTTPRequest {
-	req := meRequest(sub)
-	req.RouteKey = routeKey
-	req.Body = body
-	return req
-}
 
 func TestPatchMe(t *testing.T) {
 	const sub = "6c8f2a4e-1d3b-4f5a-9e7c-2b1a0d9e8f7a"
@@ -32,7 +24,7 @@ func TestPatchMe(t *testing.T) {
 	const nameRule = `{"message":"displayName must have 1 to 40 characters"}`
 	tests := []struct {
 		name       string
-		noRow      bool
+		noAuth     bool
 		body       string
 		wantStatus int
 		wantBody   string
@@ -53,7 +45,7 @@ func TestPatchMe(t *testing.T) {
 		{name: "a body that is not JSON is rejected", body: `{"displayName":`, wantStatus: 400, wantBody: `{"message":"invalid JSON body"}`, wantMe: start},
 		{name: "a member name in another case is not that member", body: `{"DisplayName":"Ola"}`, wantStatus: 200, wantMe: start},
 		{name: "a duplicate member is rejected", body: `{"reminder":true,"reminder":false}`, wantStatus: 400, wantBody: `{"message":"invalid JSON body"}`, wantMe: start},
-		{name: "the first call makes the row", noRow: true, body: `{"reminder":true}`, wantStatus: 200, wantMe: with(func(m *Me) { m.Email = "learner@example.com"; m.Reminder = true })},
+		{name: "missing session is rejected", noAuth: true, body: `{"reminder":true}`, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -62,17 +54,18 @@ func TestPatchMe(t *testing.T) {
 			if _, err := db.Migrate(ctx, pool, migrations.FS); err != nil {
 				t.Fatal(err)
 			}
-			if !tt.noRow {
-				if _, err := pool.Exec(ctx, "INSERT INTO users (id, email) VALUES ($1, $2)", start.Id, start.Email); err != nil {
+			callerSub := sub
+			if tt.noAuth {
+				callerSub = ""
+			} else {
+				if _, err := pool.Exec(ctx, "INSERT INTO users (id, email, password_hash) VALUES ($1, $2, 'test-hash')", start.Id, start.Email); err != nil {
 					t.Fatal(err)
 				}
+				insertTestSession(t, pool, sub)
 			}
-			srv := &Server{DB: pool, EmailOf: func(context.Context, string) (string, error) { return "learner@example.com", nil }}
+			srv := &Server{DB: pool}
 
-			resp, err := srv.Handle(ctx, apiRequest("PATCH /v1/me", sub, tt.body))
-			if err != nil {
-				t.Fatalf("Handle returned error %v", err)
-			}
+			resp := callHandler(srv, http.MethodPatch, "/v1/me", callerSub, tt.body)
 			if resp.StatusCode != tt.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", resp.StatusCode, tt.wantStatus, resp.Body)
 			}
@@ -89,6 +82,9 @@ func TestPatchMe(t *testing.T) {
 					t.Errorf("response = %+v, want %+v", me, tt.wantMe)
 				}
 			}
+			if tt.noAuth {
+				return
+			}
 			row, _, err := readUser(ctx, pool, sub)
 			if err != nil {
 				t.Fatal(err)
@@ -103,15 +99,14 @@ func TestPatchMe(t *testing.T) {
 func TestConsent(t *testing.T) {
 	const sub = "6c8f2a4e-1d3b-4f5a-9e7c-2b1a0d9e8f7a"
 	type step struct {
-		routeKey   string
+		method     string
 		wantStatus int
 	}
-	give := step{"PUT /v1/me/ai-consent", 204}
-	withdraw := step{"DELETE /v1/me/ai-consent", 204}
-	get := step{"GET /v1/me", 200}
+	give := step{http.MethodPut, 204}
+	withdraw := step{http.MethodDelete, 204}
+	get := step{http.MethodGet, 200}
 	tests := []struct {
 		name        string
-		noRow       bool
 		steps       []step
 		wantConsent bool
 		keepsFirst  bool
@@ -121,7 +116,6 @@ func TestConsent(t *testing.T) {
 		{name: "giving consent again keeps the first time", steps: []step{give, give}, wantConsent: true, keepsFirst: true, wantEmail: "old@example.com"},
 		{name: "withdrawing clears the time", steps: []step{give, withdraw}, wantConsent: false, wantEmail: "old@example.com"},
 		{name: "withdrawing without consent", steps: []step{withdraw}, wantConsent: false, wantEmail: "old@example.com"},
-		{name: "the first call makes the row", noRow: true, steps: []step{give}, wantConsent: true, wantEmail: "learner@example.com"},
 		{name: "GET shows the consent", steps: []step{give, get}, wantConsent: true, wantEmail: "old@example.com"},
 	}
 	for _, tt := range tests {
@@ -131,21 +125,21 @@ func TestConsent(t *testing.T) {
 			if _, err := db.Migrate(ctx, pool, migrations.FS); err != nil {
 				t.Fatal(err)
 			}
-			if !tt.noRow {
-				if _, err := pool.Exec(ctx, "INSERT INTO users (id, email) VALUES ($1, $2)", sub, "old@example.com"); err != nil {
-					t.Fatal(err)
-				}
+			if _, err := pool.Exec(ctx, "INSERT INTO users (id, email, password_hash) VALUES ($1, $2, 'test-hash')", sub, "old@example.com"); err != nil {
+				t.Fatal(err)
 			}
-			srv := &Server{DB: pool, EmailOf: func(context.Context, string) (string, error) { return "learner@example.com", nil }}
+			insertTestSession(t, pool, sub)
+			srv := &Server{DB: pool}
 
 			var firstConsent *time.Time
 			for i, st := range tt.steps {
-				resp, err := srv.Handle(ctx, apiRequest(st.routeKey, sub, ""))
-				if err != nil {
-					t.Fatalf("Handle returned error %v", err)
+				path := "/v1/me/ai-consent"
+				if st.method == http.MethodGet {
+					path = "/v1/me"
 				}
+				resp := callHandler(srv, st.method, path, sub, "")
 				if resp.StatusCode != st.wantStatus {
-					t.Fatalf("step %d %s: status = %d, want %d (body %s)", i, st.routeKey, resp.StatusCode, st.wantStatus, resp.Body)
+					t.Fatalf("step %d %s %s: status = %d, want %d (body %s)", i, st.method, path, resp.StatusCode, st.wantStatus, resp.Body)
 				}
 				row, _, err := readUser(ctx, pool, sub)
 				if err != nil {
@@ -153,8 +147,8 @@ func TestConsent(t *testing.T) {
 				}
 				switch {
 				case st.wantStatus == 204 && resp.Body != "":
-					t.Errorf("step %d %s: body = %s, want none", i, st.routeKey, resp.Body)
-				case st.routeKey == get.routeKey:
+					t.Errorf("step %d %s: body = %s, want none", i, st.method, resp.Body)
+				case st.method == http.MethodGet:
 					var me Me
 					if err := json.Unmarshal([]byte(resp.Body), &me); err != nil {
 						t.Fatalf("body %s: %v", resp.Body, err)
