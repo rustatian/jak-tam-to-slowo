@@ -31,14 +31,12 @@ func TestBaselineTables(t *testing.T) {
 		{name: "cards", columns: "group_id,id,kind,pl,ru,example_pl,example_ru,meaning_ru,alternatives_pl,alternatives_ru,grammar,archived,created_at"},
 		{name: "devices", columns: "token,user_id,environment,updated_at"},
 		{name: "groups", columns: "id,name,created_at"},
-		{name: "invitations", columns: "id,group_id,email,token_hash,invited_by,failure,created_at,expires_at"},
-		{name: "jobs", columns: "user_id,id,kind,status,input,result,error,created_at"},
 		{name: "race_events", columns: "race_id,version,user_id,attempt_id,card_id,grade,delta,score_after,created_at"},
 		{name: "race_participants", columns: "race_id,id,user_id,score,joined_at"},
 		{name: "races", columns: "group_id,id,direction,target,status,created_by,winner_id,created_at,started_at,finished_at,version"},
 		{name: "reviews", columns: "user_id,attempt_id,card_id,grade"},
 		{name: "sessions", columns: "id,user_id,access_token_hash,refresh_token_hash,access_expires_at,refresh_expires_at,created_at"},
-		{name: "users", columns: "id,email,password_hash,display_name,direction,ai_consent_at,reminder,group_id,invites_day,invites_count,created_at"},
+		{name: "users", columns: "id,email,password_hash,display_name,direction,ai_consent_at,reminder,group_id,created_at"},
 	}
 	ctx := t.Context()
 	pool := baseline(t)
@@ -131,7 +129,7 @@ func TestBaselineRules(t *testing.T) {
 	)
 	for _, sql := range []string{
 		"INSERT INTO groups (id, name) VALUES ('" + g1 + "', 'Rodzina'), ('" + g2 + "', 'Praca')",
-		"INSERT INTO users (id, email, group_id) VALUES ('" + u1 + "', 'ola@example.com', '" + g1 + "')",
+		"INSERT INTO users (id, email, password_hash, group_id) VALUES ('" + u1 + "', 'ola@example.com', 'hash', '" + g1 + "')",
 		"INSERT INTO cards (group_id, id, pl, ru, example_pl, example_ru, meaning_ru) VALUES ('" + g1 + "', '" + c1 + "', 'dom', 'дом', 'To jest dom.', 'Это дом.', 'здание')",
 		"INSERT INTO card_progress (user_id, card_id, correct, incorrect, version) VALUES ('" + u1 + "', '" + c1 + "', 1, 0, 1)",
 		"INSERT INTO reviews (user_id, attempt_id, card_id, grade) VALUES ('" + u1 + "', '" + att1 + "', '" + c1 + "', 'correct')",
@@ -148,9 +146,10 @@ func TestBaselineRules(t *testing.T) {
 		sql      string
 		wantCode string
 	}{
-		{name: "rejects invalid user direction", sql: "INSERT INTO users (id, email, direction) VALUES ('" + u2 + "', 'a@example.com', 'xx')", wantCode: "23514"},
-		{name: "rejects duplicate user email", sql: "INSERT INTO users (id, email) VALUES ('" + u2 + "', 'ola@example.com')", wantCode: "23505"},
-		{name: "rejects missing user group FK", sql: "INSERT INTO users (id, email, group_id) VALUES ('" + u3 + "', 'c@example.com', '" + miss + "')", wantCode: "23503"},
+		{name: "rejects user without password_hash", sql: "INSERT INTO users (id, email) VALUES ('" + u3 + "', 'nohash@example.com')", wantCode: "23502"},
+		{name: "rejects invalid user direction", sql: "INSERT INTO users (id, email, password_hash, direction) VALUES ('" + u2 + "', 'a@example.com', 'hash', 'xx')", wantCode: "23514"},
+		{name: "rejects duplicate user email", sql: "INSERT INTO users (id, email, password_hash) VALUES ('" + u2 + "', 'ola@example.com', 'hash')", wantCode: "23505"},
+		{name: "rejects missing user group FK", sql: "INSERT INTO users (id, email, password_hash, group_id) VALUES ('" + u3 + "', 'c@example.com', 'hash', '" + miss + "')", wantCode: "23503"},
 		{name: "rejects duplicate session access token hash", sql: "INSERT INTO sessions (id, user_id, access_token_hash, refresh_token_hash, access_expires_at, refresh_expires_at) VALUES ('" + s2 + "', '" + u1 + "', 'ah1', 'rh2', '" + ts + "', '" + ts + "')", wantCode: "23505"},
 		{name: "rejects duplicate session refresh token hash", sql: "INSERT INTO sessions (id, user_id, access_token_hash, refresh_token_hash, access_expires_at, refresh_expires_at) VALUES ('" + s3 + "', '" + u1 + "', 'ah2', 'rh1', '" + ts + "', '" + ts + "')", wantCode: "23505"},
 		{name: "rejects invalid card kind", sql: "INSERT INTO cards (group_id, kind, pl, ru, example_pl, example_ru, meaning_ru) VALUES ('" + g1 + "', 'x', 'dom', 'дом', 'To jest dom.', 'Это дом.', 'здание')", wantCode: "23514"},

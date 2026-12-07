@@ -1,77 +1,55 @@
 package api
 
 import (
-	"context"
 	_ "embed"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"time"
-
-	"github.com/aws/aws-lambda-go/events"
-	"github.com/jackc/pgx/v5"
 )
 
-// createGrammarCheck stores a queued grammar check of the signed-in user and starts the job function for it. The user
-// must have the AI consent. The stored input is the body with the trimmed text and without unknown members. A check
-// that did not start stays queued.
-func (s *Server) createGrammarCheck(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	me, fail := s.member(ctx, req)
-	if fail != nil {
-		return *fail
+// createGrammarCheck synchronously checks the grammar of a Polish text via Vertex AI and returns grammar cards.
+func (s *Server) createGrammarCheck(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.member(w, r)
+	if !ok {
+		return
 	}
 	if me.AiConsentAt == nil {
-		return jsonResponse(http.StatusForbidden, Error{Message: "AI consent is required"})
+		writeJSON(w, http.StatusForbidden, Error{Message: "AI consent is required"})
+		return
 	}
 	var body GrammarCheckCreate
-	if err := json.Unmarshal([]byte(req.Body), &body); err != nil {
-		return jsonResponse(http.StatusBadRequest, Error{Message: "invalid JSON body"})
+	if !decodeJSON(w, r, &body) {
+		return
 	}
 	if !checkText(&body.Text, 500) {
-		return jsonResponse(http.StatusBadRequest, Error{Message: "text must have 1 to 500 characters"})
+		writeJSON(w, http.StatusBadRequest, Error{Message: "text must have 1 to 500 characters"})
+		return
 	}
-	check := GrammarCheck{Status: GrammarCheckStatusQueued}
-	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, "INSERT INTO jobs (user_id, kind, input) VALUES ($1, 'grammar', $2) RETURNING id", me.Id, body).Scan(&check.Id)
-	})
-	if err != nil {
-		return serverError(ctx, req, me.Id, err)
-	}
-	// The start is after the commit so the job function reads the committed row.
-	if err := s.StartJob(ctx, me.Id, check.Id); err != nil {
-		slog.ErrorContext(ctx, req.RouteKey, "sub", me.Id, "error", err)
-		return jsonResponse(http.StatusBadGateway, Error{Message: "the grammar check did not start"})
-	}
-	return jsonResponse(http.StatusAccepted, check)
-}
 
-// getGrammarCheck returns the state of a grammar check of the signed-in user. It writes nothing.
-func (s *Server) getGrammarCheck(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	me, fail := s.member(ctx, req)
-	if fail != nil {
-		return *fail
+	// Validated strings always marshal.
+	text, _ := json.Marshal(body)
+	req := AIRequest{
+		Model:     "gemini-4-neon",
+		Effort:    "MEDIUM",
+		MaxTokens: 64000,
+		System:    grammarPrompt,
+		Schema:    grammarSchema,
+		Input:     string(text),
 	}
-	// A check that did not end in 320 seconds reads as failed with unavailable, by the clock of the database. The job
-	// function claims a check only in its first 60 seconds and has 260 seconds after the claim.
-	const late = "status IN ('queued', 'running') AND created_at < now() - interval '320 seconds'"
-	check := GrammarCheck{Id: req.PathParameters["checkId"]}
-	checkID, ok := parseUUID(check.Id)
-	if !ok {
-		return jsonResponse(http.StatusNotFound, Error{Message: "grammar check not found"})
+
+	var cards []CardCreate
+	ok = s.callSyncAI(w, r, "grammar check", me.Id, 120*time.Second, req, func(resp AIResponse, callErr error) (AIFailureError, bool, string) {
+		var fail AIFailureError
+		var unavail bool
+		var cause string
+		cards, fail, unavail, cause = grammarOutcome(resp, callErr)
+		return fail, unavail, cause
+	})
+	if ok {
+		writeJSON(w, http.StatusOK, GrammarCheck{Cards: cards})
 	}
-	err := s.DB.QueryRow(ctx, "SELECT CASE WHEN "+late+" THEN 'failed' ELSE status END, CASE WHEN "+late+" THEN 'unavailable' ELSE error END, "+
-		"result->'cards' FROM jobs WHERE user_id = $1 AND id = $2 AND kind = 'grammar'", me.Id, checkID).
-		Scan(&check.Status, &check.Error, &check.Cards)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return jsonResponse(http.StatusNotFound, Error{Message: "grammar check not found"})
-	}
-	if err != nil {
-		return serverError(ctx, req, me.Id, err)
-	}
-	return jsonResponse(http.StatusOK, check)
 }
 
 // grammarCards is the JSON schema of the cards in the answer of a grammar check. propertyOrdering keeps each object's
@@ -92,57 +70,16 @@ var grammarSchema = map[string]any{
 //go:embed grammar_prompt.txt
 var grammarPrompt string
 
-// runGrammarCheck asks the AI model for the grammar cards of the input of a claimed grammar check, and ends the check
-// as done with the checked cards or as failed with the cause. An invalid first answer gets a second call with the same
-// request.
-func (s *Server) runGrammarCheck(ctx context.Context, event JobEvent, input []byte) error {
-	var body GrammarCheckCreate
-	if err := json.Unmarshal(input, &body); err != nil {
-		return err
-	}
-	// The input of a stored job always marshals.
-	text, _ := json.Marshal(body)
-	req := AIRequest{Model: "gemini-4-neon", Effort: "MEDIUM", MaxTokens: 64000, System: grammarPrompt, Schema: grammarSchema, Input: string(text)}
-	var (
-		cards   []CardCreate
-		fail    GrammarCheckError
-		callErr error
-	)
-	for n := 1; n <= 2; n++ {
-		callCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
-		start := time.Now()
-		var resp AIResponse
-		resp, callErr = s.AI(callCtx, req)
-		duration := time.Since(start)
-		cancel()
-		var cause string
-		cards, fail, cause = grammarOutcome(resp, callErr)
-		logCall(ctx, "grammar check", event, string(fail), cause, resp, duration, callErr, "call", n)
-		if fail != GrammarCheckErrorInvalid {
-			break
-		}
-	}
-	if err := s.endJob(ctx, event, map[string]any{"cards": cards}, string(fail)); err != nil {
-		return err
-	}
-	if needsOperator(callErr) {
-		return callErr
-	}
-	return nil
-}
-
-// grammarOutcome checks the answer of a call of a grammar check. fail is the cause of a failed check; when it is
-// empty, the check is done with cards. cause tells the log what an invalid answer broke: the finish reason, the JSON,
-// the count of the cards, or the rule of a card.
-func grammarOutcome(resp AIResponse, callErr error) (cards []CardCreate, fail GrammarCheckError, cause string) {
+// grammarOutcome validates the AI response for a grammar check request.
+func grammarOutcome(resp AIResponse, callErr error) (cards []CardCreate, fail AIFailureError, unavailable bool, cause string) {
 	switch {
 	case callErr != nil:
-		return nil, GrammarCheckErrorUnavailable, ""
+		return nil, "", true, ""
 	// A blocked prompt or safety stop can still carry text, so refusal is checked first.
 	case isRefusal(resp):
-		return nil, GrammarCheckErrorRefused, ""
+		return nil, Refused, false, ""
 	case resp.FinishReason != "STOP":
-		return nil, GrammarCheckErrorInvalid, "finish reason"
+		return nil, Invalid, false, "finish reason"
 	}
 	var answer struct {
 		Cards []struct {
@@ -161,18 +98,18 @@ func grammarOutcome(resp AIResponse, callErr error) (cards []CardCreate, fail Gr
 		} `json:"cards"`
 	}
 	if err := json.Unmarshal([]byte(resp.Text), &answer, json.RejectUnknownMembers(true)); err != nil {
-		return nil, GrammarCheckErrorInvalid, "not the JSON of the schema"
+		return nil, Invalid, false, "not the JSON of the schema"
 	}
 	if len(answer.Cards) > 10 {
-		return nil, GrammarCheckErrorInvalid, fmt.Sprintf("%d cards", len(answer.Cards))
+		return nil, Invalid, false, fmt.Sprintf("%d cards", len(answer.Cards))
 	}
 	cards = make([]CardCreate, len(answer.Cards))
 	for i, a := range answer.Cards {
 		cards[i] = CardCreate{Kind: new(CardKindGrammar), Pl: a.Answer, ExamplePl: a.Sentence, AlternativesPl: a.Alternatives, Grammar: &Grammar{
 			Topic: a.Topic, Used: a.Used, Right: a.Right, Hint: a.Hint, Facts: a.Facts, Slots: a.Slots, Rule: a.Rule, Examples: a.Examples, Table: a.Table}}
 		if msg := checkGrammarCard(&cards[i]); msg != "" {
-			return nil, GrammarCheckErrorInvalid, fmt.Sprintf("card %d: %s", i+1, msg)
+			return nil, Invalid, false, fmt.Sprintf("card %d: %s", i+1, msg)
 		}
 	}
-	return cards, "", ""
+	return cards, "", false, ""
 }

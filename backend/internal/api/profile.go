@@ -1,20 +1,17 @@
 package api
 
 import (
-	"context"
-	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/aws/aws-lambda-go/events"
 	"github.com/jackc/pgx/v5"
 )
 
 // trimmedText removes the spaces at the ends of a text. ok reports that the result has 1 to max characters and
-// no character that breaks a line or changes the direction of text: a name goes into the invitation email as
-// plain text, and a card text is shown to the other members of the group.
+// no character that breaks a line or changes the direction of text: card texts are shown to other members of the group.
 func trimmedText(s string, max int) (text string, ok bool) {
 	text = strings.TrimSpace(s)
 	n := utf8.RuneCountInString(text)
@@ -23,78 +20,93 @@ func trimmedText(s string, max int) (text string, ok bool) {
 	})
 }
 
+var errUserNotFound = errors.New("user not found")
+
 // patchMe changes the profile fields that the body names. A field that the body leaves out keeps its value.
-func (s *Server) patchMe(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub := subject(req)
-	if sub == "" {
-		return jsonResponse(http.StatusUnauthorized, Error{Message: "unauthorized"})
-	}
+func (s *Server) patchMe(w http.ResponseWriter, r *http.Request) {
+	sub := caller(r).userID
 	var update MeUpdate
-	if err := json.Unmarshal([]byte(req.Body), &update); err != nil {
-		return jsonResponse(http.StatusBadRequest, Error{Message: "invalid JSON body"})
+	if !decodeJSON(w, r, &update) {
+		return
 	}
 	if update.DisplayName != nil {
 		name, ok := trimmedText(*update.DisplayName, 40)
 		if !ok {
-			return jsonResponse(http.StatusBadRequest, Error{Message: "displayName must have 1 to 40 characters"})
+			writeJSON(w, http.StatusBadRequest, Error{Message: "displayName must have 1 to 40 characters"})
+			return
 		}
 		update.DisplayName = &name
 	}
 	if update.Direction != nil && !update.Direction.Valid() {
-		return jsonResponse(http.StatusBadRequest, Error{Message: "direction must be ru-pl or pl-ru"})
+		writeJSON(w, http.StatusBadRequest, Error{Message: "direction must be ru-pl or pl-ru"})
+		return
 	}
-	// The first call of a new user can be this one, so the row is made first.
-	if _, err := s.me(ctx, sub); err != nil {
-		return serverError(ctx, req, sub, err)
-	}
+	ctx := r.Context()
 	var me Me
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx,
+		tag, err := tx.Exec(ctx,
 			"UPDATE users SET display_name = COALESCE($2, display_name), direction = COALESCE($3, direction), reminder = COALESCE($4, reminder) WHERE id = $1",
-			sub, update.DisplayName, (*string)(update.Direction), update.Reminder); err != nil {
+			sub, update.DisplayName, (*string)(update.Direction), update.Reminder)
+		if err != nil {
 			return err
 		}
-		var err error
-		me, _, err = readUser(ctx, tx, sub)
+		if tag.RowsAffected() == 0 {
+			return errUserNotFound
+		}
+		var found bool
+		me, found, err = readUser(ctx, tx, sub)
+		if err == nil && !found {
+			return errUserNotFound
+		}
 		return err
 	})
-	if err != nil {
-		return serverError(ctx, req, sub, err)
+	if errors.Is(err, errUserNotFound) {
+		writeJSON(w, http.StatusUnauthorized, Error{Message: "unauthorized"})
+		return
 	}
-	return jsonResponse(http.StatusOK, me)
+	if err != nil {
+		serverError(w, r, sub, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, me)
 }
 
 // putConsent stores the AI consent time. A second call keeps the first time.
-func (s *Server) putConsent(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub := subject(req)
-	if sub == "" {
-		return jsonResponse(http.StatusUnauthorized, Error{Message: "unauthorized"})
-	}
-	if _, err := s.me(ctx, sub); err != nil {
-		return serverError(ctx, req, sub, err)
-	}
+func (s *Server) putConsent(w http.ResponseWriter, r *http.Request) {
+	sub := caller(r).userID
+	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, "UPDATE users SET ai_consent_at = COALESCE(ai_consent_at, now()) WHERE id = $1", sub)
-		return err
+		tag, err := tx.Exec(ctx, "UPDATE users SET ai_consent_at = COALESCE(ai_consent_at, now()) WHERE id = $1", sub)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errUserNotFound
+		}
+		return nil
 	})
-	if err != nil {
-		return serverError(ctx, req, sub, err)
+	if errors.Is(err, errUserNotFound) {
+		writeJSON(w, http.StatusUnauthorized, Error{Message: "unauthorized"})
+		return
 	}
-	return noContent()
+	if err != nil {
+		serverError(w, r, sub, err)
+		return
+	}
+	writeNoContent(w)
 }
 
-// deleteConsent removes the AI consent. A missing row has no consent, so it needs no row.
-func (s *Server) deleteConsent(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub := subject(req)
-	if sub == "" {
-		return jsonResponse(http.StatusUnauthorized, Error{Message: "unauthorized"})
-	}
+// deleteConsent removes the AI consent.
+func (s *Server) deleteConsent(w http.ResponseWriter, r *http.Request) {
+	sub := caller(r).userID
+	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, "UPDATE users SET ai_consent_at = NULL WHERE id = $1", sub)
 		return err
 	})
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		serverError(w, r, sub, err)
+		return
 	}
-	return noContent()
+	writeNoContent(w)
 }

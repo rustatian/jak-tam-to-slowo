@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"net/http"
 	"reflect"
 	"slices"
 	"testing"
@@ -263,10 +264,7 @@ func TestGetStudyQueue(t *testing.T) {
 			}
 			before := countRows(t, pool, "card_progress")
 
-			resp, err := srv.Handle(ctx, groupRequest("GET /v1/groups/{groupId}/study", tt.sub, "", map[string]string{"groupId": rodzina}))
-			if err != nil {
-				t.Fatalf("Handle returned error %v", err)
-			}
+			resp := callHandler(srv, http.MethodGet, "/v1/groups/"+rodzina+"/study", tt.sub, "")
 			if resp.StatusCode != tt.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", resp.StatusCode, tt.wantStatus, resp.Body)
 			}

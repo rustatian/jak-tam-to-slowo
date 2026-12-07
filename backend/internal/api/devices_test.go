@@ -10,18 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aws/aws-lambda-go/events"
-
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/apns"
 )
 
-func deviceRequest(route, sub, token, body string) events.APIGatewayV2HTTPRequest {
-	req := apiRequest(route, sub, body)
-	req.PathParameters = map[string]string{"token": token}
-	return req
-}
-
-func testToken(fill string) string {
+func testDeviceToken(fill string) string {
 	return strings.Repeat(fill, 32)
 }
 
@@ -29,38 +21,38 @@ func TestDeviceRoutes(t *testing.T) {
 	pool, srv, _, _ := raceFixture(t)
 	ctx := context.Background()
 
-	tokUpper := strings.ToUpper(testToken("a1"))
+	tokUpper := strings.ToUpper(testDeviceToken("a1"))
 	tokLower := strings.ToLower(tokUpper)
 
 	// Missing auth -> 401.
-	if resp, err := srv.Handle(ctx, deviceRequest("PUT /v1/me/devices/{token}", "", tokUpper, "")); err != nil || resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("unauth PUT = %v %d, want 401", err, resp.StatusCode)
+	if resp := callHandler(srv, http.MethodPut, "/v1/me/devices/"+tokUpper, "", ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth PUT = %d, want 401", resp.StatusCode)
 	}
-	if resp, err := srv.Handle(ctx, deviceRequest("DELETE /v1/me/devices/{token}", "", tokUpper, "")); err != nil || resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("unauth DELETE = %v %d, want 401", err, resp.StatusCode)
+	if resp := callHandler(srv, http.MethodDelete, "/v1/me/devices/"+tokUpper, "", ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth DELETE = %d, want 401", resp.StatusCode)
 	}
 
 	// Invalid tokens -> 400.
 	for _, bad := range []string{"short", strings.Repeat("a", 63), strings.Repeat("a", 65), strings.Repeat("a", 202), strings.Repeat("zz", 32)} {
-		if resp, err := srv.Handle(ctx, deviceRequest("PUT /v1/me/devices/{token}", subOla, bad, "")); err != nil || resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("PUT bad token %q = %v %d, want 400", bad, err, resp.StatusCode)
+		if resp := callHandler(srv, http.MethodPut, "/v1/me/devices/"+bad, subOla, ""); resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("PUT bad token %q = %d, want 400", bad, resp.StatusCode)
 		}
-		if resp, err := srv.Handle(ctx, deviceRequest("DELETE /v1/me/devices/{token}", subOla, bad, "")); err != nil || resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("DELETE bad token %q = %v %d, want 400", bad, err, resp.StatusCode)
+		if resp := callHandler(srv, http.MethodDelete, "/v1/me/devices/"+bad, subOla, ""); resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("DELETE bad token %q = %d, want 400", bad, resp.StatusCode)
 		}
 	}
 
 	// Invalid body / environment -> 400.
-	if resp, err := srv.Handle(ctx, deviceRequest("PUT /v1/me/devices/{token}", subOla, tokUpper, `{bad`)); err != nil || resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("PUT bad json = %v %d, want 400", err, resp.StatusCode)
+	if resp := callHandler(srv, http.MethodPut, "/v1/me/devices/"+tokUpper, subOla, `{bad`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("PUT bad json = %d, want 400", resp.StatusCode)
 	}
-	if resp, err := srv.Handle(ctx, deviceRequest("PUT /v1/me/devices/{token}", subOla, tokUpper, `{"environment":"staging"}`)); err != nil || resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("PUT bad env = %v %d, want 400", err, resp.StatusCode)
+	if resp := callHandler(srv, http.MethodPut, "/v1/me/devices/"+tokUpper, subOla, `{"environment":"staging"}`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("PUT bad env = %d, want 400", resp.StatusCode)
 	}
 
 	// Register with empty body defaults to production and lowercases the token.
-	if resp, err := srv.Handle(ctx, deviceRequest("PUT /v1/me/devices/{token}", subOla, tokUpper, "")); err != nil || resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("PUT default = %v %d %s, want 204", err, resp.StatusCode, resp.Body)
+	if resp := callHandler(srv, http.MethodPut, "/v1/me/devices/"+tokUpper, subOla, ""); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("PUT default = %d %s, want 204", resp.StatusCode, resp.Body)
 	}
 	var gotUser, gotEnv string
 	if err := pool.QueryRow(ctx, "SELECT user_id, environment FROM devices WHERE token = $1", tokLower).Scan(&gotUser, &gotEnv); err != nil {
@@ -71,8 +63,8 @@ func TestDeviceRoutes(t *testing.T) {
 	}
 
 	// Re-register with sandbox updates environment.
-	if resp, err := srv.Handle(ctx, deviceRequest("PUT /v1/me/devices/{token}", subOla, tokLower, `{"environment":"sandbox"}`)); err != nil || resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("PUT sandbox = %v %d, want 204", err, resp.StatusCode)
+	if resp := callHandler(srv, http.MethodPut, "/v1/me/devices/"+tokLower, subOla, `{"environment":"sandbox"}`); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("PUT sandbox = %d, want 204", resp.StatusCode)
 	}
 	if err := pool.QueryRow(ctx, "SELECT user_id, environment FROM devices WHERE token = $1", tokLower).Scan(&gotUser, &gotEnv); err != nil {
 		t.Fatal(err)
@@ -82,8 +74,8 @@ func TestDeviceRoutes(t *testing.T) {
 	}
 
 	// Registering the same physical device under another account transfers ownership.
-	if resp, err := srv.Handle(ctx, deviceRequest("PUT /v1/me/devices/{token}", subAdam, tokLower, `{"environment":"production"}`)); err != nil || resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("PUT transfer = %v %d, want 204", err, resp.StatusCode)
+	if resp := callHandler(srv, http.MethodPut, "/v1/me/devices/"+tokLower, subAdam, `{"environment":"production"}`); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("PUT transfer = %d, want 204", resp.StatusCode)
 	}
 	if err := pool.QueryRow(ctx, "SELECT user_id, environment FROM devices WHERE token = $1", tokLower).Scan(&gotUser, &gotEnv); err != nil {
 		t.Fatal(err)
@@ -93,44 +85,43 @@ func TestDeviceRoutes(t *testing.T) {
 	}
 
 	// Ola cannot delete Adam's token; Adam can delete it, and repeating delete is idempotent.
-	if resp, err := srv.Handle(ctx, deviceRequest("DELETE /v1/me/devices/{token}", subOla, tokLower, "")); err != nil || resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("DELETE by other user = %v %d, want 204", err, resp.StatusCode)
+	if resp := callHandler(srv, http.MethodDelete, "/v1/me/devices/"+tokLower, subOla, ""); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE by other user = %d, want 204", resp.StatusCode)
 	}
 	if n := countQuery(t, pool, "SELECT COUNT(*) FROM devices WHERE token = $1", tokLower); n != 1 {
 		t.Fatalf("token deleted by wrong user, count = %d", n)
 	}
-	if resp, err := srv.Handle(ctx, deviceRequest("DELETE /v1/me/devices/{token}", subAdam, tokUpper, "")); err != nil || resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("DELETE by owner = %v %d, want 204", err, resp.StatusCode)
+	if resp := callHandler(srv, http.MethodDelete, "/v1/me/devices/"+tokLower, subAdam, ""); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE by owner = %d, want 204", resp.StatusCode)
+	}
+	if resp := callHandler(srv, http.MethodDelete, "/v1/me/devices/"+tokLower, subAdam, ""); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("repeat DELETE = %d, want 204", resp.StatusCode)
 	}
 	if n := countQuery(t, pool, "SELECT COUNT(*) FROM devices WHERE token = $1", tokLower); n != 0 {
-		t.Fatalf("token not deleted, count = %d", n)
-	}
-	if resp, err := srv.Handle(ctx, deviceRequest("DELETE /v1/me/devices/{token}", subAdam, tokLower, "")); err != nil || resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("repeat DELETE = %v %d, want 204", err, resp.StatusCode)
+		t.Fatalf("token remaining after delete = %d", n)
 	}
 
-	// Registering more than maxDevicesPerUser prunes the oldest devices for that user.
-	for i := range maxDevicesPerUser + 3 {
+	// Per-user device cap prunes oldest tokens beyond 20.
+	for i := range 22 {
 		tok := fmt.Sprintf("%064x", i+1)
-		if resp, err := srv.Handle(ctx, deviceRequest("PUT /v1/me/devices/{token}", subOla, tok, "")); err != nil || resp.StatusCode != http.StatusNoContent {
-			t.Fatalf("PUT device %d = %v %d", i, err, resp.StatusCode)
+		if resp := callHandler(srv, http.MethodPut, "/v1/me/devices/"+tok, subMarek, ""); resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("cap PUT %d = %d, want 204", i, resp.StatusCode)
 		}
 	}
-	if n := countQuery(t, pool, "SELECT COUNT(*) FROM devices WHERE user_id = $1", subOla); n != maxDevicesPerUser {
-		t.Fatalf("device cap count = %d, want %d", n, maxDevicesPerUser)
+	if n := countQuery(t, pool, "SELECT COUNT(*) FROM devices WHERE user_id = $1", subMarek); n != maxDevicesPerUser {
+		t.Fatalf("device count = %d, want %d", n, maxDevicesPerUser)
 	}
 }
 
 func TestRacePushNotificationsAnd410Cleanup(t *testing.T) {
 	pool, srv, rodzina, _ := raceFixture(t)
-	ctx := context.Background()
 
 	cardID := insertTranslationCard(t, pool, rodzina, "Dom", "Дом", false, time.Now())
 
-	tokOla := testToken("11")
-	tokAdamProd := testToken("22")
-	tokAdamSandbox := testToken("33")
-	tokMarek := testToken("44")
+	tokOla := testDeviceToken("11")
+	tokAdamProd := testDeviceToken("22")
+	tokAdamSandbox := testDeviceToken("33")
+	tokMarek := testDeviceToken("44")
 
 	for _, reg := range []struct {
 		sub, tok, body string
@@ -140,8 +131,8 @@ func TestRacePushNotificationsAnd410Cleanup(t *testing.T) {
 		{subAdam, tokAdamSandbox, `{"environment":"sandbox"}`},
 		{subMarek, tokMarek, ""},
 	} {
-		if resp, err := srv.Handle(ctx, deviceRequest("PUT /v1/me/devices/{token}", reg.sub, reg.tok, reg.body)); err != nil || resp.StatusCode != http.StatusNoContent {
-			t.Fatalf("register %s: %v %d", reg.sub, err, resp.StatusCode)
+		if resp := callHandler(srv, http.MethodPut, "/v1/me/devices/"+reg.tok, reg.sub, reg.body); resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("register %s: %d", reg.sub, resp.StatusCode)
 		}
 	}
 
@@ -201,8 +192,8 @@ func TestRacePushNotificationsAnd410Cleanup(t *testing.T) {
 		t.Fatalf("join pushes = %+v, want 1 push to Ola", got)
 	}
 	resetSent()
-	if resp, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/races/{raceId}/participants", subAdam, "", map[string]string{"groupId": rodzina, "raceId": race.Id})); err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("repeat join = %v %d, want 200", err, resp.StatusCode)
+	if resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/races/"+race.Id+"/participants", subAdam, ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("repeat join = %d, want 200", resp.StatusCode)
 	}
 	if len(getSent()) != 0 {
 		t.Fatalf("repeat join sent pushes: %+v", getSent())
@@ -220,8 +211,8 @@ func TestRacePushNotificationsAnd410Cleanup(t *testing.T) {
 	mu.Unlock()
 
 	winBody := fmt.Sprintf(`{"attemptId":"00000000-0000-0000-0000-000000000901","cardId":%q,"progressVersion":0,"direction":"ru-pl","answer":"Dom","raceId":%q}`, cardID, race.Id)
-	if resp, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subOla, winBody, map[string]string{"groupId": rodzina})); err != nil || resp.StatusCode != http.StatusCreated {
-		t.Fatalf("winning review = %v %d %s", err, resp.StatusCode, resp.Body)
+	if resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, winBody); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("winning review = %d %s", resp.StatusCode, resp.Body)
 	}
 	got = getSent()
 	if len(got) != 2 {
@@ -241,8 +232,8 @@ func TestRacePushNotificationsAnd410Cleanup(t *testing.T) {
 
 	// Replay of the winning review returns 200 and sends no push.
 	resetSent()
-	if resp, err := srv.Handle(ctx, groupRequest("POST /v1/groups/{groupId}/reviews", subOla, winBody, map[string]string{"groupId": rodzina})); err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("replay winning review = %v %d", err, resp.StatusCode)
+	if resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, winBody); resp.StatusCode != http.StatusOK {
+		t.Fatalf("replay winning review = %d", resp.StatusCode)
 	}
 	if len(getSent()) != 0 {
 		t.Fatalf("replayed winning review sent pushes: %+v", getSent())
@@ -256,8 +247,8 @@ func TestRacePushNotificationsAnd410Cleanup(t *testing.T) {
 	race2 := startRaceOK(t, srv, subOla, rodzina, `{"direction":"pl-ru","target":5}`)
 	joinRaceOK(t, srv, subAdam, rodzina, race2.Id)
 	resetSent()
-	if resp, err := srv.Handle(ctx, groupRequest("DELETE /v1/groups/{groupId}/races/{raceId}", subAdam, "", map[string]string{"groupId": rodzina, "raceId": race2.Id})); err != nil || resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("cancel race = %v %d %s, want 204", err, resp.StatusCode, resp.Body)
+	if resp := callHandler(srv, http.MethodDelete, "/v1/groups/"+rodzina+"/races/"+race2.Id, subAdam, ""); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("cancel race = %d %s, want 204", resp.StatusCode, resp.Body)
 	}
 	got = getSent()
 	if len(got) != 1 || got[0].Token != tokOla || got[0].Event != "cancelled" || !strings.Contains(got[0].Body, "Adam") {

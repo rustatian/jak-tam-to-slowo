@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/aws/aws-lambda-go/events"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -87,22 +86,25 @@ func loadRaceParticipants(ctx context.Context, q interface {
 }
 
 // startRace starts an open race in the group and joins the caller with score 0.
-func (s *Server) startRace(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	me, fail := s.member(ctx, req)
-	if fail != nil {
-		return *fail
+func (s *Server) startRace(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.member(w, r)
+	if !ok {
+		return
 	}
 	var body RaceCreate
-	if err := json.Unmarshal([]byte(req.Body), &body); err != nil {
-		return jsonResponse(http.StatusBadRequest, Error{Message: "invalid JSON body"})
+	if !decodeJSON(w, r, &body) {
+		return
 	}
 	switch {
 	case !body.Direction.Valid():
-		return jsonResponse(http.StatusBadRequest, Error{Message: "direction must be ru-pl or pl-ru"})
+		writeJSON(w, http.StatusBadRequest, Error{Message: "direction must be ru-pl or pl-ru"})
+		return
 	case body.Target < raceTargetMin || body.Target > raceTargetMax:
-		return jsonResponse(http.StatusBadRequest, Error{Message: "target must be a whole number from 1 to 100"})
+		writeJSON(w, http.StatusBadRequest, Error{Message: "target must be a whole number from 1 to 100"})
+		return
 	}
-	groupID := req.PathParameters["groupId"]
+	ctx := r.Context()
+	groupID := r.PathValue("groupId")
 	var race Race
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var err error
@@ -127,53 +129,61 @@ func (s *Server) startRace(ctx context.Context, req events.APIGatewayV2HTTPReque
 		return nil
 	})
 	if errors.Is(err, errOpenRaceExists) {
-		return jsonResponse(http.StatusConflict, Error{Message: "a race is already open"})
+		writeJSON(w, http.StatusConflict, Error{Message: "a race is already open"})
+		return
 	}
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	s.notifyRace(ctx, groupID, race.Id, me.Id, me.DisplayName, "started", race.Target)
-	return jsonResponse(http.StatusCreated, race)
+	writeJSON(w, http.StatusCreated, race)
 }
 
 // getCurrentRace returns the open race of the group, or 204 when no race is open.
-func (s *Server) getCurrentRace(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	me, fail := s.member(ctx, req)
-	if fail != nil {
-		return *fail
+func (s *Server) getCurrentRace(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.member(w, r)
+	if !ok {
+		return
 	}
+	ctx := r.Context()
 	race, err := scanRace(s.DB.QueryRow(ctx,
 		"SELECT "+raceColumns+" FROM races WHERE group_id = $1 AND status = 'open'",
-		req.PathParameters["groupId"]))
+		r.PathValue("groupId")))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return noContent()
+		writeNoContent(w)
+		return
 	}
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	byRace, err := loadRaceParticipants(ctx, s.DB, []string{race.Id})
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	race.Participants = byRace[race.Id]
-	return jsonResponse(http.StatusOK, race)
+	writeJSON(w, http.StatusOK, race)
 }
 
 // listRaces lists past (finished or cancelled) races of the group, newest finished first.
-func (s *Server) listRaces(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	me, fail := s.member(ctx, req)
-	if fail != nil {
-		return *fail
+func (s *Server) listRaces(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.member(w, r)
+	if !ok {
+		return
 	}
-	query, err := url.ParseQuery(req.RawQueryString)
+	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		return jsonResponse(http.StatusBadRequest, Error{Message: "invalid query string"})
+		writeJSON(w, http.StatusBadRequest, Error{Message: "invalid query string"})
+		return
 	}
 	limit := raceListDefault
 	if query.Has("limit") {
 		limit, err = strconv.Atoi(query.Get("limit"))
 		if err != nil || limit < 1 || limit > raceListMax {
-			return jsonResponse(http.StatusBadRequest, Error{Message: "limit must be a whole number from 1 to 100"})
+			writeJSON(w, http.StatusBadRequest, Error{Message: "limit must be a whole number from 1 to 100"})
+			return
 		}
 	}
 	var afterTime *time.Time
@@ -182,16 +192,19 @@ func (s *Server) listRaces(ctx context.Context, req events.APIGatewayV2HTTPReque
 		var key raceKey
 		b, err := base64.RawURLEncoding.DecodeString(query.Get("after"))
 		if err != nil || json.Unmarshal(b, &key) != nil || key.FinishedAt.IsZero() {
-			return jsonResponse(http.StatusBadRequest, Error{Message: "invalid after"})
+			writeJSON(w, http.StatusBadRequest, Error{Message: "invalid after"})
+			return
 		}
 		var ok bool
 		afterID, ok = parseUUID(key.ID)
 		if !ok {
-			return jsonResponse(http.StatusBadRequest, Error{Message: "invalid after"})
+			writeJSON(w, http.StatusBadRequest, Error{Message: "invalid after"})
+			return
 		}
 		afterTime = &key.FinishedAt
 	}
-	groupID := req.PathParameters["groupId"]
+	ctx := r.Context()
+	groupID := r.PathValue("groupId")
 	var rows pgx.Rows
 	if afterTime == nil {
 		rows, err = s.DB.Query(ctx,
@@ -206,19 +219,20 @@ func (s *Server) listRaces(ctx context.Context, req events.APIGatewayV2HTTPReque
 			groupID, *afterTime, afterID, limit+1)
 	}
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	races, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Race, error) { return scanRace(row) })
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	var next *string
 	if len(races) > limit {
 		races = races[:limit]
 		last := races[limit-1]
 		b, _ := json.Marshal(raceKey{FinishedAt: *last.FinishedAt, ID: last.Id})
-		s := base64.RawURLEncoding.EncodeToString(b)
-		next = &s
+		next = new(base64.RawURLEncoding.EncodeToString(b))
 	}
 	if races == nil {
 		races = []Race{}
@@ -229,25 +243,28 @@ func (s *Server) listRaces(ctx context.Context, req events.APIGatewayV2HTTPReque
 	}
 	byRace, err := loadRaceParticipants(ctx, s.DB, ids)
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	for i := range races {
 		races[i].Participants = byRace[races[i].Id]
 	}
-	return jsonResponse(http.StatusOK, Races{Races: races, Next: next})
+	writeJSON(w, http.StatusOK, Races{Races: races, Next: next})
 }
 
 // joinRace adds the signed-in group member to an open race. Repeat joins return 200 without changing the race.
-func (s *Server) joinRace(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	me, fail := s.member(ctx, req)
-	if fail != nil {
-		return *fail
-	}
-	raceID, ok := parseUUID(req.PathParameters["raceId"])
+func (s *Server) joinRace(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.member(w, r)
 	if !ok {
-		return jsonResponse(http.StatusNotFound, Error{Message: "race not found"})
+		return
 	}
-	groupID := req.PathParameters["groupId"]
+	raceID, ok := parseUUID(r.PathValue("raceId"))
+	if !ok {
+		writeJSON(w, http.StatusNotFound, Error{Message: "race not found"})
+		return
+	}
+	ctx := r.Context()
+	groupID := r.PathValue("groupId")
 	var race Race
 	var status int
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
@@ -296,29 +313,34 @@ func (s *Server) joinRace(ctx context.Context, req events.APIGatewayV2HTTPReques
 	})
 	switch {
 	case errors.Is(err, errRaceNotFound):
-		return jsonResponse(http.StatusNotFound, Error{Message: "race not found"})
+		writeJSON(w, http.StatusNotFound, Error{Message: "race not found"})
+		return
 	case errors.Is(err, errRaceNotOpen):
-		return jsonResponse(http.StatusConflict, Error{Message: "race is not open"})
+		writeJSON(w, http.StatusConflict, Error{Message: "race is not open"})
+		return
 	case err != nil:
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	if status == http.StatusCreated {
 		s.notifyRace(ctx, groupID, race.Id, me.Id, me.DisplayName, "joined", race.Target)
 	}
-	return jsonResponse(status, race)
+	writeJSON(w, status, race)
 }
 
 // cancelRace cancels an open race. Only a participant of the race can cancel it.
-func (s *Server) cancelRace(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	me, fail := s.member(ctx, req)
-	if fail != nil {
-		return *fail
-	}
-	raceID, ok := parseUUID(req.PathParameters["raceId"])
+func (s *Server) cancelRace(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.member(w, r)
 	if !ok {
-		return jsonResponse(http.StatusNotFound, Error{Message: "race not found"})
+		return
 	}
-	groupID := req.PathParameters["groupId"]
+	raceID, ok := parseUUID(r.PathValue("raceId"))
+	if !ok {
+		writeJSON(w, http.StatusNotFound, Error{Message: "race not found"})
+		return
+	}
+	ctx := r.Context()
+	groupID := r.PathValue("groupId")
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var status RaceStatus
 		err := tx.QueryRow(ctx,
@@ -356,16 +378,20 @@ func (s *Server) cancelRace(ctx context.Context, req events.APIGatewayV2HTTPRequ
 	})
 	switch {
 	case errors.Is(err, errRaceNotFound):
-		return jsonResponse(http.StatusNotFound, Error{Message: "race not found"})
+		writeJSON(w, http.StatusNotFound, Error{Message: "race not found"})
+		return
 	case errors.Is(err, errNotParticipant):
-		return jsonResponse(http.StatusForbidden, Error{Message: "only a participant can cancel the race"})
+		writeJSON(w, http.StatusForbidden, Error{Message: "only a participant can cancel the race"})
+		return
 	case errors.Is(err, errRaceNotOpen):
-		return jsonResponse(http.StatusConflict, Error{Message: "race is not open"})
+		writeJSON(w, http.StatusConflict, Error{Message: "race is not open"})
+		return
 	case err != nil:
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	s.notifyRace(ctx, groupID, raceID.String(), me.Id, me.DisplayName, "cancelled", 0)
-	return noContent()
+	writeNoContent(w)
 }
 
 // raceStudyQueue sorts all non-archived translation cards of a group for training in a race:
@@ -396,38 +422,45 @@ func raceStudyQueue(dir Direction, rows []studyRow, seen map[string]int) RaceStu
 }
 
 // getRaceStudyQueue returns up to 10 translation cards for training in an open race.
-func (s *Server) getRaceStudyQueue(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	me, fail := s.member(ctx, req)
-	if fail != nil {
-		return *fail
-	}
-	raceID, ok := parseUUID(req.PathParameters["raceId"])
+func (s *Server) getRaceStudyQueue(w http.ResponseWriter, r *http.Request) {
+	me, ok := s.member(w, r)
 	if !ok {
-		return jsonResponse(http.StatusNotFound, Error{Message: "race not found"})
+		return
 	}
-	groupID := req.PathParameters["groupId"]
+	raceID, ok := parseUUID(r.PathValue("raceId"))
+	if !ok {
+		writeJSON(w, http.StatusNotFound, Error{Message: "race not found"})
+		return
+	}
+	ctx := r.Context()
+	groupID := r.PathValue("groupId")
 	var dir Direction
 	var status RaceStatus
 	err := s.DB.QueryRow(ctx,
 		"SELECT direction, status FROM races WHERE group_id = $1 AND id = $2",
 		groupID, raceID).Scan(&dir, &status)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return jsonResponse(http.StatusNotFound, Error{Message: "race not found"})
+		writeJSON(w, http.StatusNotFound, Error{Message: "race not found"})
+		return
 	}
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	var participant bool
 	if err := s.DB.QueryRow(ctx,
 		"SELECT EXISTS (SELECT 1 FROM race_participants WHERE race_id = $1 AND user_id = $2)",
 		raceID, me.Id).Scan(&participant); err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	if !participant {
-		return jsonResponse(http.StatusForbidden, Error{Message: "not a participant of this race"})
+		writeJSON(w, http.StatusForbidden, Error{Message: "not a participant of this race"})
+		return
 	}
 	if status != Open {
-		return jsonResponse(http.StatusConflict, Error{Message: "race is not open"})
+		writeJSON(w, http.StatusConflict, Error{Message: "race is not open"})
+		return
 	}
 	rows, err := s.DB.Query(ctx,
 		"SELECT "+cardColumns+", created_at, COALESCE(correct, 0), COALESCE(incorrect, 0), last_correct_at, last_incorrect_at, COALESCE(version, 0) "+
@@ -435,7 +468,8 @@ func (s *Server) getRaceStudyQueue(ctx context.Context, req events.APIGatewayV2H
 			"WHERE group_id = $1 AND kind = 'translation' AND NOT archived",
 		groupID, me.Id)
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (studyRow, error) {
 		var r studyRow
@@ -445,13 +479,15 @@ func (s *Server) getRaceStudyQueue(ctx context.Context, req events.APIGatewayV2H
 		return r, err
 	})
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	seenRows, err := s.DB.Query(ctx,
 		"SELECT card_id, COUNT(*) FROM race_events WHERE race_id = $1 AND user_id = $2 GROUP BY card_id",
 		raceID, me.Id)
 	if err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
 	defer seenRows.Close()
 	seen := map[string]int{}
@@ -459,12 +495,14 @@ func (s *Server) getRaceStudyQueue(ctx context.Context, req events.APIGatewayV2H
 		var cardID string
 		var n int
 		if err := seenRows.Scan(&cardID, &n); err != nil {
-			return serverError(ctx, req, me.Id, err)
+			serverError(w, r, me.Id, err)
+			return
 		}
 		seen[cardID] = n
 	}
 	if err := seenRows.Err(); err != nil {
-		return serverError(ctx, req, me.Id, err)
+		serverError(w, r, me.Id, err)
+		return
 	}
-	return jsonResponse(http.StatusOK, raceStudyQueue(dir, list, seen))
+	writeJSON(w, http.StatusOK, raceStudyQueue(dir, list, seen))
 }

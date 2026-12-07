@@ -1,25 +1,22 @@
 package api
 
 import (
-	"context"
 	"errors"
 	"net/http"
 
-	"github.com/aws/aws-lambda-go/events"
 	"github.com/jackc/pgx/v5"
 )
 
 // deleteMe deletes all backend rows owned by the signed-in user in one transaction, unlinks past race rows,
 // and deletes their group when they are the last member.
-func (s *Server) deleteMe(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub := subject(req)
-	if sub == "" {
-		return jsonResponse(http.StatusUnauthorized, Error{Message: "unauthorized"})
-	}
+func (s *Server) deleteMe(w http.ResponseWriter, r *http.Request) {
+	sub := caller(r).userID
 	subID, ok := parseUUID(sub)
 	if !ok {
-		return noContent()
+		writeNoContent(w)
+		return
 	}
+	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var groupID *string
 		err := tx.QueryRow(ctx, "SELECT group_id FROM users WHERE id = $1", subID).Scan(&groupID)
@@ -44,7 +41,8 @@ func (s *Server) deleteMe(ctx context.Context, req events.APIGatewayV2HTTPReques
 		return err
 	})
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		serverError(w, r, sub, err)
+		return
 	}
-	return noContent()
+	writeNoContent(w)
 }

@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/aws/aws-lambda-go/events"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -48,22 +48,17 @@ func groupFixture(t *testing.T) (pool *pgxpool.Pool, srv *Server, rodzina, praca
 		t.Fatal(err)
 	}
 	user := func(sub, email, name string, group *string) {
-		if _, err := pool.Exec(ctx, "INSERT INTO users (id, email, display_name, group_id) VALUES ($1, $2, $3, $4)", sub, email, name, group); err != nil {
+		if _, err := pool.Exec(ctx, "INSERT INTO users (id, email, password_hash, display_name, group_id) VALUES ($1, $2, 'test-hash', $3, $4)", sub, email, name, group); err != nil {
 			t.Fatal(err)
 		}
+		insertTestSession(t, pool, sub)
 	}
 	user(subOla, "ola@example.com", "Ola", &rodzina)
 	user(subAdam, "adam@example.com", "Adam", &rodzina)
 	user(subEwa, "ewa@example.com", "Ewa", &praca)
 	user(subJan, "jan@example.com", "Jan", nil)
-	srv = &Server{DB: pool, EmailOf: func(context.Context, string) (string, error) { return "learner@example.com", nil }}
+	srv = &Server{DB: pool}
 	return pool, srv, rodzina, praca
-}
-
-func groupRequest(routeKey, sub, body string, params map[string]string) events.APIGatewayV2HTTPRequest {
-	req := apiRequest(routeKey, sub, body)
-	req.PathParameters = params
-	return req
 }
 
 // groupOf returns the group ID of a user; it is empty without a group and without a row.
@@ -108,7 +103,7 @@ func TestCreateGroup(t *testing.T) {
 		wantEmail  string // the email of the caller's row after the group is made
 	}{
 		{name: "creates the group with the caller as its member", sub: subJan, body: `{"name":"  Nowa  "}`, wantStatus: 201, wantName: "Nowa", wantEmail: "jan@example.com"},
-		{name: "the first call makes the user row", sub: subNone, body: `{"name":"Nowa"}`, wantStatus: 201, wantName: "Nowa", wantEmail: "learner@example.com"},
+		{name: "unregistered caller is unauthorized", sub: subNone, body: `{"name":"Nowa"}`, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
 		{name: "40 letters with diacritics pass", sub: subJan, body: `{"name":"` + strings.Repeat("ż", 40) + `"}`, wantStatus: 201, wantName: strings.Repeat("ż", 40), wantEmail: "jan@example.com"},
 		{name: "41 letters are rejected", sub: subJan, body: `{"name":"` + strings.Repeat("ż", 41) + `"}`, wantStatus: 400, wantBody: nameRule},
 		{name: "a blank name is rejected", sub: subJan, body: `{"name":"   "}`, wantStatus: 400, wantBody: nameRule},
@@ -123,10 +118,7 @@ func TestCreateGroup(t *testing.T) {
 			pool, srv, _, _ := groupFixture(t)
 			before := groupOf(t, pool, tt.sub)
 
-			resp, err := srv.Handle(ctx, apiRequest("POST /v1/groups", tt.sub, tt.body))
-			if err != nil {
-				t.Fatalf("Handle returned error %v", err)
-			}
+			resp := callHandler(srv, http.MethodPost, "/v1/groups", tt.sub, tt.body)
 			if resp.StatusCode != tt.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", resp.StatusCode, tt.wantStatus, resp.Body)
 			}
@@ -168,16 +160,12 @@ func TestCreateGroup(t *testing.T) {
 }
 
 func TestCreateGroupTwice(t *testing.T) {
-	ctx := context.Background()
 	pool, srv, _, _ := groupFixture(t)
 
 	statuses := make(chan int, 2)
 	for range 2 {
 		go func() {
-			resp, err := srv.Handle(ctx, apiRequest("POST /v1/groups", subJan, `{"name":"Nowa"}`))
-			if err != nil {
-				t.Errorf("Handle returned error %v", err)
-			}
+			resp := callHandler(srv, http.MethodPost, "/v1/groups", subJan, `{"name":"Nowa"}`)
 			statuses <- resp.StatusCode
 		}()
 	}
@@ -195,10 +183,9 @@ func TestCreateGroupTwice(t *testing.T) {
 }
 
 func TestGroup(t *testing.T) {
-	const get, patch = "GET /v1/groups/{groupId}", "PATCH /v1/groups/{groupId}"
 	tests := []struct {
 		name       string
-		routeKey   string
+		method     string
 		sub        string
 		groupID    string // the group ID of the path; empty for the ID of Rodzina
 		body       string
@@ -206,32 +193,28 @@ func TestGroup(t *testing.T) {
 		wantBody   string // empty when the answer is the group
 		wantName   string // the name of Rodzina after the call
 	}{
-		{name: "a member reads the group", routeKey: get, sub: subOla, wantStatus: 200, wantName: "Rodzina"},
-		{name: "a member of another group is refused", routeKey: get, sub: subEwa, wantStatus: 403, wantBody: notMember, wantName: "Rodzina"},
-		{name: "a user without a group is refused", routeKey: get, sub: subJan, wantStatus: 403, wantBody: notMember, wantName: "Rodzina"},
-		{name: "a user without a row is refused", routeKey: get, sub: subNone, wantStatus: 403, wantBody: notMember, wantName: "Rodzina"},
-		{name: "an ID that is not a group is refused", routeKey: get, sub: subOla, groupID: "nope", wantStatus: 403, wantBody: notMember, wantName: "Rodzina"},
-		{name: "a member renames the group, trimmed", routeKey: patch, sub: subOla, body: `{"name":"  Dom  "}`, wantStatus: 200, wantName: "Dom"},
-		{name: "an empty body keeps the name", routeKey: patch, sub: subOla, body: `{}`, wantStatus: 200, wantName: "Rodzina"},
-		{name: "41 letters are rejected", routeKey: patch, sub: subOla, body: `{"name":"` + strings.Repeat("ż", 41) + `"}`, wantStatus: 400, wantBody: nameRule, wantName: "Rodzina"},
-		{name: "a blank name is rejected", routeKey: patch, sub: subOla, body: `{"name":"   "}`, wantStatus: 400, wantBody: nameRule, wantName: "Rodzina"},
-		{name: "a name with a line break is rejected", routeKey: patch, sub: subOla, body: `{"name":"Dom\nKliknij tu"}`, wantStatus: 400, wantBody: nameRule, wantName: "Rodzina"},
-		{name: "a body that is not JSON is rejected", routeKey: patch, sub: subOla, body: `{"name":`, wantStatus: 400, wantBody: notJSON, wantName: "Rodzina"},
-		{name: "a member of another group cannot rename", routeKey: patch, sub: subEwa, body: `{"name":"Dom"}`, wantStatus: 403, wantBody: notMember, wantName: "Rodzina"},
+		{name: "a member reads the group", method: http.MethodGet, sub: subOla, wantStatus: 200, wantName: "Rodzina"},
+		{name: "a member of another group is refused", method: http.MethodGet, sub: subEwa, wantStatus: 403, wantBody: notMember, wantName: "Rodzina"},
+		{name: "a user without a group is refused", method: http.MethodGet, sub: subJan, wantStatus: 403, wantBody: notMember, wantName: "Rodzina"},
+		{name: "a user without a row is unauthorized", method: http.MethodGet, sub: subNone, wantStatus: 401, wantBody: `{"message":"unauthorized"}`, wantName: "Rodzina"},
+		{name: "an ID that is not a group is refused", method: http.MethodGet, sub: subOla, groupID: "nope", wantStatus: 403, wantBody: notMember, wantName: "Rodzina"},
+		{name: "a member renames the group, trimmed", method: http.MethodPatch, sub: subOla, body: `{"name":"  Dom  "}`, wantStatus: 200, wantName: "Dom"},
+		{name: "an empty body keeps the name", method: http.MethodPatch, sub: subOla, body: `{}`, wantStatus: 200, wantName: "Rodzina"},
+		{name: "41 letters are rejected", method: http.MethodPatch, sub: subOla, body: `{"name":"` + strings.Repeat("ż", 41) + `"}`, wantStatus: 400, wantBody: nameRule, wantName: "Rodzina"},
+		{name: "a blank name is rejected", method: http.MethodPatch, sub: subOla, body: `{"name":"   "}`, wantStatus: 400, wantBody: nameRule, wantName: "Rodzina"},
+		{name: "a name with a line break is rejected", method: http.MethodPatch, sub: subOla, body: `{"name":"Dom\nKliknij tu"}`, wantStatus: 400, wantBody: nameRule, wantName: "Rodzina"},
+		{name: "a body that is not JSON is rejected", method: http.MethodPatch, sub: subOla, body: `{"name":`, wantStatus: 400, wantBody: notJSON, wantName: "Rodzina"},
+		{name: "a member of another group cannot rename", method: http.MethodPatch, sub: subEwa, body: `{"name":"Dom"}`, wantStatus: 403, wantBody: notMember, wantName: "Rodzina"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
 			pool, srv, rodzina, _ := groupFixture(t)
 			groupID := tt.groupID
 			if groupID == "" {
 				groupID = rodzina
 			}
 
-			resp, err := srv.Handle(ctx, groupRequest(tt.routeKey, tt.sub, tt.body, map[string]string{"groupId": groupID}))
-			if err != nil {
-				t.Fatalf("Handle returned error %v", err)
-			}
+			resp := callHandler(srv, tt.method, "/v1/groups/"+groupID, tt.sub, tt.body)
 			if resp.StatusCode != tt.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", resp.StatusCode, tt.wantStatus, resp.Body)
 			}
@@ -300,10 +283,7 @@ func TestGroupMembers(t *testing.T) {
 				}
 			}
 
-			resp, err := srv.Handle(ctx, groupRequest("GET /v1/groups/{groupId}/members", tt.sub, "", map[string]string{"groupId": rodzina}))
-			if err != nil {
-				t.Fatalf("Handle returned error %v", err)
-			}
+			resp := callHandler(srv, http.MethodGet, "/v1/groups/"+rodzina+"/members", tt.sub, "")
 			if resp.StatusCode != tt.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", resp.StatusCode, tt.wantStatus, resp.Body)
 			}
@@ -352,14 +332,10 @@ func TestRemoveMember(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
 			pool, srv, rodzina, praca := groupFixture(t)
 			groupID := map[string]string{"Rodzina": rodzina, "Praca": praca}[tt.group]
 
-			resp, err := srv.Handle(ctx, groupRequest("DELETE /v1/groups/{groupId}/members/{userId}", tt.sub, "", map[string]string{"groupId": groupID, "userId": tt.userID}))
-			if err != nil {
-				t.Fatalf("Handle returned error %v", err)
-			}
+			resp := callHandler(srv, http.MethodDelete, "/v1/groups/"+groupID+"/members/"+tt.userID, tt.sub, "")
 			if resp.StatusCode != tt.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", resp.StatusCode, tt.wantStatus, resp.Body)
 			}
@@ -383,16 +359,15 @@ func TestRemoveMember(t *testing.T) {
 }
 
 func TestLeaveThenCreate(t *testing.T) {
-	ctx := context.Background()
 	pool, srv, _, praca := groupFixture(t)
 
-	resp, err := srv.Handle(ctx, groupRequest("DELETE /v1/groups/{groupId}/members/{userId}", subEwa, "", map[string]string{"groupId": praca, "userId": subEwa}))
-	if err != nil || resp.StatusCode != 204 {
-		t.Fatalf("leave: status = %d, error = %v (body %s)", resp.StatusCode, err, resp.Body)
+	resp := callHandler(srv, http.MethodDelete, "/v1/groups/"+praca+"/members/"+subEwa, subEwa, "")
+	if resp.StatusCode != 204 {
+		t.Fatalf("leave: status = %d (body %s)", resp.StatusCode, resp.Body)
 	}
-	resp, err = srv.Handle(ctx, apiRequest("POST /v1/groups", subEwa, `{"name":"Nowa"}`))
-	if err != nil || resp.StatusCode != 201 {
-		t.Fatalf("create: status = %d, error = %v (body %s)", resp.StatusCode, err, resp.Body)
+	resp = callHandler(srv, http.MethodPost, "/v1/groups", subEwa, `{"name":"Nowa"}`)
+	if resp.StatusCode != 201 {
+		t.Fatalf("create: status = %d (body %s)", resp.StatusCode, resp.Body)
 	}
 	if got := groupNameOf(t, pool, subEwa); got != "Nowa" {
 		t.Errorf("group of the user = %q, want Nowa", got)
@@ -413,16 +388,7 @@ func groupNames(t *testing.T, pool *pgxpool.Pool) []string {
 	return names
 }
 
-// memberChange is one request of TestMemberChangesAtTheSameInstant: the caller leaves the group, or accepts the
-// pending invitation of the group.
-type memberChange struct {
-	sub   string
-	kind  string // "leave" or "accept"
-	group string // the name of the group
-}
-
-// waitForLockWaits waits until n sessions of the pool wait for a lock. Each query through the pool is its own
-// transaction and reads the current state of the sessions; inside one transaction pg_stat_activity stays the same.
+// waitForLockWaits waits until n sessions of the pool wait for a lock.
 // https://www.postgresql.org/docs/16/monitoring-stats.html#MONITORING-STATS-VIEWS
 func waitForLockWaits(t *testing.T, pool *pgxpool.Pool, n int) {
 	t.Helper()
@@ -443,89 +409,53 @@ func waitForLockWaits(t *testing.T, pool *pgxpool.Pool, n int) {
 	}
 }
 
-// TestMemberChangesAtTheSameInstant sends two requests that change the members of one group, and makes both of
-// them start from the state before the other one.
+// TestMemberChangesAtTheSameInstant sends two concurrent leave requests for the last two members of Rodzina,
+// holding row locks so both start from the state before either leaves.
 func TestMemberChangesAtTheSameInstant(t *testing.T) {
-	tests := []struct {
-		name                  string
-		first, second         memberChange
-		wantFirst, wantSecond int
-		// The state after both calls: the name of each user's group, empty for none, and the names of the groups that exist.
-		wantOla, wantAdam, wantEwa, wantJan, wantNone string
-		wantGroups                                    []string
-	}{
-		{name: "the two last members leave", first: memberChange{sub: subOla, kind: "leave", group: "Rodzina"}, second: memberChange{sub: subAdam, kind: "leave", group: "Rodzina"},
-			wantFirst: 204, wantSecond: 204, wantEwa: "Praca", wantGroups: []string{"Praca"}},
-		{name: "the last member leaves, then the invitee accepts", first: memberChange{sub: subEwa, kind: "leave", group: "Praca"}, second: memberChange{sub: subJan, kind: "accept", group: "Praca"},
-			wantFirst: 204, wantSecond: 404, wantOla: "Rodzina", wantAdam: "Rodzina", wantGroups: []string{"Rodzina"}},
-		{name: "the invitee accepts, then the last member leaves", first: memberChange{sub: subJan, kind: "accept", group: "Praca"}, second: memberChange{sub: subEwa, kind: "leave", group: "Praca"},
-			wantFirst: 204, wantSecond: 204, wantOla: "Rodzina", wantAdam: "Rodzina", wantJan: "Praca", wantGroups: []string{"Praca", "Rodzina"}},
-		{name: "two users accept one token", first: memberChange{sub: subJan, kind: "accept", group: "Praca"}, second: memberChange{sub: subNone, kind: "accept", group: "Praca"},
-			wantFirst: 204, wantSecond: 404, wantOla: "Rodzina", wantAdam: "Rodzina", wantEwa: "Praca", wantJan: "Praca", wantGroups: []string{"Praca", "Rodzina"}},
+	ctx := context.Background()
+	pool, srv, rodzina, _ := groupFixture(t)
+
+	sendLeave := func(sub string) <-chan int {
+		status := make(chan int, 1)
+		go func() {
+			resp := callHandler(srv, http.MethodDelete, "/v1/groups/"+rodzina+"/members/"+sub, sub, "")
+			status <- resp.StatusCode
+		}()
+		return status
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
-			pool, srv, rodzina, praca := groupFixture(t)
-			pendingInvitations(t, pool, rodzina, praca)
-			groupID := map[string]string{"Rodzina": rodzina, "Praca": praca}
-			token := map[string]string{"Rodzina": tokenRodzina, "Praca": tokenPraca}
-			send := func(c memberChange) <-chan int {
-				req := groupRequest("DELETE /v1/groups/{groupId}/members/{userId}", c.sub, "", map[string]string{"groupId": groupID[c.group], "userId": c.sub})
-				if c.kind == "accept" {
-					req = groupRequest("POST /v1/invitations/{token}/acceptance", c.sub, "", map[string]string{"token": token[c.group]})
-				}
-				status := make(chan int, 1)
-				go func() {
-					resp, _ := srv.Handle(ctx, req)
-					status <- resp.StatusCode
-				}()
-				return status
-			}
 
-			// The locks on the user rows stop each request before its commit: at its write of the user row, or at a row
-			// that the other request has written. Each request has then read the state from before the other one.
-			// The rollback at the end frees a request that still waits.
-			held, err := pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = held.Rollback(ctx) }()
-			if _, err := held.Exec(ctx, "SELECT id FROM users WHERE id IN ($1, $2) FOR UPDATE", tt.first.sub, tt.second.sub); err != nil {
-				t.Fatal(err)
-			}
-			first := send(tt.first)
-			waitForLockWaits(t, pool, 1)
-			second := send(tt.second)
-			waitForLockWaits(t, pool, 2)
-			if err := held.Commit(ctx); err != nil {
-				t.Fatal(err)
-			}
+	held, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Rollback(ctx) }()
+	if _, err := held.Exec(ctx, "SELECT id FROM users WHERE id IN ($1, $2) FOR UPDATE", subOla, subAdam); err != nil {
+		t.Fatal(err)
+	}
+	first := sendLeave(subOla)
+	waitForLockWaits(t, pool, 1)
+	second := sendLeave(subAdam)
+	waitForLockWaits(t, pool, 2)
+	if err := held.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
 
-			if got := <-first; got != tt.wantFirst {
-				t.Errorf("status of the first request = %d, want %d", got, tt.wantFirst)
-			}
-			if got := <-second; got != tt.wantSecond {
-				t.Errorf("status of the second request = %d, want %d", got, tt.wantSecond)
-			}
-			if got := groupNameOf(t, pool, subOla); got != tt.wantOla {
-				t.Errorf("group of Ola = %q, want %q", got, tt.wantOla)
-			}
-			if got := groupNameOf(t, pool, subAdam); got != tt.wantAdam {
-				t.Errorf("group of Adam = %q, want %q", got, tt.wantAdam)
-			}
-			if got := groupNameOf(t, pool, subEwa); got != tt.wantEwa {
-				t.Errorf("group of Ewa = %q, want %q", got, tt.wantEwa)
-			}
-			if got := groupNameOf(t, pool, subJan); got != tt.wantJan {
-				t.Errorf("group of Jan = %q, want %q", got, tt.wantJan)
-			}
-			if got := groupNameOf(t, pool, subNone); got != tt.wantNone {
-				t.Errorf("group of the user without a row = %q, want %q", got, tt.wantNone)
-			}
-			if groups := groupNames(t, pool); !slices.Equal(groups, tt.wantGroups) {
-				t.Errorf("groups = %v, want %v", groups, tt.wantGroups)
-			}
-		})
+	if got := <-first; got != 204 {
+		t.Errorf("status of the first request = %d, want 204", got)
+	}
+	if got := <-second; got != 204 {
+		t.Errorf("status of the second request = %d, want 204", got)
+	}
+	if got := groupNameOf(t, pool, subOla); got != "" {
+		t.Errorf("group of Ola = %q, want empty", got)
+	}
+	if got := groupNameOf(t, pool, subAdam); got != "" {
+		t.Errorf("group of Adam = %q, want empty", got)
+	}
+	if got := groupNameOf(t, pool, subEwa); got != "Praca" {
+		t.Errorf("group of Ewa = %q, want Praca", got)
+	}
+	if groups := groupNames(t, pool); !slices.Equal(groups, []string{"Praca"}) {
+		t.Errorf("groups = %v, want [Praca]", groups)
 	}
 }

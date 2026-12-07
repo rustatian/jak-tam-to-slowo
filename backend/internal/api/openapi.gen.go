@@ -7,6 +7,24 @@ import (
 	"time"
 )
 
+// Defines values for AIFailureError.
+const (
+	Invalid AIFailureError = "invalid"
+	Refused AIFailureError = "refused"
+)
+
+// Valid indicates whether the value is a known member of the AIFailureError enum.
+func (e AIFailureError) Valid() bool {
+	switch e {
+	case Invalid:
+		return true
+	case Refused:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CardKind.
 const (
 	CardKindGrammar     CardKind = "grammar"
@@ -64,51 +82,6 @@ func (e Direction) Valid() bool {
 	}
 }
 
-// Defines values for DraftError.
-const (
-	DraftErrorInvalid     DraftError = "invalid"
-	DraftErrorRefused     DraftError = "refused"
-	DraftErrorUnavailable DraftError = "unavailable"
-)
-
-// Valid indicates whether the value is a known member of the DraftError enum.
-func (e DraftError) Valid() bool {
-	switch e {
-	case DraftErrorInvalid:
-		return true
-	case DraftErrorRefused:
-		return true
-	case DraftErrorUnavailable:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for DraftStatus.
-const (
-	DraftStatusDone    DraftStatus = "done"
-	DraftStatusFailed  DraftStatus = "failed"
-	DraftStatusQueued  DraftStatus = "queued"
-	DraftStatusRunning DraftStatus = "running"
-)
-
-// Valid indicates whether the value is a known member of the DraftStatus enum.
-func (e DraftStatus) Valid() bool {
-	switch e {
-	case DraftStatusDone:
-		return true
-	case DraftStatusFailed:
-		return true
-	case DraftStatusQueued:
-		return true
-	case DraftStatusRunning:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for DraftKind.
 const (
 	DraftKindIdiom       DraftKind = "idiom"
@@ -148,69 +121,6 @@ func (e Grade) Valid() bool {
 	}
 }
 
-// Defines values for GrammarCheckError.
-const (
-	GrammarCheckErrorInvalid     GrammarCheckError = "invalid"
-	GrammarCheckErrorRefused     GrammarCheckError = "refused"
-	GrammarCheckErrorUnavailable GrammarCheckError = "unavailable"
-)
-
-// Valid indicates whether the value is a known member of the GrammarCheckError enum.
-func (e GrammarCheckError) Valid() bool {
-	switch e {
-	case GrammarCheckErrorInvalid:
-		return true
-	case GrammarCheckErrorRefused:
-		return true
-	case GrammarCheckErrorUnavailable:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for GrammarCheckStatus.
-const (
-	GrammarCheckStatusDone    GrammarCheckStatus = "done"
-	GrammarCheckStatusFailed  GrammarCheckStatus = "failed"
-	GrammarCheckStatusQueued  GrammarCheckStatus = "queued"
-	GrammarCheckStatusRunning GrammarCheckStatus = "running"
-)
-
-// Valid indicates whether the value is a known member of the GrammarCheckStatus enum.
-func (e GrammarCheckStatus) Valid() bool {
-	switch e {
-	case GrammarCheckStatusDone:
-		return true
-	case GrammarCheckStatusFailed:
-		return true
-	case GrammarCheckStatusQueued:
-		return true
-	case GrammarCheckStatusRunning:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for InvitationFailure.
-const (
-	Bounce    InvitationFailure = "bounce"
-	Complaint InvitationFailure = "complaint"
-)
-
-// Valid indicates whether the value is a known member of the InvitationFailure enum.
-func (e InvitationFailure) Valid() bool {
-	switch e {
-	case Bounce:
-		return true
-	case Complaint:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for RaceStatus.
 const (
 	Cancelled RaceStatus = "cancelled"
@@ -230,6 +140,24 @@ func (e RaceStatus) Valid() bool {
 	default:
 		return false
 	}
+}
+
+// AIFailure defines model for AIFailure.
+type AIFailure struct {
+	Error   AIFailureError `json:"error"`
+	Message string         `json:"message"`
+}
+
+// AIFailureError defines model for AIFailure.Error.
+type AIFailureError string
+
+// AuthTokens defines model for AuthTokens.
+type AuthTokens struct {
+	AccessToken string `json:"accessToken"`
+
+	// ExpiresIn Access token lifetime in seconds.
+	ExpiresIn    int    `json:"expiresIn"`
+	RefreshToken string `json:"refreshToken"`
 }
 
 // Card A card of the group. A grammar card has the object grammar. A translation card has none.
@@ -327,25 +255,14 @@ type DeviceRegistration struct {
 // Direction The translation direction of the learner's study.
 type Direction string
 
-// Draft defines model for Draft.
+// Draft Either a generated card or disambiguating Russian meanings for the input text.
 type Draft struct {
-	// Card The draft, for done with one meaning.
+	// Card The draft card, when the text has one meaning or the learner picked one.
 	Card *CardCreate `json:"card,omitempty"`
 
-	// Choices Short Russian meanings, for done when the text has more than one common meaning.
+	// Choices Short Russian meanings, when the text has more than one common meaning.
 	Choices *[]string `json:"choices,omitempty"`
-
-	// Error The cause, for failed.
-	Error  *DraftError `json:"error,omitempty"`
-	Id     string      `json:"id"`
-	Status DraftStatus `json:"status"`
 }
-
-// DraftError The cause, for failed.
-type DraftError string
-
-// DraftStatus defines model for Draft.Status.
-type DraftStatus string
 
 // DraftCreate defines model for DraftCreate.
 type DraftCreate struct {
@@ -402,20 +319,9 @@ type Grammar struct {
 
 // GrammarCheck defines model for GrammarCheck.
 type GrammarCheck struct {
-	// Cards One grammar card for each grammar mistake, in the order of the text, for done. Each card passes the rules of the create route. A done check without cards found no mistake.
-	Cards *[]CardCreate `json:"cards,omitempty"`
-
-	// Error The cause, for failed.
-	Error  *GrammarCheckError `json:"error,omitempty"`
-	Id     string             `json:"id"`
-	Status GrammarCheckStatus `json:"status"`
+	// Cards One grammar card for each grammar mistake, in the order of the text. Empty when no mistake is found.
+	Cards []CardCreate `json:"cards"`
 }
-
-// GrammarCheckError The cause, for failed.
-type GrammarCheckError string
-
-// GrammarCheckStatus defines model for GrammarCheck.Status.
-type GrammarCheckStatus string
 
 // GrammarCheckCreate defines model for GrammarCheckCreate.
 type GrammarCheckCreate struct {
@@ -468,57 +374,15 @@ type GroupUpdate struct {
 	Name *string `json:"name,omitempty"`
 }
 
-// Invitation defines model for Invitation.
-type Invitation struct {
-	CreatedAt time.Time `json:"createdAt"`
-
-	// Email The address that the invitation went to, in lower case.
-	Email string `json:"email"`
-
-	// ExpiresAt The invitation can be accepted until this time.
-	ExpiresAt time.Time `json:"expiresAt"`
-
-	// Failure A notice of the email service about the invitation email. With bounce the email probably did not arrive, but an automatic reply of the receiver can cause this notice too. With complaint the receiver marked the email as spam. Absent while no such notice came.
-	Failure *InvitationFailure `json:"failure,omitempty"`
-	Id      string             `json:"id"`
-
-	// InvitedBy The member who sent the invitation. Absent when that account does not exist any more.
-	InvitedBy *Member `json:"invitedBy,omitempty"`
+// LoginRequest defines model for LoginRequest.
+type LoginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
 }
 
-// InvitationFailure A notice of the email service about the invitation email. With bounce the email probably did not arrive, but an automatic reply of the receiver can cause this notice too. With complaint the receiver marked the email as spam. Absent while no such notice came.
-type InvitationFailure string
-
-// InvitationAccept defines model for InvitationAccept.
-type InvitationAccept struct {
-	// GroupName The name of the new group, with the rule of the group name. Needed for an invitation that starts a new group.
-	GroupName *string `json:"groupName,omitempty"`
-
-	// LeaveGroup True confirms that the signed-in user leaves their current group to join this one.
-	LeaveGroup *bool `json:"leaveGroup,omitempty"`
-}
-
-// InvitationCreate defines model for InvitationCreate.
-type InvitationCreate struct {
-	// Email One email address in ASCII characters. Spaces at the ends are removed, and capital letters become small letters.
-	Email string `json:"email"`
-}
-
-// InvitationPreview defines model for InvitationPreview.
-type InvitationPreview struct {
-	// GroupId Absent for an invitation that starts a new group.
-	GroupId *string `json:"groupId,omitempty"`
-
-	// GroupName Absent for an invitation that starts a new group.
-	GroupName *string `json:"groupName,omitempty"`
-
-	// InvitedBy The display name of the member who sent the invitation. Absent when that name is empty or the account does not exist any more.
-	InvitedBy *string `json:"invitedBy,omitempty"`
-}
-
-// Invitations defines model for Invitations.
-type Invitations struct {
-	Invitations []Invitation `json:"invitations"`
+// LogoutRequest defines model for LogoutRequest.
+type LogoutRequest struct {
+	RefreshToken string `json:"refreshToken"`
 }
 
 // Me defines model for Me.
@@ -532,13 +396,13 @@ type Me struct {
 	// DisplayName The name that the group sees. Empty until the learner sets it.
 	DisplayName string `json:"displayName"`
 
-	// Email The email of the Cognito user.
+	// Email The email of the user.
 	Email string `json:"email"`
 
 	// GroupId The group of the user. Absent without a group.
 	GroupId *string `json:"groupId,omitempty"`
 
-	// Id The Cognito user ID (the sub claim of the access token).
+	// Id The user ID.
 	Id string `json:"id"`
 
 	// Reminder The local reminder for due cards is on.
@@ -562,6 +426,12 @@ type Member struct {
 
 	// Id The ID of the user.
 	Id string `json:"id"`
+}
+
+// PasswordChange defines model for PasswordChange.
+type PasswordChange struct {
+	CurrentPassword string `json:"currentPassword"`
+	NewPassword     string `json:"newPassword"`
 }
 
 // Race defines model for Race.
@@ -646,6 +516,11 @@ type Races struct {
 	Races []Race  `json:"races"`
 }
 
+// RefreshRequest defines model for RefreshRequest.
+type RefreshRequest struct {
+	RefreshToken string `json:"refreshToken"`
+}
+
 // Review defines model for Review.
 type Review struct {
 	// Correction The term of the answer side of the card. The answer side of a grammar card is Polish in each direction. For a grade almost that the server gave without the AI model, it is the term that the answer matched.
@@ -711,32 +586,17 @@ type StudyQueue struct {
 // CardId defines model for CardId.
 type CardId = string
 
-// CheckId defines model for CheckId.
-type CheckId = string
-
 // DeviceToken defines model for DeviceToken.
 type DeviceToken = string
 
-// DraftId defines model for DraftId.
-type DraftId = string
-
 // GroupId defines model for GroupId.
 type GroupId = string
-
-// InvitationId defines model for InvitationId.
-type InvitationId = string
-
-// InvitationToken defines model for InvitationToken.
-type InvitationToken = string
 
 // RaceId defines model for RaceId.
 type RaceId = string
 
 // UserId defines model for UserId.
 type UserId = string
-
-// BadGateway defines model for BadGateway.
-type BadGateway = Error
 
 // BadRequest defines model for BadRequest.
 type BadRequest = Error
@@ -762,6 +622,9 @@ type TooManyRequests = Error
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
 
+// UnprocessableContent defines model for UnprocessableContent.
+type UnprocessableContent = AIFailure
+
 // ListCardsParams defines parameters for ListCards.
 type ListCardsParams struct {
 	// Q A part of the Polish or Russian term, or one of their alternatives. Upper and lower case, the marks of the Polish letters, and ё and е are equal in the search. Without q, or with a q of spaces only, the search keeps all cards.
@@ -786,6 +649,18 @@ type ListRacesParams struct {
 	After *string `form:"after,omitempty" json:"after,omitempty"`
 }
 
+// LoginJSONRequestBody defines body for Login for application/json ContentType.
+type LoginJSONRequestBody = LoginRequest
+
+// LogoutJSONRequestBody defines body for Logout for application/json ContentType.
+type LogoutJSONRequestBody = LogoutRequest
+
+// ChangePasswordJSONRequestBody defines body for ChangePassword for application/json ContentType.
+type ChangePasswordJSONRequestBody = PasswordChange
+
+// RefreshTokensJSONRequestBody defines body for RefreshTokens for application/json ContentType.
+type RefreshTokensJSONRequestBody = RefreshRequest
+
 // CreateGroupJSONRequestBody defines body for CreateGroup for application/json ContentType.
 type CreateGroupJSONRequestBody = GroupCreate
 
@@ -804,17 +679,11 @@ type CreateDraftJSONRequestBody = DraftCreate
 // CreateGrammarCheckJSONRequestBody defines body for CreateGrammarCheck for application/json ContentType.
 type CreateGrammarCheckJSONRequestBody = GrammarCheckCreate
 
-// CreateInvitationJSONRequestBody defines body for CreateInvitation for application/json ContentType.
-type CreateInvitationJSONRequestBody = InvitationCreate
-
 // StartRaceJSONRequestBody defines body for StartRace for application/json ContentType.
 type StartRaceJSONRequestBody = RaceCreate
 
 // CreateReviewJSONRequestBody defines body for CreateReview for application/json ContentType.
 type CreateReviewJSONRequestBody = ReviewCreate
-
-// AcceptInvitationJSONRequestBody defines body for AcceptInvitation for application/json ContentType.
-type AcceptInvitationJSONRequestBody = InvitationAccept
 
 // UpdateMeJSONRequestBody defines body for UpdateMe for application/json ContentType.
 type UpdateMeJSONRequestBody = MeUpdate

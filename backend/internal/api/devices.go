@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -11,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/aws/aws-lambda-go/events"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/apns"
@@ -41,31 +41,33 @@ func normalizeDeviceToken(raw string) (string, bool) {
 }
 
 // putDevice registers or updates an APNs device token for the signed-in user.
-func (s *Server) putDevice(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub := subject(req)
-	if sub == "" {
-		return jsonResponse(http.StatusUnauthorized, Error{Message: "unauthorized"})
-	}
-	token, ok := normalizeDeviceToken(req.PathParameters["token"])
+func (s *Server) putDevice(w http.ResponseWriter, r *http.Request) {
+	sub := caller(r).userID
+	token, ok := normalizeDeviceToken(r.PathValue("token"))
 	if !ok {
-		return jsonResponse(http.StatusBadRequest, Error{Message: "token must be 64 to 200 hexadecimal characters"})
+		writeJSON(w, http.StatusBadRequest, Error{Message: "token must be 64 to 200 hexadecimal characters"})
+		return
+	}
+	rawBody, ok := readRequestBody(w, r)
+	if !ok {
+		return
 	}
 	env := Production
-	if strings.TrimSpace(req.Body) != "" {
+	if len(bytes.TrimSpace(rawBody)) > 0 {
 		var body DeviceRegistration
-		if err := json.Unmarshal([]byte(req.Body), &body); err != nil {
-			return jsonResponse(http.StatusBadRequest, Error{Message: "invalid JSON body"})
+		if err := json.Unmarshal(rawBody, &body); err != nil {
+			writeJSON(w, http.StatusBadRequest, Error{Message: "invalid JSON body"})
+			return
 		}
 		if body.Environment != nil {
 			if !body.Environment.Valid() {
-				return jsonResponse(http.StatusBadRequest, Error{Message: "environment must be production or sandbox"})
+				writeJSON(w, http.StatusBadRequest, Error{Message: "environment must be production or sandbox"})
+				return
 			}
 			env = *body.Environment
 		}
 	}
-	if _, err := s.me(ctx, sub); err != nil {
-		return serverError(ctx, req, sub, err)
-	}
+	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx,
 			"INSERT INTO devices (token, user_id, environment, updated_at) VALUES ($1, $2, $3, now()) "+
@@ -91,29 +93,30 @@ func (s *Server) putDevice(ctx context.Context, req events.APIGatewayV2HTTPReque
 		return nil
 	})
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		serverError(w, r, sub, err)
+		return
 	}
-	return noContent()
+	writeNoContent(w)
 }
 
 // deleteDevice removes an APNs device token owned by the signed-in user.
-func (s *Server) deleteDevice(ctx context.Context, req events.APIGatewayV2HTTPRequest) events.APIGatewayV2HTTPResponse {
-	sub := subject(req)
-	if sub == "" {
-		return jsonResponse(http.StatusUnauthorized, Error{Message: "unauthorized"})
-	}
-	token, ok := normalizeDeviceToken(req.PathParameters["token"])
+func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request) {
+	sub := caller(r).userID
+	token, ok := normalizeDeviceToken(r.PathValue("token"))
 	if !ok {
-		return jsonResponse(http.StatusBadRequest, Error{Message: "token must be 64 to 200 hexadecimal characters"})
+		writeJSON(w, http.StatusBadRequest, Error{Message: "token must be 64 to 200 hexadecimal characters"})
+		return
 	}
+	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, "DELETE FROM devices WHERE user_id = $1 AND token = $2", sub, token)
 		return err
 	})
 	if err != nil {
-		return serverError(ctx, req, sub, err)
+		serverError(w, r, sub, err)
+		return
 	}
-	return noContent()
+	writeNoContent(w)
 }
 
 type deviceTarget struct {
@@ -191,9 +194,7 @@ func (s *Server) notifyRace(ctx context.Context, groupID, raceID, actorID, actor
 		wg           sync.WaitGroup
 	)
 	for _, t := range targets {
-		wg.Add(1)
-		go func(t deviceTarget) {
-			defer wg.Done()
+		wg.Go(func() {
 			err := s.Push(pushCtx, apns.Notification{
 				Token:   t.token,
 				Sandbox: t.sandbox,
@@ -212,7 +213,7 @@ func (s *Server) notifyRace(ctx context.Context, groupID, raceID, actorID, actor
 				return
 			}
 			slog.ErrorContext(ctx, "race push failed", "raceId", raceID, "event", event, "error", err)
-		}(t)
+		})
 	}
 	wg.Wait()
 

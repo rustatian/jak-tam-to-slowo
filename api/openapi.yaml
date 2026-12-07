@@ -5,8 +5,105 @@ info:
 servers:
   - url: https://api.slowo.rustatian.me
 security:
-  - cognito: []
+  - bearer: []
 paths:
+  /v1/auth/login:
+    post:
+      operationId: login
+      summary: Sign in with email and password.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: The new session token pair.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokens"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /v1/auth/refresh:
+    post:
+      operationId: refreshTokens
+      summary: Exchange a refresh token for a new session token pair.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "200":
+          description: The rotated session token pair.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokens"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /v1/auth/logout:
+    post:
+      operationId: logout
+      summary: Revoke a refresh token.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LogoutRequest"
+      responses:
+        "204":
+          description: The session is revoked or did not exist.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /v1/auth/password:
+    post:
+      operationId: changePassword
+      summary: Change the signed-in user's password and revoke other sessions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordChange"
+      responses:
+        "204":
+          description: The password is changed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: The current password is wrong.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /v1/me:
     get:
       operationId: getMe
@@ -46,7 +143,7 @@ paths:
           $ref: "#/components/responses/InternalError"
     delete:
       operationId: deleteMe
-      summary: Delete the signed-in user's backend data in batches.
+      summary: Delete the signed-in user's backend data.
       responses:
         "204":
           description: The user's data is deleted. Calling again after deletion also returns 204.
@@ -205,71 +302,6 @@ paths:
       responses:
         "204":
           description: The user is not a member any more.
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "500":
-          $ref: "#/components/responses/InternalError"
-  /v1/groups/{groupId}/invitations:
-    parameters:
-      - $ref: "#/components/parameters/GroupId"
-    post:
-      operationId: createInvitation
-      summary: Invite a person to the group by email. A pending invitation of the same address is replaced. A member can send 20 invitations in one day (UTC).
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/InvitationCreate"
-      responses:
-        "201":
-          description: The new invitation. Its token is only in the email.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Invitation"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "429":
-          $ref: "#/components/responses/TooManyRequests"
-        "500":
-          $ref: "#/components/responses/InternalError"
-        "502":
-          $ref: "#/components/responses/BadGateway"
-    get:
-      operationId: listInvitations
-      summary: The pending invitations of the group.
-      responses:
-        "200":
-          description: The pending invitations, oldest first.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Invitations"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "500":
-          $ref: "#/components/responses/InternalError"
-  /v1/groups/{groupId}/invitations/{invitationId}:
-    parameters:
-      - $ref: "#/components/parameters/GroupId"
-      - $ref: "#/components/parameters/InvitationId"
-    delete:
-      operationId: cancelInvitation
-      summary: Cancel a pending invitation.
-      responses:
-        "204":
-          description: The invitation does not exist any more.
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -458,7 +490,7 @@ paths:
       - $ref: "#/components/parameters/GroupId"
     post:
       operationId: createDraft
-      summary: Ask for an AI draft of a translation card.
+      summary: Generate an AI draft of a translation card or disambiguating Russian meanings.
       requestBody:
         required: true
         content:
@@ -466,8 +498,8 @@ paths:
             schema:
               $ref: "#/components/schemas/DraftCreate"
       responses:
-        "202":
-          description: The draft job is stored. Read the draft until its status is done or failed.
+        "200":
+          description: The generated draft card or Russian meaning choices.
           content:
             application/json:
               schema:
@@ -482,42 +514,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/UnprocessableContent"
         "500":
           $ref: "#/components/responses/InternalError"
-        "502":
-          description: The draft job did not start.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-  /v1/groups/{groupId}/drafts/{draftId}:
-    parameters:
-      - $ref: "#/components/parameters/GroupId"
-      - $ref: "#/components/parameters/DraftId"
-    get:
-      operationId: getDraft
-      summary: The state of a draft of the signed-in user.
-      responses:
-        "200":
-          description: The draft.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Draft"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "500":
-          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /v1/groups/{groupId}/grammar-checks:
     parameters:
       - $ref: "#/components/parameters/GroupId"
     post:
       operationId: createGrammarCheck
-      summary: Ask for an AI check of the grammar of a Polish text.
+      summary: Check the grammar of a Polish text and generate grammar cards.
       requestBody:
         required: true
         content:
@@ -525,8 +533,8 @@ paths:
             schema:
               $ref: "#/components/schemas/GrammarCheckCreate"
       responses:
-        "202":
-          description: The grammar check is stored. Read the check until its status is done or failed.
+        "200":
+          description: The grammar check result.
           content:
             application/json:
               schema:
@@ -541,36 +549,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/UnprocessableContent"
         "500":
           $ref: "#/components/responses/InternalError"
-        "502":
-          description: The grammar check did not start.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-  /v1/groups/{groupId}/grammar-checks/{checkId}:
-    parameters:
-      - $ref: "#/components/parameters/GroupId"
-      - $ref: "#/components/parameters/CheckId"
-    get:
-      operationId: getGrammarCheck
-      summary: The state of a grammar check of the signed-in user.
-      responses:
-        "200":
-          description: The grammar check.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/GrammarCheck"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "500":
-          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /v1/groups/{groupId}/races:
     parameters:
       - $ref: "#/components/parameters/GroupId"
@@ -734,56 +718,11 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
-  /v1/invitations/{token}:
-    parameters:
-      - $ref: "#/components/parameters/InvitationToken"
-    get:
-      operationId: previewInvitation
-      summary: The group and the inviter of a pending invitation. An invitation that starts a new group has no group and no inviter. The token is the proof, so the call needs no access token.
-      security: []
-      responses:
-        "200":
-          description: The group that the invitation is for.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/InvitationPreview"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "429":
-          $ref: "#/components/responses/TooManyRequests"
-        "500":
-          $ref: "#/components/responses/InternalError"
-  /v1/invitations/{token}/acceptance:
-    parameters:
-      - $ref: "#/components/parameters/InvitationToken"
-    post:
-      operationId: acceptInvitation
-      summary: Join the group of a pending invitation, or start the group of a new group invitation. An invitation can be accepted one time. A user of another group must confirm that they leave it.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/InvitationAccept"
-      responses:
-        "204":
-          description: The signed-in user is a member of the group.
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/Conflict"
-        "500":
-          $ref: "#/components/responses/InternalError"
 components:
   securitySchemes:
-    cognito:
+    bearer:
       type: http
       scheme: bearer
-      bearerFormat: JWT
   parameters:
     GroupId:
       name: groupId
@@ -798,33 +737,8 @@ components:
       description: The ID of a user (the id of Me and of Member).
       schema:
         type: string
-    InvitationId:
-      name: invitationId
-      in: path
-      required: true
-      schema:
-        type: string
-    InvitationToken:
-      name: token
-      in: path
-      required: true
-      description: The token of an invitation link.
-      schema:
-        type: string
     CardId:
       name: cardId
-      in: path
-      required: true
-      schema:
-        type: string
-    DraftId:
-      name: draftId
-      in: path
-      required: true
-      schema:
-        type: string
-    CheckId:
-      name: checkId
       in: path
       required: true
       schema:
@@ -887,19 +801,69 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
-    BadGateway:
-      description: The email service did not accept the message.
+    UnprocessableContent:
+      description: The AI model refused the request or produced an invalid answer.
       content:
         application/json:
           schema:
-            $ref: "#/components/schemas/Error"
+            $ref: "#/components/schemas/AIFailure"
     ServiceUnavailable:
-      description: The AI model gave no grade. No count changes. The app can send the request again with the same attemptId.
+      description: The AI service did not produce an answer.
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
   schemas:
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          maxLength: 254
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+    RefreshRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+          minLength: 1
+          maxLength: 512
+    LogoutRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+          minLength: 1
+          maxLength: 512
+    PasswordChange:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          minLength: 1
+          maxLength: 128
+        newPassword:
+          type: string
+          minLength: 8
+          maxLength: 128
+    AuthTokens:
+      type: object
+      required: [accessToken, refreshToken, expiresIn]
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        expiresIn:
+          type: integer
+          description: Access token lifetime in seconds.
     Direction:
       type: string
       enum: [ru-pl, pl-ru]
@@ -910,10 +874,10 @@ components:
       properties:
         id:
           type: string
-          description: The Cognito user ID (the sub claim of the access token).
+          description: The user ID.
         email:
           type: string
-          description: The email of the Cognito user.
+          description: The email of the user.
         displayName:
           type: string
           description: The name that the group sees. Empty until the learner sets it.
@@ -987,68 +951,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Member"
-    Invitation:
-      type: object
-      required: [id, email, createdAt, expiresAt]
-      properties:
-        id:
-          type: string
-        email:
-          type: string
-          description: The address that the invitation went to, in lower case.
-        invitedBy:
-          $ref: "#/components/schemas/Member"
-          description: The member who sent the invitation. Absent when that account does not exist any more.
-        createdAt:
-          type: string
-          format: date-time
-        expiresAt:
-          type: string
-          format: date-time
-          description: The invitation can be accepted until this time.
-        failure:
-          type: string
-          enum: [bounce, complaint]
-          description: A notice of the email service about the invitation email. With bounce the email probably did not arrive, but an automatic reply of the receiver can cause this notice too. With complaint the receiver marked the email as spam. Absent while no such notice came.
-    InvitationCreate:
-      type: object
-      required: [email]
-      properties:
-        email:
-          type: string
-          maxLength: 254
-          description: One email address in ASCII characters. Spaces at the ends are removed, and capital letters become small letters.
-    Invitations:
-      type: object
-      required: [invitations]
-      properties:
-        invitations:
-          type: array
-          items:
-            $ref: "#/components/schemas/Invitation"
-    InvitationPreview:
-      type: object
-      properties:
-        groupId:
-          type: string
-          description: Absent for an invitation that starts a new group.
-        groupName:
-          type: string
-          description: Absent for an invitation that starts a new group.
-        invitedBy:
-          type: string
-          description: The display name of the member who sent the invitation. Absent when that name is empty or the account does not exist any more.
-    InvitationAccept:
-      type: object
-      properties:
-        leaveGroup:
-          type: boolean
-          description: True confirms that the signed-in user leaves their current group to join this one.
-        groupName:
-          type: string
-          minLength: 1
-          maxLength: 40
-          description: The name of the new group, with the rule of the group name. Needed for an invitation that starts a new group.
     Card:
       type: object
       required: [id, kind, pl, ru, examplePl, exampleRu, meaningRu, alternativesPl, alternativesRu]
@@ -1407,27 +1309,18 @@ components:
           $ref: "#/components/schemas/DraftKind"
     Draft:
       type: object
-      required: [id, status]
+      description: Either a generated card or disambiguating Russian meanings for the input text.
       properties:
-        id:
-          type: string
-        status:
-          type: string
-          enum: [queued, running, done, failed]
         card:
           $ref: "#/components/schemas/CardCreate"
-          description: The draft, for done with one meaning.
+          description: The draft card, when the text has one meaning or the learner picked one.
         choices:
           type: array
           minItems: 2
           maxItems: 8
           items:
             type: string
-          description: Short Russian meanings, for done when the text has more than one common meaning.
-        error:
-          type: string
-          enum: [refused, invalid, unavailable]
-          description: The cause, for failed.
+          description: Short Russian meanings, when the text has more than one common meaning.
     GrammarCheckCreate:
       type: object
       required: [text]
@@ -1439,23 +1332,23 @@ components:
           description: The Polish word, phrase or sentence of the learner. Spaces at the ends are removed; then it has 1 to 500 characters, and no control, line-break or text-direction character.
     GrammarCheck:
       type: object
-      required: [id, status]
+      required: [cards]
       properties:
-        id:
-          type: string
-        status:
-          type: string
-          enum: [queued, running, done, failed]
         cards:
           type: array
           maxItems: 10
           items:
             $ref: "#/components/schemas/CardCreate"
-          description: One grammar card for each grammar mistake, in the order of the text, for done. Each card passes the rules of the create route. A done check without cards found no mistake.
+          description: One grammar card for each grammar mistake, in the order of the text. Empty when no mistake is found.
+    AIFailure:
+      type: object
+      required: [error, message]
+      properties:
         error:
           type: string
-          enum: [refused, invalid, unavailable]
-          description: The cause, for failed.
+          enum: [refused, invalid]
+        message:
+          type: string
     RaceStatus:
       type: string
       enum: [open, finished, cancelled]

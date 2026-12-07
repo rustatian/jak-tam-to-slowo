@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -19,33 +20,30 @@ import (
 )
 
 func TestNewClient(t *testing.T) {
-	const (
-		provider       = "projects/1/locations/global/workloadIdentityPools/slowo-aws/providers/aws-iam"
-		serviceAccount = "slowo-ai@rustatian.iam.gserviceaccount.com"
-	)
+	credsFile := filepath.Join(t.TempDir(), "adc.json")
+	const fakeADC = `{"type":"authorized_user","client_id":"cid","client_secret":"secret","refresh_token":"tok"}`
+	if err := os.WriteFile(credsFile, []byte(fakeADC), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	tests := []struct {
-		name           string
-		project        string
-		location       string
-		wifProvider    string
-		serviceAccount string
-		wantLocation   string
-		wantErr        bool
+		name         string
+		project      string
+		location     string
+		creds        string
+		wantLocation string
+		wantErr      bool
 	}{
-		{name: "no project", wantErr: true},
-		{name: "wif provider without service account", project: "rustatian", location: "eu", wifProvider: provider, wantErr: true},
-		{name: "service account without wif provider", project: "rustatian", location: "eu", serviceAccount: serviceAccount, wantErr: true},
-		{name: "adc with invalid credentials file", project: "rustatian", location: "eu", wantErr: true},
-		{name: "wif credentials with explicit location", project: "rustatian", location: "europe-west4", wifProvider: provider, serviceAccount: serviceAccount, wantLocation: "europe-west4"},
-		{name: "wif credentials with default location", project: "rustatian", wifProvider: provider, serviceAccount: serviceAccount, wantLocation: "eu"},
+		{name: "no project", creds: credsFile, wantErr: true},
+		{name: "adc with invalid credentials file", project: "jak-tam-to-slowo", location: "eu", creds: os.DevNull, wantErr: true},
+		{name: "adc with explicit location", project: "jak-tam-to-slowo", location: "europe-west4", creds: credsFile, wantLocation: "europe-west4"},
+		{name: "adc with default location", project: "jak-tam-to-slowo", creds: credsFile, wantLocation: "eu"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("VERTEX_PROJECT", tt.project)
 			t.Setenv("VERTEX_LOCATION", tt.location)
-			t.Setenv("VERTEX_WIF_PROVIDER", tt.wifProvider)
-			t.Setenv("VERTEX_SERVICE_ACCOUNT", tt.serviceAccount)
-			t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", os.DevNull)
+			t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", tt.creds)
 
 			client, location, err := NewClient(t.Context())
 			if (err != nil) != tt.wantErr {
