@@ -149,4 +149,23 @@ func TestGetMe(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("email collision with another user returns 500", func(t *testing.T) {
+		ctx := t.Context()
+		pool := dbtest.New(t)
+		if _, err := db.Migrate(ctx, pool, migrations.FS); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, "INSERT INTO users (id, email) VALUES ('11111111-1111-4111-8111-111111111111', 'learner@example.com')"); err != nil {
+			t.Fatal(err)
+		}
+		srv := &Server{DB: pool, EmailOf: func(context.Context, string) (string, error) { return "learner@example.com", nil }}
+		resp, err := srv.Handle(ctx, meRequest(sub))
+		if err != nil {
+			t.Fatalf("Handle returned error %v", err)
+		}
+		if resp.StatusCode != 500 || resp.Body != `{"message":"internal error"}` {
+			t.Errorf("response = %d %s, want 500 internal error", resp.StatusCode, resp.Body)
+		}
+	})
 }

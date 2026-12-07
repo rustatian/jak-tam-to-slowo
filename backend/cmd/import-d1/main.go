@@ -12,15 +12,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/aws/aws-sdk-go-v2/config"
-
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/d1import"
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
 )
 
 func main() {
-	endpoint := flag.String("endpoint", "", "DSQL cluster endpoint (stack output ClusterEndpoint)")
-	region := flag.String("region", "eu-central-1", "DSQL cluster region")
+	dbURL := flag.String("database-url", os.Getenv("DATABASE_URL"), "PostgreSQL connection string")
 	dir := flag.String("dir", "", "folder of the export files cards.json and card_progress.json")
 	group := flag.String("group", "", "ID of the target group")
 	write := flag.Bool("write", false, "keep the rows; without it the transaction rolls back")
@@ -34,23 +31,19 @@ func main() {
 		return nil
 	})
 	flag.Parse()
-	if *endpoint == "" || *dir == "" || *group == "" || len(users) == 0 {
+	if *dbURL == "" || *dir == "" || *group == "" || len(users) == 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
 
 	ctx := context.Background()
-	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(*region))
+	pool, err := db.OpenURL(ctx, *dbURL)
 	if err != nil {
 		log.Fatal(err)
 	}
-	pool, err := db.Open(ctx, db.Config{Endpoint: *endpoint, Region: *region, User: "admin", Credentials: cfg.Credentials})
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer pool.Close()
+	defer func() { _ = pool.Close() }()
 
-	rep, err := d1import.Run(ctx, pool, os.DirFS(*dir), d1import.Options{Group: *group, Users: users, Write: *write})
+	rep, err := d1import.Run(ctx, pool.Pool, os.DirFS(*dir), d1import.Options{Group: *group, Users: users, Write: *write})
 	if err != nil {
 		log.Fatal(err)
 	}

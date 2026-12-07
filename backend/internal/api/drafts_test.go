@@ -152,37 +152,37 @@ func TestGetDraft(t *testing.T) {
 		want       Draft  // the draft of a 200 row; its ID is the ID of the path
 	}{
 		{name: "a queued job", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusQueued},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now())`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now())`},
 		{name: "a running job", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusRunning},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'running', '{"text":"słowo"}', NULL, NULL, now())`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'draft', 'running', '{"text":"słowo"}', NULL, NULL, now())`},
 		// encoding/json/v2 leaves out a field with omitempty that is an empty list, so alternativesRu is absent.
 		// https://pkg.go.dev/encoding/json/v2#hdr-JSON_Representation_of_Go_structs
 		{name: "a done job with a card", sub: subOla, draftID: j1, wantStatus: 200,
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'done', '{"text":"słowo"}', '` + cardResult + `', NULL, now())`,
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'draft', 'done', '{"text":"słowo"}', '` + cardResult + `', NULL, now())`,
 			want: Draft{Status: DraftStatusDone, Card: &CardCreate{Pl: "Słowo", Ru: "Слово", ExamplePl: "Nie znam tego słowa.", ExampleRu: "Я не знаю этого слова.",
 				MeaningRu: "Единица речи", AlternativesPl: &[]string{"Wyraz"}}}},
 		{name: "a done job with meanings", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusDone, Choices: choices},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'done', '{"text":"słowo"}', '` + choicesResult + `', NULL, now())`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'draft', 'done', '{"text":"słowo"}', '` + choicesResult + `', NULL, now())`},
 		{name: "a failed job", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusFailed, Error: new(DraftErrorInvalid)},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'failed', '{"text":"słowo"}', NULL, 'invalid', now())`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'draft', 'failed', '{"text":"słowo"}', NULL, 'invalid', now())`},
 		{name: "a queued job of 221 seconds reads as failed", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusFailed, Error: new(DraftErrorUnavailable)},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now() - interval '221 seconds')`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now() - interval '221 seconds')`},
 		{name: "a running job of 221 seconds reads as failed", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusFailed, Error: new(DraftErrorUnavailable)},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'running', '{"text":"słowo"}', NULL, NULL, now() - interval '221 seconds')`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'draft', 'running', '{"text":"słowo"}', NULL, NULL, now() - interval '221 seconds')`},
 		{name: "a queued job of 210 seconds is queued", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusQueued},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now() - interval '210 seconds')`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now() - interval '210 seconds')`},
 		{name: "a done job of 221 seconds stays done", sub: subOla, draftID: j1, wantStatus: 200, want: Draft{Status: DraftStatusDone, Choices: choices},
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'done', '{"text":"słowo"}', '` + choicesResult + `', NULL, now() - interval '221 seconds')`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'draft', 'done', '{"text":"słowo"}', '` + choicesResult + `', NULL, now() - interval '221 seconds')`},
 		{name: "a user without AI consent reads a draft", sub: subAdam, draftID: j2, wantStatus: 200, want: Draft{Status: DraftStatusQueued},
-			setup: addJob + `('sub-adam', '` + j2 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now())`},
+			setup: addJob + `('` + subAdam + `', '` + j2 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now())`},
 		{name: "the job of another member is not found", sub: subOla, draftID: j2, wantStatus: 404, wantBody: draftNotFound,
-			setup: addJob + `('sub-adam', '` + j2 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now())`},
+			setup: addJob + `('` + subAdam + `', '` + j2 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now())`},
 		{name: "a job of another kind is not found", sub: subOla, draftID: j1, wantStatus: 404, wantBody: draftNotFound,
-			setup: addJob + `('sub-ola', '` + j1 + `', 'grammar', 'queued', '{"text":"słowo"}', NULL, NULL, now())`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'grammar', 'queued', '{"text":"słowo"}', NULL, NULL, now())`},
 		{name: "an ID that is not a UUID is not found", sub: subOla, draftID: "nope", wantStatus: 404, wantBody: draftNotFound,
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now())`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now())`},
 		{name: "a member of another group is refused", sub: subEwa, draftID: j1, wantStatus: 403, wantBody: notMember,
-			setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now())`},
+			setup: addJob + `('` + subOla + `', '` + j1 + `', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now())`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -290,17 +290,17 @@ func TestRunJob(t *testing.T) {
 		wantError  string // empty for NULL
 		wantResult string // empty for NULL
 	}{
-		{name: "a job of 50 seconds is claimed", setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', ` + input + `, NULL, NULL, now() - interval '50 seconds')`,
+		{name: "a job of 50 seconds is claimed", setup: addJob + `('` + subOla + `', '` + j1 + `', 'draft', 'queued', ` + input + `, NULL, NULL, now() - interval '50 seconds')`,
 			event: JobEvent{UserID: subOla, JobID: j1}, answer: draft(draftCard), wantCalls: 1, wantStatus: "done", wantResult: cardResult},
-		{name: "a job of 61 seconds is not claimed", setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', ` + input + `, NULL, NULL, now() - interval '61 seconds')`,
+		{name: "a job of 61 seconds is not claimed", setup: addJob + `('` + subOla + `', '` + j1 + `', 'draft', 'queued', ` + input + `, NULL, NULL, now() - interval '61 seconds')`,
 			event: JobEvent{UserID: subOla, JobID: j1}, wantStatus: "queued"},
-		{name: "a running job is not claimed", setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'running', ` + input + `, NULL, NULL, now())`,
+		{name: "a running job is not claimed", setup: addJob + `('` + subOla + `', '` + j1 + `', 'draft', 'running', ` + input + `, NULL, NULL, now())`,
 			event: JobEvent{UserID: subOla, JobID: j1}, wantStatus: "running"},
-		{name: "a done job keeps its result", setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'done', ` + input + `, '` + choicesResult + `', NULL, now())`,
+		{name: "a done job keeps its result", setup: addJob + `('` + subOla + `', '` + j1 + `', 'draft', 'done', ` + input + `, '` + choicesResult + `', NULL, now())`,
 			event: JobEvent{UserID: subOla, JobID: j1}, wantStatus: "done", wantResult: choicesResult},
-		{name: "the job of another user is not claimed", setup: addJob + `('sub-adam', '` + j2 + `', 'draft', 'queued', ` + input + `, NULL, NULL, now())`,
+		{name: "the job of another user is not claimed", setup: addJob + `('` + subAdam + `', '` + j2 + `', 'draft', 'queued', ` + input + `, NULL, NULL, now())`,
 			event: JobEvent{UserID: subOla, JobID: j2}, wantStatus: "queued"},
-		{name: "an ID that is not a UUID is no error", setup: addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', ` + input + `, NULL, NULL, now())`,
+		{name: "an ID that is not a UUID is no error", setup: addJob + `('` + subOla + `', '` + j1 + `', 'draft', 'queued', ` + input + `, NULL, NULL, now())`,
 			event: JobEvent{UserID: subOla, JobID: "nope"}, wantStatus: "queued"},
 		{name: "a draft gives a card", answer: draft(draftCard), wantCalls: 1, wantStatus: "done", wantResult: cardResult},
 		{name: "a card with no Polish alternatives passes", answer: draft(cardWith(`["Wyraz"]`, `[]`)), wantCalls: 1, wantStatus: "done",
@@ -361,7 +361,7 @@ func TestRunJob(t *testing.T) {
 			pool, srv, _, _ := groupFixture(t)
 			setup := tt.setup
 			if setup == "" {
-				setup = addJob + `('sub-ola', '` + j1 + `', 'draft', 'queued', '` + cmp.Or(tt.input, `{"text":"słowo"}`) + `', NULL, NULL, now())`
+				setup = addJob + `('` + subOla + `', '` + j1 + `', 'draft', 'queued', '` + cmp.Or(tt.input, `{"text":"słowo"}`) + `', NULL, NULL, now())`
 			}
 			if _, err := pool.Exec(ctx, setup); err != nil {
 				t.Fatal(err)
@@ -480,7 +480,7 @@ func TestRunJobRequest(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			pool, srv, _, _ := groupFixture(t)
-			if _, err := pool.Exec(ctx, addJob+`('sub-ola', '`+j1+`', 'draft', 'queued', '`+tt.input+`', NULL, NULL, now())`); err != nil {
+			if _, err := pool.Exec(ctx, addJob+`('`+subOla+`', '`+j1+`', 'draft', 'queued', '`+tt.input+`', NULL, NULL, now())`); err != nil {
 				t.Fatal(err)
 			}
 			var calls []AIRequest
@@ -523,12 +523,12 @@ func TestRunJobRequest(t *testing.T) {
 func TestClaimJobAtTheSameInstant(t *testing.T) {
 	ctx := context.Background()
 	pool, srv, _, _ := groupFixture(t)
-	if _, err := pool.Exec(ctx, addJob+`('sub-ola', '`+j1+`', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now())`); err != nil {
+	if _, err := pool.Exec(ctx, addJob+`('`+subOla+`', '`+j1+`', 'draft', 'queued', '{"text":"słowo"}', NULL, NULL, now())`); err != nil {
 		t.Fatal(err)
 	}
 
-	// The lock on the job row stops both updates after they have read the queued row. The second update then fails
-	// with 40001, and db.Tx runs it again. The rollback at the end frees an update that still waits.
+	// The lock on the job row stops both updates before execution.
+	// The rollback at the end frees an update that still waits.
 	held, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)

@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const subMarek = "sub-marek"
+const subMarek = "10000000-0000-4000-8000-000000000004"
 
 // raceFixture extends groupFixture by adding Marek to Rodzina so 3-member race cases work.
 func raceFixture(t *testing.T) (pool *pgxpool.Pool, srv *Server, rodzina, praca string) {
@@ -433,7 +433,7 @@ func TestJoinRace(t *testing.T) {
 			setup: func(t *testing.T, pool *pgxpool.Pool, srv *Server, rodzina, _ string) string {
 				r := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
 				if _, err := pool.Exec(context.Background(),
-					"UPDATE races SET status = 'finished', open_group_id = NULL, winner_id = $2, started_at = now(), finished_at = now(), version = 2 WHERE id = $1",
+					"UPDATE races SET status = 'finished', winner_id = $2, started_at = now(), finished_at = now(), version = 2 WHERE id = $1",
 					r.Id, subOla); err != nil {
 					t.Fatal(err)
 				}
@@ -586,7 +586,7 @@ func TestCancelRace(t *testing.T) {
 			setup: func(t *testing.T, pool *pgxpool.Pool, srv *Server, rodzina, _ string) string {
 				r := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
 				if _, err := pool.Exec(context.Background(),
-					"UPDATE races SET status = 'finished', open_group_id = NULL, winner_id = $2, started_at = now(), finished_at = now(), version = 2 WHERE id = $1",
+					"UPDATE races SET status = 'finished', winner_id = $2, started_at = now(), finished_at = now(), version = 2 WHERE id = $1",
 					r.Id, subOla); err != nil {
 					t.Fatal(err)
 				}
@@ -718,8 +718,8 @@ func TestListRaces(t *testing.T) {
 
 		insertPast := func(groupID, id, status string, createdBy, winnerID *string, finishedAt time.Time) {
 			if _, err := pool.Exec(ctx,
-				"INSERT INTO races (group_id, id, open_group_id, direction, target, status, created_by, winner_id, created_at, started_at, finished_at, version) "+
-					"VALUES ($1, $2, NULL, 'ru-pl', 10, $3, $4, $5, $6, $6, $6, 3)",
+				"INSERT INTO races (group_id, id, direction, target, status, created_by, winner_id, created_at, started_at, finished_at, version) "+
+					"VALUES ($1, $2, 'ru-pl', 10, $3, $4, $5, $6, $6, $6, 3)",
 				groupID, id, status, createdBy, winnerID, finishedAt); err != nil {
 				t.Fatal(err)
 			}

@@ -166,7 +166,7 @@ const (
 )
 
 // giveConsent gives Ola of groupFixture the AI consent.
-const giveConsent = "UPDATE users SET ai_consent_at = now() WHERE id = 'sub-ola';"
+const giveConsent = "UPDATE users SET ai_consent_at = now() WHERE id = '" + subOla + "';"
 
 // modelAnswer is an answer of the model with the grade g and the explanation e.
 func modelAnswer(g, e string) AIResponse {
@@ -318,14 +318,14 @@ func TestCreateReview(t *testing.T) {
 		{name: "a correct answer in the Russian direction", sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, PlRu, "ДОМ"),
 			wantStatus: 201, wantReview: Review{Grade: Correct, Correction: "дом"}, wantRow: wantProgress{1, 0, "new", "", 1}},
 		{name: "a correct answer after a miss keeps the time of the miss", sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 1, RuPl, "dom"),
-			setup:      addProgress + "('sub-ola', '00000000-0000-0000-0000-000000000001', 0, 1, NULL, now() - interval '1 hour', 1)",
+			setup:      addProgress + "('" + subOla + "', '00000000-0000-0000-0000-000000000001', 0, 1, NULL, now() - interval '1 hour', 1)",
 			wantStatus: 201, wantReview: Review{Grade: Correct, Correction: "dom"}, wantRow: wantProgress{1, 1, "new", "kept", 2}},
 		// After 2 correct answers the card waits 3 days, so it is not due.
 		{name: "a miss on a card that is not due keeps the time of the correct answer", sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 2, RuPl, "kot"),
-			setup:      addProgress + "('sub-ola', '00000000-0000-0000-0000-000000000001', 2, 0, now() - interval '2 days', NULL, 2)",
+			setup:      addProgress + "('" + subOla + "', '00000000-0000-0000-0000-000000000001', 2, 0, now() - interval '2 days', NULL, 2)",
 			wantStatus: 201, wantReview: Review{Grade: Again, Correction: "dom"}, wantRow: wantProgress{2, 1, "kept", "new", 3}},
 		{name: "the progress of another learner stays", sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, "dom"),
-			setup:      addProgress + "('sub-adam', '00000000-0000-0000-0000-000000000001', 3, 1, now() - interval '1 day', now() - interval '2 days', 4)",
+			setup:      addProgress + "('" + subAdam + "', '00000000-0000-0000-0000-000000000001', 3, 1, now() - interval '1 day', now() - interval '2 days', 4)",
 			wantStatus: 201, wantReview: Review{Grade: Correct, Correction: "dom"}, wantRow: wantProgress{1, 0, "new", "", 1}},
 		{name: "an answer of 500 characters outside the BMP passes", sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, strings.Repeat("\U0001F600", 500)),
 			wantStatus: 201, wantReview: Review{Grade: Again, Correction: "dom"}, wantRow: wantProgress{0, 1, "", "new", 1}},
@@ -350,52 +350,52 @@ func TestCreateReview(t *testing.T) {
 			model: modelAnswer("again", "W liczbie mnogiej „pies” traci „e”: psy."), wantInput: `{"card":{"examplePl":"Na podwórku biegają dwa ___.","hint":"(pies)","pl":"psy","alternativesPl":[]},"answer":"piesy"}`,
 			wantStatus: 201, wantReview: Review{Grade: Again, Correction: "psy", Explanation: new("W liczbie mnogiej „pies” traci „e”: psy.")}, wantRow: wantProgress{0, 1, "", "new", 1}, wantCalls: 1},
 		{name: "a repeat of a grammar card in the Russian direction gives the Polish answer", sub: subOla, card: cardG1().Id, body: reviewBody(attemptA1, cardG1().Id, 0, PlRu, "piesy"),
-			setup: grammarFixture + ";" + addProgress + "('sub-ola', '00000000-0000-0000-0000-000000000011', 0, 1, NULL, now() - interval '1 hour', 1);" +
-				addReview + "('sub-ola', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000011', 'again')",
+			setup: grammarFixture + ";" + addProgress + "('" + subOla + "', '00000000-0000-0000-0000-000000000011', 0, 1, NULL, now() - interval '1 hour', 1);" +
+				addReview + "('" + subOla + "', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000011', 'again')",
 			wantStatus: 200, wantReview: Review{Grade: Again, Correction: "psy"}, wantRow: wantProgress{0, 1, "", "kept", 1}},
 		{name: "the version 0 for a card with a progress row", sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, "dom"),
-			setup:      addProgress + "('sub-ola', '00000000-0000-0000-0000-000000000001', 1, 0, now() - interval '2 days', NULL, 1)",
+			setup:      addProgress + "('" + subOla + "', '00000000-0000-0000-0000-000000000001', 1, 0, now() - interval '2 days', NULL, 1)",
 			wantStatus: 409, wantBody: notCurrent, wantRow: wantProgress{1, 0, "kept", "", 1}},
 		{name: "an old version", sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 2, RuPl, "dom"),
-			setup:      addProgress + "('sub-ola', '00000000-0000-0000-0000-000000000001', 2, 1, now() - interval '2 days', now() - interval '3 days', 3)",
+			setup:      addProgress + "('" + subOla + "', '00000000-0000-0000-0000-000000000001', 2, 1, now() - interval '2 days', now() - interval '3 days', 3)",
 			wantStatus: 409, wantBody: notCurrent, wantRow: wantProgress{2, 1, "kept", "kept", 3}},
 		{name: "a version for a card without a progress row", sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 1, RuPl, "dom"), wantStatus: 409, wantBody: notCurrent},
 		{name: "a repeat gives the stored grade and counts nothing", sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, "dom"),
-			setup: addProgress + "('sub-ola', '00000000-0000-0000-0000-000000000001', 1, 0, now() - interval '1 hour', NULL, 1);" +
-				addReview + "('sub-ola', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'correct')",
+			setup: addProgress + "('" + subOla + "', '00000000-0000-0000-0000-000000000001', 1, 0, now() - interval '1 hour', NULL, 1);" +
+				addReview + "('" + subOla + "', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'correct')",
 			wantStatus: 200, wantReview: Review{Grade: Correct, Correction: "dom"}, wantRow: wantProgress{1, 0, "kept", "", 1}},
 		{name: "a repeat with another answer gives the stored grade", sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, "dom"),
-			setup: addProgress + "('sub-ola', '00000000-0000-0000-0000-000000000001', 0, 1, NULL, now() - interval '1 hour', 1);" +
-				addReview + "('sub-ola', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'again')",
+			setup: addProgress + "('" + subOla + "', '00000000-0000-0000-0000-000000000001', 0, 1, NULL, now() - interval '1 hour', 1);" +
+				addReview + "('" + subOla + "', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'again')",
 			wantStatus: 200, wantReview: Review{Grade: Again, Correction: "dom"}, wantRow: wantProgress{0, 1, "", "kept", 1}},
 		{name: "a repeat of an almost grade gives the term that the answer matches", sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, "dómek"),
-			setup: addProgress + "('sub-ola', '00000000-0000-0000-0000-000000000001', 0, 1, NULL, now() - interval '1 hour', 1);" +
-				addReview + "('sub-ola', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'almost')",
+			setup: addProgress + "('" + subOla + "', '00000000-0000-0000-0000-000000000001', 0, 1, NULL, now() - interval '1 hour', 1);" +
+				addReview + "('" + subOla + "', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'almost')",
 			wantStatus: 200, wantReview: Review{Grade: Almost, Correction: "domek"}, wantRow: wantProgress{0, 1, "", "kept", 1}},
 		{name: "a repeat of an almost grade whose answer matches no term gives the main term", sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, "kot"),
-			setup: addProgress + "('sub-ola', '00000000-0000-0000-0000-000000000001', 0, 1, NULL, now() - interval '1 hour', 1);" +
-				addReview + "('sub-ola', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'almost')",
+			setup: addProgress + "('" + subOla + "', '00000000-0000-0000-0000-000000000001', 0, 1, NULL, now() - interval '1 hour', 1);" +
+				addReview + "('" + subOla + "', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'almost')",
 			wantStatus: 200, wantReview: Review{Grade: Almost, Correction: "dom"}, wantRow: wantProgress{0, 1, "", "kept", 1}},
 		{name: "a repeat in the Russian direction gives the Russian term", sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, PlRu, "дом"),
-			setup: addProgress + "('sub-ola', '00000000-0000-0000-0000-000000000001', 1, 0, now() - interval '1 hour', NULL, 1);" +
-				addReview + "('sub-ola', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'correct')",
+			setup: addProgress + "('" + subOla + "', '00000000-0000-0000-0000-000000000001', 1, 0, now() - interval '1 hour', NULL, 1);" +
+				addReview + "('" + subOla + "', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'correct')",
 			wantStatus: 200, wantReview: Review{Grade: Correct, Correction: "дом"}, wantRow: wantProgress{1, 0, "kept", "", 1}},
 		{name: "a repeat with the attempt ID in upper case", sub: subOla, body: reviewBody("00000000-0000-0000-0000-0000000000A1", cardK1.Id, 0, RuPl, "dom"),
-			setup: addProgress + "('sub-ola', '00000000-0000-0000-0000-000000000001', 1, 0, now() - interval '1 hour', NULL, 1);" +
-				addReview + "('sub-ola', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'correct')",
+			setup: addProgress + "('" + subOla + "', '00000000-0000-0000-0000-000000000001', 1, 0, now() - interval '1 hour', NULL, 1);" +
+				addReview + "('" + subOla + "', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'correct')",
 			wantStatus: 200, wantReview: Review{Grade: Correct, Correction: "dom"}, wantRow: wantProgress{1, 0, "kept", "", 1}},
 		{name: "a repeat after the archive of the card", sub: subOla, body: reviewBody(attemptA1, cardK2.Id, 0, RuPl, "stary"),
-			setup: addProgress + "('sub-ola', '00000000-0000-0000-0000-000000000002', 1, 0, now() - interval '1 hour', NULL, 1);" +
-				addReview + "('sub-ola', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000002', 'correct')",
+			setup: addProgress + "('" + subOla + "', '00000000-0000-0000-0000-000000000002', 1, 0, now() - interval '1 hour', NULL, 1);" +
+				addReview + "('" + subOla + "', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000002', 'correct')",
 			wantStatus: 200, wantReview: Review{Grade: Correct, Correction: "stary"}},
 		{name: "the attempt ID of another card", sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, "dom"),
-			setup:      addReview + "('sub-ola', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000002', 'correct')",
+			setup:      addReview + "('" + subOla + "', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000002', 'correct')",
 			wantStatus: 409, wantBody: otherCard},
 		{name: "the attempt ID of another learner is free", sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, "dom"),
-			setup:      addReview + "('sub-adam', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'again')",
+			setup:      addReview + "('" + subAdam + "', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'again')",
 			wantStatus: 201, wantReview: Review{Grade: Correct, Correction: "dom"}, wantRow: wantProgress{1, 0, "new", "", 1}},
 		{name: "a repeat for a card of another group", sub: subOla, body: reviewBody(attemptA1, cardK3.Id, 0, RuPl, "dom"),
-			setup:      addReview + "('sub-ola', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000003', 'correct')",
+			setup:      addReview + "('" + subOla + "', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000003', 'correct')",
 			wantStatus: 404, wantBody: cardNotFound},
 		{name: "a member of another group is refused", sub: subEwa, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, "dom"), wantStatus: 403, wantBody: notMember},
 		{name: "a user without a group is refused", sub: subJan, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, "dom"), wantStatus: 403, wantBody: notMember},
@@ -415,8 +415,8 @@ func TestCreateReview(t *testing.T) {
 		{name: "consent and an empty answer", setup: giveConsent, sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, ""),
 			wantStatus: 201, wantReview: Review{Grade: Again, Correction: "dom"}, wantRow: wantProgress{0, 1, "", "new", 1}},
 		{name: "consent and a stored attempt", sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, "chata"),
-			setup: giveConsent + addProgress + "('sub-ola', '00000000-0000-0000-0000-000000000001', 0, 1, NULL, now() - interval '1 hour', 1);" +
-				addReview + "('sub-ola', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'again')",
+			setup: giveConsent + addProgress + "('" + subOla + "', '00000000-0000-0000-0000-000000000001', 0, 1, NULL, now() - interval '1 hour', 1);" +
+				addReview + "('" + subOla + "', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'again')",
 			wantStatus: 200, wantReview: Review{Grade: Again, Correction: "dom"}, wantRow: wantProgress{0, 1, "", "kept", 1}},
 		{name: "consent and a stale version", setup: giveConsent, sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 1, RuPl, "chata"), wantStatus: 409, wantBody: notCurrent},
 		{name: "consent and a card of another group", setup: giveConsent, sub: subOla, body: reviewBody(attemptA1, cardK3.Id, 0, RuPl, "chata"), wantStatus: 404, wantBody: cardNotFound},
@@ -424,13 +424,13 @@ func TestCreateReview(t *testing.T) {
 			modelErr: &AIError{Status: 529}, wantStatus: 503, wantBody: noAIGrade, wantCalls: 1},
 		{name: "the attempt is stored while the model grades", setup: giveConsent, sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, "chata"),
 			model: modelAnswer("correct", "x"),
-			duringModel: addProgress + "('sub-ola', '00000000-0000-0000-0000-000000000001', 0, 1, NULL, now(), 1);" +
-				addReview + "('sub-ola', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'again')",
+			duringModel: addProgress + "('" + subOla + "', '00000000-0000-0000-0000-000000000001', 0, 1, NULL, now(), 1);" +
+				addReview + "('" + subOla + "', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'again')",
 			wantStatus: 200, wantReview: Review{Grade: Again, Correction: "dom"}, wantRow: wantProgress{0, 1, "", "kept", 1}, wantCalls: 1},
 		{name: "another answer is counted while the model grades", setup: giveConsent, sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, "chata"),
 			model: modelAnswer("correct", "x"),
-			duringModel: addProgress + "('sub-ola', '00000000-0000-0000-0000-000000000001', 0, 1, NULL, now(), 1);" +
-				addReview + "('sub-ola', '00000000-0000-0000-0000-0000000000a2', '00000000-0000-0000-0000-000000000001', 'again')",
+			duringModel: addProgress + "('" + subOla + "', '00000000-0000-0000-0000-000000000001', 0, 1, NULL, now(), 1);" +
+				addReview + "('" + subOla + "', '00000000-0000-0000-0000-0000000000a2', '00000000-0000-0000-0000-000000000001', 'again')",
 			wantStatus: 409, wantBody: notCurrent, wantRow: wantProgress{0, 1, "", "kept", 1}, wantCalls: 1},
 		{name: "the card gets the answer as a term while the model grades", setup: giveConsent, sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, "chata"),
 			model: modelAnswer("again", "To inne słowo."), duringModel: "UPDATE cards SET pl = 'Chata' WHERE id = '00000000-0000-0000-0000-000000000001'",
@@ -525,16 +525,16 @@ func TestCreateReviewAtTheSameInstant(t *testing.T) {
 	}{
 		{name: "a card with a progress row",
 			setup: "INSERT INTO card_progress (user_id, card_id, correct, incorrect, last_correct_at, last_incorrect_at, version) " +
-				"VALUES ('sub-ola', '00000000-0000-0000-0000-000000000001', 1, 0, now() - interval '2 days', NULL, 1)",
-			lock:            "SELECT version FROM card_progress WHERE card_id = '00000000-0000-0000-0000-000000000001' AND user_id = 'sub-ola' FOR UPDATE",
+				"VALUES ('" + subOla + "', '00000000-0000-0000-0000-000000000001', 1, 0, now() - interval '2 days', NULL, 1)",
+			lock:            "SELECT version FROM card_progress WHERE card_id = '00000000-0000-0000-0000-000000000001' AND user_id = '" + subOla + "' FOR UPDATE",
 			progressVersion: 1, firstAnswer: "dom", secondAttempt: attemptA2, secondAnswer: "kot", wantFirst: 201, wantSecond: 409, wantRow: wantProgress{2, 0, "new", "", 2}, wantReviews: 1},
 		{name: "a new card",
 			lock:            "SELECT id FROM cards WHERE id = '00000000-0000-0000-0000-000000000001' FOR UPDATE",
 			progressVersion: 0, firstAnswer: "dom", secondAttempt: attemptA2, secondAnswer: "kot", wantFirst: 201, wantSecond: 409, wantRow: wantProgress{1, 0, "new", "", 1}, wantReviews: 1},
 		{name: "one attempt sent two times, a card with a progress row",
 			setup: "INSERT INTO card_progress (user_id, card_id, correct, incorrect, last_correct_at, last_incorrect_at, version) " +
-				"VALUES ('sub-ola', '00000000-0000-0000-0000-000000000001', 1, 0, now() - interval '2 days', NULL, 1)",
-			lock:            "SELECT version FROM card_progress WHERE card_id = '00000000-0000-0000-0000-000000000001' AND user_id = 'sub-ola' FOR UPDATE",
+				"VALUES ('" + subOla + "', '00000000-0000-0000-0000-000000000001', 1, 0, now() - interval '2 days', NULL, 1)",
+			lock:            "SELECT version FROM card_progress WHERE card_id = '00000000-0000-0000-0000-000000000001' AND user_id = '" + subOla + "' FOR UPDATE",
 			progressVersion: 1, firstAnswer: "dom", secondAttempt: attemptA1, secondAnswer: "dom", wantFirst: 201, wantSecond: 200,
 			wantSecondReview: Review{Grade: Correct, Correction: "dom"}, wantRow: wantProgress{2, 0, "new", "", 2}, wantReviews: 1},
 		{name: "one attempt sent two times, a new card",
@@ -612,7 +612,7 @@ func TestCreateReviewAtTheSameInstant(t *testing.T) {
 			end := time.Now()
 			checkProgress(t, progressRows(t, pool)[key], before[key], tt.wantRow, start, end)
 			var reviews int
-			if err := pool.QueryRow(ctx, "SELECT count(*) FROM reviews WHERE user_id = 'sub-ola'").Scan(&reviews); err != nil {
+			if err := pool.QueryRow(ctx, "SELECT count(*) FROM reviews WHERE user_id = '"+subOla+"'").Scan(&reviews); err != nil {
 				t.Fatal(err)
 			}
 			if reviews != tt.wantReviews {

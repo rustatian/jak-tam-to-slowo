@@ -21,12 +21,15 @@ import (
 const (
 	o1 = "0000000a-0000-4000-8000-000000000001"
 	o2 = "0000000a-0000-4000-8000-000000000002"
+	n1 = "0000000b-0000-4000-8000-000000000001"
+	n2 = "0000000b-0000-4000-8000-000000000002"
+	n3 = "0000000b-0000-4000-8000-000000000003"
 	k1 = "0000000c-0000-4000-8000-000000000001"
 	k2 = "0000000c-0000-4000-8000-000000000002"
 )
 
 func TestRun(t *testing.T) {
-	base := map[string]string{o1: "n1", o2: "n2"}
+	base := map[string]string{o1: n1, o2: n2}
 	report := Report{Cards: 2, Grammar: 1, Progress: map[string]int{o1: 2, o2: 1}}
 	tests := []struct {
 		name         string
@@ -44,8 +47,8 @@ func TestRun(t *testing.T) {
 			setup: `INSERT INTO cards (group_id, id, pl, ru, example_pl, example_ru, meaning_ru) SELECT id, '` + k1 + `', 'las', 'лес', 'To jest las.', 'Это лес.', 'деревья' FROM groups WHERE name = 'Praca'`},
 		{name: "a group that has a card is refused", users: base, write: true, wantErr: "the group already has 1 cards", wantCards: 1,
 			setup: `INSERT INTO cards (group_id, pl, ru, example_pl, example_ru, meaning_ru) SELECT id, 'las', 'лес', 'To jest las.', 'Это лес.', 'деревья' FROM groups WHERE name = 'Rodzina'`},
-		{name: "an old user with progress and no account is refused", users: map[string]string{o1: "n1"}, write: true, wantErr: "no account for the old user " + o2},
-		{name: "an account that is not a member of the group is refused", users: map[string]string{o1: "n1", o2: "n3"}, write: true, wantErr: "the account n3 is not a member of the group"},
+		{name: "an old user with progress and no account is refused", users: map[string]string{o1: n1}, write: true, wantErr: "no account for the old user " + o2},
+		{name: "an account that is not a member of the group is refused", users: map[string]string{o1: n1, o2: n3}, write: true, wantErr: "the account " + n3 + " is not a member of the group"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -61,8 +64,8 @@ func TestRun(t *testing.T) {
 			if err := pool.QueryRow(ctx, "INSERT INTO groups (name) VALUES ('Praca') RETURNING id").Scan(&praca); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := pool.Exec(ctx, "INSERT INTO users (id, email, group_id) VALUES ('n1', 'n1@example.com', $1), ('n2', 'n2@example.com', $1), ('n3', 'n3@example.com', $2)",
-				rodzina, praca); err != nil {
+			if _, err := pool.Exec(ctx, "INSERT INTO users (id, email, group_id) VALUES ($1, 'n1@example.com', $4), ($2, 'n2@example.com', $4), ($3, 'n3@example.com', $5)",
+				n1, n2, n3, rodzina, praca); err != nil {
 				t.Fatal(err)
 			}
 			if tt.setup != "" {
@@ -155,9 +158,9 @@ func TestRun(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantProgress := []progressRow{
-				{"n1", k1, 3, 1, old(1794300000000), old(1794000000000), 4},
-				{"n1", k2, 0, 2, "NULL", old(1794100000000), 2},
-				{"n2", k1, 1, 0, old(1794200000000), "NULL", 1},
+				{n1, k1, 3, 1, old(1794300000000), old(1794000000000), 4},
+				{n1, k2, 0, 2, "NULL", old(1794100000000), 2},
+				{n2, k1, 1, 0, old(1794200000000), "NULL", 1},
 			}
 			if !slices.Equal(gotProgress, wantProgress) {
 				t.Errorf("the progress rows are\n%+v\nwant\n%+v", gotProgress, wantProgress)

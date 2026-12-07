@@ -8,15 +8,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Migrate applies the *.sql files of files in name order and records each version in schema_migrations.
-// Each file holds one statement and runs in its own transaction: DSQL allows one DDL statement per
-// transaction and no DDL and DML together.
-// https://docs.aws.amazon.com/aurora-dsql/latest/userguide/working-with-ddl.html
+// Migrate applies *.sql files from files in name order inside atomic transactions and records them in schema_migrations.
 func Migrate(ctx context.Context, pool *pgxpool.Pool, files fs.FS) ([]string, error) {
-	// One connection for all statements: another connection can hold the catalog from before a DDL statement.
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -30,16 +27,8 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, files fs.FS) ([]string, er
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var done []string
-	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil {
-			return nil, err
-		}
-		done = append(done, v)
-	}
-	if err := rows.Err(); err != nil {
+	done, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
 		return nil, err
 	}
 
@@ -48,6 +37,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, files fs.FS) ([]string, er
 		return nil, err
 	}
 	slices.Sort(names)
+
 	var applied []string
 	for _, name := range names {
 		version := strings.TrimSuffix(name, ".sql")
@@ -58,63 +48,56 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, files fs.FS) ([]string, er
 		if err != nil {
 			return applied, err
 		}
-		sql := strings.TrimSpace(string(b))
-		if strings.Contains(strings.TrimSuffix(sql, ";"), ";") {
-			return applied, fmt.Errorf("%s: one statement per file", name)
-		}
-		if _, err := conn.Exec(ctx, sql); err != nil {
+		sql := string(b)
+		if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, sql); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, "INSERT INTO schema_migrations (version) VALUES ($1)", version)
+			return err
+		}); err != nil {
 			return applied, fmt.Errorf("%s: %w", name, err)
-		}
-		if _, err := conn.Exec(ctx, "INSERT INTO schema_migrations (version) VALUES ($1)", version); err != nil {
-			return applied, fmt.Errorf("%s: record version: %w", name, err)
 		}
 		applied = append(applied, version)
 	}
 	return applied, nil
 }
 
-// roleARN matches an IAM role ARN; the value goes into SQL text, so it allows no quote.
-var roleARN = regexp.MustCompile(`^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$`)
+// appRolePattern matches PostgreSQL and Cloud SQL IAM principal names such as slowo-api@jak-tam-to-slowo.iam.
+var appRolePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._@-]{0,62}$`)
 
-// SetupAppRole makes the DSQL database role app, maps it to the IAM role arn, and lets it read and write
-// the tables but not schema_migrations. Each statement runs in its own transaction, and a second run changes nothing.
-// https://docs.aws.amazon.com/aurora-dsql/latest/userguide/using-database-and-iam-roles.html
-func SetupAppRole(ctx context.Context, pool *pgxpool.Pool, arn string) error {
-	if !roleARN.MatchString(arn) {
-		return fmt.Errorf("invalid IAM role ARN %q", arn)
+// GrantAppRole grants DML-only privileges in the current schema to role while revoking access to schema_migrations.
+func GrantAppRole(ctx context.Context, pool *pgxpool.Pool, role string) error {
+	if !appRolePattern.MatchString(role) {
+		return fmt.Errorf("invalid PostgreSQL role name %q", role)
 	}
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Release()
-
 	var exists bool
-	if err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app')").Scan(&exists); err != nil {
+	if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)", role).Scan(&exists); err != nil {
 		return err
 	}
 	if !exists {
-		if _, err := conn.Exec(ctx, "CREATE ROLE app WITH LOGIN"); err != nil {
-			return err
-		}
+		return fmt.Errorf("role %q does not exist", role)
 	}
-	if err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM sys.iam_pg_role_mappings WHERE pg_role_name = 'app' AND arn = $1)", arn).Scan(&exists); err != nil {
+	var schema string
+	if err := pool.QueryRow(ctx, "SELECT current_schema()").Scan(&schema); err != nil {
 		return err
 	}
-	if !exists {
-		if _, err := conn.Exec(ctx, "AWS IAM GRANT app TO '"+arn+"'"); err != nil {
-			return err
+	schemaIdent := pgx.Identifier{schema}.Sanitize()
+	roleIdent := pgx.Identifier{role}.Sanitize()
+	migrationsIdent := pgx.Identifier{schema, "schema_migrations"}.Sanitize()
+
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		statements := []string{
+			"GRANT USAGE ON SCHEMA " + schemaIdent + " TO " + roleIdent,
+			"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA " + schemaIdent + " TO " + roleIdent,
+			"ALTER DEFAULT PRIVILEGES IN SCHEMA " + schemaIdent + " GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO " + roleIdent,
+			"REVOKE ALL ON TABLE " + migrationsIdent + " FROM " + roleIdent,
 		}
-	}
-	// Every role has USAGE on the schema public, and DSQL refuses GRANT on it (SQLSTATE 0A000, system entity).
-	// GRANT ON ALL TABLES covers only existing tables, so cmd/migrate runs this after each migration.
-	for _, sql := range []string{
-		"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app",
-		"REVOKE ALL ON schema_migrations FROM app",
-	} {
-		if _, err := conn.Exec(ctx, sql); err != nil {
-			return fmt.Errorf("%s: %w", sql, err)
+		for _, stmt := range statements {
+			if _, err := tx.Exec(ctx, stmt); err != nil {
+				return fmt.Errorf("%s: %w", stmt, err)
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }

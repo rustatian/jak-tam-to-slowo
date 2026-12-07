@@ -6,8 +6,6 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
-
-	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
 )
 
 // ErrEmail reports an address that fails the email rule of invitations.
@@ -33,24 +31,24 @@ func (s *Server) InviteToNewGroup(ctx context.Context, email string) error {
 	}
 	token := rand.Text()
 	var id string
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, "INSERT INTO invitations (email, token_hash, expires_at) VALUES ($1, $2, now() + interval '7 days') RETURNING id",
 			address, tokenHash(token)).Scan(&id)
 	})
 	if err != nil {
 		return err
 	}
-	// The send is after the commit: db.Tx can run a transaction again, and the email goes out once.
+	// The send is after the commit so the email goes out once.
 	m := newGroupMail(address, token)
 	m.Invitation = id
 	if err := s.Send(ctx, m); err != nil {
-		return errors.Join(err, db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+		return errors.Join(err, pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, "DELETE FROM invitations WHERE id = $1", id)
 			return err
 		}))
 	}
 	// One pending new group invitation for an address: remove older rows after the new email goes out.
-	return db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, "DELETE FROM invitations WHERE group_id IS NULL AND email = $1 AND id != $2", address, id)
 		return err
 	})

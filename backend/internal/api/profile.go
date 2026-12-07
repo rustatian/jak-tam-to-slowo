@@ -10,8 +10,6 @@ import (
 
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/jackc/pgx/v5"
-
-	"github.com/rustatian/jak-tam-to-slowo/backend/internal/db"
 )
 
 // trimmedText removes the spaces at the ends of a text. ok reports that the result has 1 to max characters and
@@ -50,7 +48,7 @@ func (s *Server) patchMe(ctx context.Context, req events.APIGatewayV2HTTPRequest
 		return serverError(ctx, req, sub, err)
 	}
 	var me Me
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx,
 			"UPDATE users SET display_name = COALESCE($2, display_name), direction = COALESCE($3, direction), reminder = COALESCE($4, reminder) WHERE id = $1",
 			sub, update.DisplayName, (*string)(update.Direction), update.Reminder); err != nil {
@@ -75,7 +73,7 @@ func (s *Server) putConsent(ctx context.Context, req events.APIGatewayV2HTTPRequ
 	if _, err := s.me(ctx, sub); err != nil {
 		return serverError(ctx, req, sub, err)
 	}
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, "UPDATE users SET ai_consent_at = COALESCE(ai_consent_at, now()) WHERE id = $1", sub)
 		return err
 	})
@@ -91,7 +89,7 @@ func (s *Server) deleteConsent(ctx context.Context, req events.APIGatewayV2HTTPR
 	if sub == "" {
 		return jsonResponse(http.StatusUnauthorized, Error{Message: "unauthorized"})
 	}
-	err := db.Tx(ctx, s.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, "UPDATE users SET ai_consent_at = NULL WHERE id = $1", sub)
 		return err
 	})
