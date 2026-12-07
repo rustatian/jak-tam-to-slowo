@@ -13,19 +13,9 @@ let napisalamDraft = Components.Schemas.CardCreate(
     )
 )
 
-func checkAccepted(_ id: String = "k1") -> Operations.CreateGrammarCheck.Output {
-    .accepted(.init(body: .json(.init(id: id, status: .queued))))
+func checkOK(_ cards: [Components.Schemas.CardCreate] = []) -> Operations.CreateGrammarCheck.Output {
+    .ok(.init(body: .json(.init(cards: cards))))
 }
-
-func checkRead(_ check: Components.Schemas.GrammarCheck) -> Operations.GetGrammarCheck.Output {
-    .ok(.init(body: .json(check)))
-}
-
-let checkQueued = Components.Schemas.GrammarCheck(id: "k1", status: .queued)
-let checkRunning = Components.Schemas.GrammarCheck(id: "k1", status: .running)
-let checkCards = Components.Schemas.GrammarCheck(id: "k1", status: .done, cards: [psyDraft, napisalamDraft])
-let checkClean = Components.Schemas.GrammarCheck(id: "k1", status: .done)
-let checkClean2 = Components.Schemas.GrammarCheck(id: "k2", status: .done)
 
 struct CheckCase: Sendable, CustomTestStringConvertible {
     let name: String
@@ -45,100 +35,100 @@ let checkCases: [CheckCase] = [
     CheckCase(
         name: "a check with two mistakes gives two cards",
         answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()],
-            getGrammarCheck: [checkRead(checkQueued), checkRead(checkRunning), checkRead(checkCards)]
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createGrammarCheck: [checkOK([psyDraft, napisalamDraft])]
         ),
         action: { try await $0.request(text: "dwa piesy") },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck", "getGrammarCheck", "getGrammarCheck"],
-        inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1", "getGrammarCheck g1 k1", "getGrammarCheck g1 k1"],
+        calls: ["getMe", "createGrammarCheck"],
+        inputs: ["createGrammarCheck g1 dwa piesy"],
         cards: [psyDraft, napisalamDraft]
     ),
     CheckCase(
-        name: "a done check with no cards member found no mistake",
-        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()], getGrammarCheck: [checkRead(checkClean)]),
-        action: { try await $0.request(text: "dwa piesy") },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck"], inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1"],
-        clean: true
-    ),
-    CheckCase(
-        name: "a done check with an empty list found no mistake",
+        name: "a check with an empty list found no mistake",
         answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()],
-            getGrammarCheck: [checkRead(.init(id: "k1", status: .done, cards: []))]
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createGrammarCheck: [checkOK()]
         ),
         action: { try await $0.request(text: "dwa piesy") },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck"], inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1"],
+        calls: ["getMe", "createGrammarCheck"],
+        inputs: ["createGrammarCheck g1 dwa piesy"],
         clean: true
     ),
     CheckCase(
         name: "the text of a request is trimmed",
-        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()], getGrammarCheck: [checkRead(checkClean)]),
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createGrammarCheck: [checkOK()]
+        ),
         action: { try await $0.request(text: " dwa piesy \n") },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck"], inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1"],
+        calls: ["getMe", "createGrammarCheck"],
+        inputs: ["createGrammarCheck g1 dwa piesy"],
         clean: true
     ),
     CheckCase(
         name: "a line break in the text becomes a space",
-        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()], getGrammarCheck: [checkRead(checkClean)]),
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createGrammarCheck: [checkOK()]
+        ),
         action: { try await $0.request(text: "dwa\npiesy") },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck"], inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1"],
+        calls: ["getMe", "createGrammarCheck"],
+        inputs: ["createGrammarCheck g1 dwa piesy"],
         clean: true
     ),
     CheckCase(
         name: "a run of line breaks in the text becomes one space",
-        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()], getGrammarCheck: [checkRead(checkClean)]),
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createGrammarCheck: [checkOK()]
+        ),
         action: { try await $0.request(text: "dwa\n\npiesy") },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck"], inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1"],
+        calls: ["getMe", "createGrammarCheck"],
+        inputs: ["createGrammarCheck g1 dwa piesy"],
         clean: true
     ),
     CheckCase(
         name: "a refused check",
         answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()],
-            getGrammarCheck: [checkRead(.init(id: "k1", status: .failed, error: .refused))]
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createGrammarCheck: [.unprocessableContent(.init(body: .json(.init(error: .refused, message: "refused"))))]
         ),
         action: { try await $0.request(text: "dwa piesy") },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck"], inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1"],
+        calls: ["getMe", "createGrammarCheck"],
+        inputs: ["createGrammarCheck g1 dwa piesy"],
         error: .refused
     ),
     CheckCase(
         name: "an invalid check",
         answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()],
-            getGrammarCheck: [checkRead(.init(id: "k1", status: .failed, error: .invalid))]
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createGrammarCheck: [.unprocessableContent(.init(body: .json(.init(error: .invalid, message: "invalid"))))]
         ),
         action: { try await $0.request(text: "dwa piesy") },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck"], inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1"],
+        calls: ["getMe", "createGrammarCheck"],
+        inputs: ["createGrammarCheck g1 dwa piesy"],
         error: .invalid
     ),
     CheckCase(
         name: "an unavailable model",
         answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()],
-            getGrammarCheck: [checkRead(.init(id: "k1", status: .failed, error: .unavailable))]
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createGrammarCheck: [.serviceUnavailable(.init(body: .json(.init(message: "ai unavailable"))))]
         ),
         action: { try await $0.request(text: "dwa piesy") },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck"], inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1"],
-        error: .unavailable
-    ),
-    CheckCase(
-        name: "a failed check with no cause",
-        answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()],
-            getGrammarCheck: [checkRead(.init(id: "k1", status: .failed, error: nil))]
-        ),
-        action: { try await $0.request(text: "dwa piesy") },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck"], inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1"],
+        calls: ["getMe", "createGrammarCheck"],
+        inputs: ["createGrammarCheck g1 dwa piesy"],
         error: .unavailable
     ),
     CheckCase(
         name: "a card with no grammar member",
         answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()],
-            getGrammarCheck: [checkRead(.init(id: "k1", status: .done, cards: [domDraft]))]
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createGrammarCheck: [checkOK([domDraft])]
         ),
         action: { try await $0.request(text: "dwa piesy") },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck"], inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1"],
+        calls: ["getMe", "createGrammarCheck"],
+        inputs: ["createGrammarCheck g1 dwa piesy"],
         error: .invalid
     ),
     CheckCase(
@@ -148,7 +138,8 @@ let checkCases: [CheckCase] = [
             createGrammarCheck: [.badRequest(.init(body: .json(.init(message: "text must have 1 to 500 characters"))))]
         ),
         action: { try await $0.request(text: "dwa piesy") },
-        calls: ["getMe", "createGrammarCheck"], inputs: ["createGrammarCheck g1 dwa piesy"],
+        calls: ["getMe", "createGrammarCheck"],
+        inputs: ["createGrammarCheck g1 dwa piesy"],
         error: .badText
     ),
     CheckCase(
@@ -158,17 +149,8 @@ let checkCases: [CheckCase] = [
             createGrammarCheck: [.forbidden(.init(body: .json(.init(message: "AI consent is required"))))]
         ),
         action: { try await $0.request(text: "dwa piesy") },
-        calls: ["getMe", "createGrammarCheck", "getMe"], inputs: ["createGrammarCheck g1 dwa piesy"]
-    ),
-    CheckCase(
-        name: "a job that did not start",
-        answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))],
-            createGrammarCheck: [.badGateway(.init(body: .json(.init(message: "the grammar check did not start"))))]
-        ),
-        action: { try await $0.request(text: "dwa piesy") },
-        calls: ["getMe", "createGrammarCheck"], inputs: ["createGrammarCheck g1 dwa piesy"],
-        error: .unavailable
+        calls: ["getMe", "createGrammarCheck", "getMe"],
+        inputs: ["createGrammarCheck g1 dwa piesy"]
     ),
     CheckCase(
         name: "a server error of the request",
@@ -177,157 +159,36 @@ let checkCases: [CheckCase] = [
             createGrammarCheck: [.internalServerError(.init(body: .json(.init(message: "internal error"))))]
         ),
         action: { try await $0.request(text: "dwa piesy") },
-        calls: ["getMe", "createGrammarCheck"], inputs: ["createGrammarCheck g1 dwa piesy"],
+        calls: ["getMe", "createGrammarCheck"],
+        inputs: ["createGrammarCheck g1 dwa piesy"],
         error: .unavailable
     ),
     CheckCase(
-        name: "a read that is not 200",
+        name: "the same text after a failure starts a new check",
         answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()],
-            getGrammarCheck: [.internalServerError(.init(body: .json(.init(message: "internal error"))))]
-        ),
-        action: { try await $0.request(text: "dwa piesy") },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck"], inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1"],
-        error: .unavailable
-    ),
-    CheckCase(
-        name: "a read of an unknown check",
-        answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()],
-            getGrammarCheck: [.notFound(.init(body: .json(.init(message: "grammar check not found"))))]
-        ),
-        action: { try await $0.request(text: "dwa piesy") },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck"], inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1"],
-        error: .unavailable
-    ),
-    CheckCase(
-        name: "a refused read loads the profile",
-        answers: .init(
-            getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()],
-            getGrammarCheck: [.forbidden(.init(body: .json(.init(message: "not a member of this group"))))]
-        ),
-        action: { try await $0.request(text: "dwa piesy") },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck", "getMe"], inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1"]
-    ),
-    CheckCase(
-        name: "a refused read forgets the check",
-        answers: .init(
-            getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(grouped)))],
-            createGrammarCheck: [checkAccepted(), checkAccepted("k2")],
-            getGrammarCheck: [.forbidden(.init(body: .json(.init(message: "not a member of this group")))), checkRead(checkClean2)]
-        ),
-        action: { check in
-            try await check.request(text: "dwa piesy")
-            try await check.request(text: "dwa piesy")
-        },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck", "getMe", "createGrammarCheck", "getGrammarCheck"],
-        inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1", "createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k2"],
-        clean: true
-    ),
-    CheckCase(
-        name: "a check that does not end",
-        answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()],
-            getGrammarCheck: Array(repeating: checkRead(checkRunning), count: 215)
-        ),
-        action: { try await $0.request(text: "dwa piesy") },
-        calls: ["getMe", "createGrammarCheck"] + Array(repeating: "getGrammarCheck", count: 214),
-        inputs: ["createGrammarCheck g1 dwa piesy"] + Array(repeating: "getGrammarCheck g1 k1", count: 214),
-        error: .unavailable
-    ),
-    CheckCase(
-        name: "the same text after a failed read reads the same check",
-        answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()],
-            getGrammarCheck: [.internalServerError(.init(body: .json(.init(message: "internal error")))), checkRead(checkCards)]
-        ),
-        action: { check in
-            try? await check.request(text: "dwa piesy")
-            try await check.request(text: " dwa piesy ")
-        },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck", "getGrammarCheck"],
-        inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1", "getGrammarCheck g1 k1"],
-        cards: [psyDraft, napisalamDraft]
-    ),
-    CheckCase(
-        name: "a reset keeps a check that has no final answer",
-        answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()],
-            getGrammarCheck: [.internalServerError(.init(body: .json(.init(message: "internal error")))), checkRead(checkCards)]
-        ),
-        action: { check in
-            try? await check.request(text: "dwa piesy")
-            check.reset()
-            try await check.request(text: "dwa piesy")
-        },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck", "getGrammarCheck"],
-        inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1", "getGrammarCheck g1 k1"],
-        cards: [psyDraft, napisalamDraft]
-    ),
-    CheckCase(
-        name: "another text after a failed read starts a new check",
-        answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted(), checkAccepted("k2")],
-            getGrammarCheck: [.internalServerError(.init(body: .json(.init(message: "internal error")))), checkRead(checkClean2)]
-        ),
-        action: { check in
-            try? await check.request(text: "dwa piesy")
-            try await check.request(text: "trzy koty")
-        },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck", "createGrammarCheck", "getGrammarCheck"],
-        inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1", "createGrammarCheck g1 trzy koty", "getGrammarCheck g1 k2"],
-        clean: true
-    ),
-    CheckCase(
-        name: "the same text after a done check starts a new check",
-        answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted(), checkAccepted("k2")],
-            getGrammarCheck: [checkRead(checkClean), checkRead(checkClean2)]
-        ),
-        action: { check in
-            try await check.request(text: "dwa piesy")
-            try await check.request(text: "dwa piesy")
-        },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck", "createGrammarCheck", "getGrammarCheck"],
-        inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1", "createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k2"],
-        clean: true
-    ),
-    CheckCase(
-        name: "the same text after a failed check starts a new check",
-        answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted(), checkAccepted("k2")],
-            getGrammarCheck: [checkRead(.init(id: "k1", status: .failed, error: .unavailable)), checkRead(checkClean2)]
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createGrammarCheck: [.internalServerError(.init(body: .json(.init(message: "internal error")))), checkOK()]
         ),
         action: { check in
             try? await check.request(text: "dwa piesy")
             try await check.request(text: "dwa piesy")
         },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck", "createGrammarCheck", "getGrammarCheck"],
-        inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1", "createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k2"],
-        clean: true
-    ),
-    CheckCase(
-        name: "the same text after an unknown check starts a new check",
-        answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted(), checkAccepted("k2")],
-            getGrammarCheck: [.notFound(.init(body: .json(.init(message: "grammar check not found")))), checkRead(checkClean2)]
-        ),
-        action: { check in
-            try? await check.request(text: "dwa piesy")
-            try await check.request(text: "dwa piesy")
-        },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck", "createGrammarCheck", "getGrammarCheck"],
-        inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1", "createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k2"],
+        calls: ["getMe", "createGrammarCheck", "createGrammarCheck"],
+        inputs: ["createGrammarCheck g1 dwa piesy", "createGrammarCheck g1 dwa piesy"],
         clean: true
     ),
     CheckCase(
         name: "reset removes the result of a check with no mistake",
-        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()], getGrammarCheck: [checkRead(checkClean)]),
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createGrammarCheck: [checkOK()]
+        ),
         action: { check in
             try await check.request(text: "dwa piesy")
             check.reset()
         },
-        calls: ["getMe", "createGrammarCheck", "getGrammarCheck"], inputs: ["createGrammarCheck g1 dwa piesy", "getGrammarCheck g1 k1"]
+        calls: ["getMe", "createGrammarCheck"],
+        inputs: ["createGrammarCheck g1 dwa piesy"]
     ),
     CheckCase(
         name: "without a group nothing is sent",
@@ -343,7 +204,7 @@ func grammarCheck(_ c: CheckCase) async throws {
     let api = FakeAPI(c.answers)
     let profile = Profile(api: api)
     try await profile.load()
-    let check = GrammarCheck(api: api, profile: profile, collection: Cards(api: api, profile: profile), pause: .zero)
+    let check = GrammarCheck(api: api, profile: profile, collection: Cards(api: api, profile: profile))
 
     var thrown: GrammarCheckError?
     do {
@@ -361,16 +222,14 @@ func grammarCheck(_ c: CheckCase) async throws {
 }
 
 @MainActor
-@Test func aReadThatThrowsKeepsTheCheck() async throws {
-    let api = FakeAPI(.init(getMe: [.ok(.init(body: .json(grouped)))], createGrammarCheck: [checkAccepted()]))
+@Test func aCallThatThrowsEndsTheWait() async throws {
+    let api = FakeAPI(.init(getMe: [.ok(.init(body: .json(grouped)))]))
     let profile = Profile(api: api)
     try await profile.load()
-    let check = GrammarCheck(api: api, profile: profile, collection: Cards(api: api, profile: profile), pause: .zero)
+    let check = GrammarCheck(api: api, profile: profile, collection: Cards(api: api, profile: profile))
 
     await #expect(throws: FakeAPI.Empty.self) { try await check.request(text: "dwa piesy") }
     #expect(!check.waiting)
-    await #expect(throws: FakeAPI.Empty.self) { try await check.request(text: "dwa piesy") }
-    #expect(api.calls == ["getMe", "createGrammarCheck", "getGrammarCheck", "getGrammarCheck"])
 }
 
 /// `psyDraft` after a change of the answer to `psiaki`.
@@ -484,11 +343,11 @@ let saveCases: [SaveCase] = [
 func grammarCheckSave(_ c: SaveCase) async throws {
     let api = FakeAPI(.init(
         getMe: Array(repeating: .ok(.init(body: .json(grouped))), count: c.getMe), createCard: c.createCard,
-        createGrammarCheck: [checkAccepted()], getGrammarCheck: [checkRead(.init(id: "k1", status: .done, cards: c.drafts))]
+        createGrammarCheck: [checkOK(c.drafts)]
     ))
     let profile = Profile(api: api)
     try await profile.load()
-    let check = GrammarCheck(api: api, profile: profile, collection: Cards(api: api, profile: profile), pause: .zero)
+    let check = GrammarCheck(api: api, profile: profile, collection: Cards(api: api, profile: profile))
     try await check.request(text: "dwa piesy")
 
     var thrown: CardError?

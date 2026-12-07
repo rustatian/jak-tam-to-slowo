@@ -12,12 +12,6 @@ An iPhone app for Russian speakers who learn Polish: its words, idioms and gramm
 
 **Member**: A learner in a group.
 
-**Invitation**: An email from a member with a single-use link that lets one person sign up or join the group. It is valid for 7 days. The backend deletes an invitation when a person accepts it or a member cancels it. Once a day, it deletes each invitation that is no longer valid. The code calls it `invitations`.
-
-**Invitation token**: The random secret in the invitation link. A sign-up needs a valid, unused and unexpired token. The database stores only the hash of the token.
-
-**New group invitation**: An invitation without a group. The operator sends it with the admin command. Its acceptance creates a group with the name that the invitee gives, and the invitee is the first member.
-
 ### Cards
 
 **Card**: One item of the group's collection. Its kind is `translation`, `grammar` or `idiom`. The code calls it `cards`.
@@ -82,8 +76,6 @@ An iPhone app for Russian speakers who learn Polish: its words, idioms and gramm
 
 **Device token**: The hexadecimal Apple Push Notification service (APNs) token of a learner's iPhone, used to send race push notifications. The code calls it `devices`.
 
-### Background work and consent
-
-**Job**: An AI call that runs in the background while the app polls it. The code calls it `jobs`.
+### AI consent
 
 **AI consent**: The learner's permission to send text to the AI services. The backend stores it as a time.

@@ -64,6 +64,9 @@ struct SettingsView: View {
                 }
                 Section("Konto") {
                     LabeledContent("E-mail", value: me.email)
+                    NavigationLink("Zmień hasło") {
+                        ChangePasswordView(session: session)
+                    }
                     Button("Wyloguj się", role: .destructive) { confirmLogOut = true }
                         .confirmationDialog("Wylogować się?", isPresented: $confirmLogOut, titleVisibility: .visible) {
                             Button("Wyloguj się", role: .destructive) {
@@ -143,7 +146,7 @@ struct SettingsView: View {
             defer { deletingAccount = false }
             do {
                 try await profile.deleteAccount()
-                try await session.deleteAccount()
+                session.signOut()
             } catch {
                 self.error = errorMessage(error)
             }
@@ -212,6 +215,76 @@ struct NameView: View {
         defer { working = false }
         do {
             try await save(valid)
+            dismiss()
+        } catch {
+            self.error = errorMessage(error)
+        }
+    }
+}
+
+struct ChangePasswordView: View {
+    let session: Session
+
+    @State private var currentPassword = ""
+    @State private var newPassword = ""
+    @State private var confirmPassword = ""
+    @State private var working = false
+    @State private var error: String?
+    @Environment(\.dismiss) private var dismiss
+
+    private var passwordsMismatch: Bool {
+        !confirmPassword.isEmpty && confirmPassword != newPassword
+    }
+
+    private var canSubmit: Bool {
+        !working
+            && !currentPassword.isEmpty
+            && currentPassword.unicodeScalars.count <= 128
+            && (8...128).contains(newPassword.unicodeScalars.count)
+            && confirmPassword == newPassword
+    }
+
+    var body: some View {
+        ThemedForm {
+            Section {
+                SecureField("Obecne hasło", text: $currentPassword)
+                    .textContentType(.password)
+                SecureField("Nowe hasło", text: $newPassword)
+                    .textContentType(.newPassword)
+                SecureField("Powtórz nowe hasło", text: $confirmPassword)
+                    .textContentType(.newPassword)
+                    .onSubmit {
+                        if canSubmit {
+                            Task { await submit() }
+                        }
+                    }
+            } footer: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(passwordRules)
+                    if passwordsMismatch {
+                        Text("Hasła nie są takie same.").foregroundStyle(.red)
+                    } else if let error {
+                        Text(error).foregroundStyle(.red)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Zmień hasło")
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Zapisz") { Task { await submit() } }
+                    .disabled(!canSubmit)
+            }
+        }
+    }
+
+    private func submit() async {
+        guard canSubmit else { return }
+        working = true
+        error = nil
+        defer { working = false }
+        do {
+            try await session.changePassword(currentPassword: currentPassword, newPassword: newPassword)
             dismiss()
         } catch {
             self.error = errorMessage(error)

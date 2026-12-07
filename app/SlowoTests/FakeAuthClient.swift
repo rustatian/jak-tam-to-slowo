@@ -3,9 +3,9 @@ import Synchronization
 
 @testable import Slowo
 
-/// Answers the Cognito requests with a list of steps, and keeps the requests.
+/// Answers the auth requests with a list of steps, and keeps the requests.
 /// Request n gets step n, and the last step answers each later request.
-final class FakeCognito: Sendable {
+final class FakeAuthClient: Sendable {
     struct Step: Sendable {
         var status = 200
         var answer = "{}"
@@ -43,8 +43,8 @@ final class FakeCognito: Sendable {
         return (Data(step.answer.utf8), response)
     }
 
-    func cognito(now: @escaping @Sendable () -> Date) -> Cognito {
-        Cognito(url: URL(string: "https://cognito.test/")!, clientID: "client1", send: send, now: now)
+    func client(now: @escaping @Sendable () -> Date) -> AuthClient {
+        AuthClient(baseURL: URL(string: "https://api.test")!, send: send, now: now)
     }
 }
 
