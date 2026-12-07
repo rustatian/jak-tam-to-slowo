@@ -20,9 +20,6 @@ final class FakeAPI: APIProtocol {
         var updateGroup: [Operations.UpdateGroup.Output] = []
         var listGroupMembers: [Operations.ListGroupMembers.Output] = []
         var removeGroupMember: [Operations.RemoveGroupMember.Output] = []
-        var createInvitation: [Operations.CreateInvitation.Output] = []
-        var listInvitations: [Operations.ListInvitations.Output] = []
-        var cancelInvitation: [Operations.CancelInvitation.Output] = []
         var createCard: [Operations.CreateCard.Output] = []
         var listCards: [Operations.ListCards.Output] = []
         var updateCard: [Operations.UpdateCard.Output] = []
@@ -30,17 +27,13 @@ final class FakeAPI: APIProtocol {
         var getStudyQueue: [Operations.GetStudyQueue.Output] = []
         var createReview: [Operations.CreateReview.Output] = []
         var createDraft: [Operations.CreateDraft.Output] = []
-        var getDraft: [Operations.GetDraft.Output] = []
         var createGrammarCheck: [Operations.CreateGrammarCheck.Output] = []
-        var getGrammarCheck: [Operations.GetGrammarCheck.Output] = []
         var startRace: [Operations.StartRace.Output] = []
         var listRaces: [Operations.ListRaces.Output] = []
         var getCurrentRace: [Operations.GetCurrentRace.Output] = []
         var cancelRace: [Operations.CancelRace.Output] = []
         var joinRace: [Operations.JoinRace.Output] = []
         var getRaceStudyQueue: [Operations.GetRaceStudyQueue.Output] = []
-        var previewInvitation: [Operations.PreviewInvitation.Output] = []
-        var acceptInvitation: [Operations.AcceptInvitation.Output] = []
     }
 
     struct Empty: Error {}
@@ -167,31 +160,6 @@ final class FakeAPI: APIProtocol {
         }
     }
 
-    func createInvitation(_ input: Operations.CreateInvitation.Input) async throws -> Operations.CreateInvitation.Output {
-        try state.withLock { s in
-            s.calls.append("createInvitation")
-            if case let .json(invitation) = input.body {
-                s.inputs.append("createInvitation \(input.path.groupId) \(invitation.email)")
-            }
-            return try Self.next(&s.answers.createInvitation)
-        }
-    }
-
-    func listInvitations(_ input: Operations.ListInvitations.Input) async throws -> Operations.ListInvitations.Output {
-        try state.withLock { s in
-            s.calls.append("listInvitations")
-            return try Self.next(&s.answers.listInvitations)
-        }
-    }
-
-    func cancelInvitation(_ input: Operations.CancelInvitation.Input) async throws -> Operations.CancelInvitation.Output {
-        try state.withLock { s in
-            s.calls.append("cancelInvitation")
-            s.inputs.append("cancelInvitation \(input.path.groupId) \(input.path.invitationId)")
-            return try Self.next(&s.answers.cancelInvitation)
-        }
-    }
-
     func createCard(_ input: Operations.CreateCard.Input) async throws -> Operations.CreateCard.Output {
         try state.withLock { s in
             s.calls.append("createCard")
@@ -274,14 +242,6 @@ final class FakeAPI: APIProtocol {
         }
     }
 
-    func getDraft(_ input: Operations.GetDraft.Input) async throws -> Operations.GetDraft.Output {
-        try state.withLock { s in
-            s.calls.append("getDraft")
-            s.inputs.append("getDraft \(input.path.groupId) \(input.path.draftId)")
-            return try Self.next(&s.answers.getDraft)
-        }
-    }
-
     func createGrammarCheck(_ input: Operations.CreateGrammarCheck.Input) async throws -> Operations.CreateGrammarCheck.Output {
         try state.withLock { s in
             s.calls.append("createGrammarCheck")
@@ -289,14 +249,6 @@ final class FakeAPI: APIProtocol {
                 s.inputs.append("createGrammarCheck \(input.path.groupId) \(check.text)")
             }
             return try Self.next(&s.answers.createGrammarCheck)
-        }
-    }
-
-    func getGrammarCheck(_ input: Operations.GetGrammarCheck.Input) async throws -> Operations.GetGrammarCheck.Output {
-        try state.withLock { s in
-            s.calls.append("getGrammarCheck")
-            s.inputs.append("getGrammarCheck \(input.path.groupId) \(input.path.checkId)")
-            return try Self.next(&s.answers.getGrammarCheck)
         }
     }
 
@@ -354,24 +306,6 @@ final class FakeAPI: APIProtocol {
             s.calls.append("getRaceStudyQueue")
             s.inputs.append("getRaceStudyQueue \(input.path.groupId) \(input.path.raceId)")
             return try Self.next(&s.answers.getRaceStudyQueue)
-        }
-    }
-
-    func previewInvitation(_ input: Operations.PreviewInvitation.Input) async throws -> Operations.PreviewInvitation.Output {
-        try state.withLock { s in
-            s.calls.append("previewInvitation")
-            s.inputs.append("previewInvitation \(input.path.token)")
-            return try Self.next(&s.answers.previewInvitation)
-        }
-    }
-
-    func acceptInvitation(_ input: Operations.AcceptInvitation.Input) async throws -> Operations.AcceptInvitation.Output {
-        try state.withLock { s in
-            s.calls.append("acceptInvitation")
-            if case let .json(accept) = input.body {
-                s.inputs.append("acceptInvitation \(input.path.token) \(accept.groupName ?? "-") \(accept.leaveGroup == true ? "leave" : "-")")
-            }
-            return try Self.next(&s.answers.acceptInvitation)
         }
     }
 }
@@ -500,16 +434,12 @@ struct ErrorMessageCase: Sendable, CustomTestStringConvertible {
     ErrorMessageCase(name: "a failed save", error: ProfileError.unexpected, message: "Nie udało się zapisać zmian."),
     ErrorMessageCase(name: "a rejected group name", error: GroupError.badName, message: "Nazwa musi mieć od 1 do 40 znaków."),
     ErrorMessageCase(name: "a failed group call", error: GroupError.unexpected, message: "Coś poszło nie tak. Spróbuj ponownie."),
-    ErrorMessageCase(name: "an address that is not valid", error: GroupError.badEmail, message: "Nieprawidłowy adres e-mail."),
-    ErrorMessageCase(name: "the invitation limit", error: GroupError.tooManyInvitations, message: "Możesz wysłać najwyżej 20 zaproszeń dziennie."),
-    ErrorMessageCase(name: "an email that was not sent", error: GroupError.emailNotSent, message: "Nie udało się wysłać e-maila. Spróbuj ponownie."),
-    ErrorMessageCase(name: "a dead invitation", error: InvitationError.notFound, message: "To zaproszenie jest już nieważne."),
-    ErrorMessageCase(name: "too many tries for an invitation", error: InvitationError.tooManyTries, message: "Zbyt wiele prób. Spróbuj ponownie później."),
-    ErrorMessageCase(name: "a rejected name of a new group", error: InvitationError.badName, message: "Nazwa musi mieć od 1 do 40 znaków."),
-    ErrorMessageCase(name: "a sign-up with a dead invitation", error: CognitoError.trigger("PreSignUp failed with error invitation not found."), message: "To zaproszenie jest już nieważne."),
-    ErrorMessageCase(name: "a sign-up that the trigger cannot check", error: CognitoError.trigger("PreSignUp failed with error sign-up is not possible now."), message: "Rejestracja nie jest teraz możliwa. Spróbuj ponownie później."),
-    ErrorMessageCase(name: "an address that has an account", error: CognitoError.service("UsernameExistsException"), message: "Konto z tym adresem już istnieje. Zaloguj się."),
-    ErrorMessageCase(name: "an address with a wrong form", error: CognitoError.service("InvalidParameterException"), message: "Nieprawidłowy adres e-mail."),
+    ErrorMessageCase(name: "unauthorized auth error", error: AuthError.unauthorized, message: "Nieprawidłowy e-mail lub hasło."),
+    ErrorMessageCase(name: "wrong current password error", error: AuthError.wrongCurrentPassword, message: "Obecne hasło jest nieprawidłowe."),
+    ErrorMessageCase(name: "invalid password error", error: AuthError.invalidPassword, message: "Hasło musi mieć od 8 do 128 znaków."),
+    ErrorMessageCase(name: "bad auth request error", error: AuthError.badRequest, message: "Sprawdź wpisane dane."),
+    ErrorMessageCase(name: "rate limited auth error", error: AuthError.tooManyRequests, message: "Zbyt wiele prób. Spróbuj ponownie później."),
+    ErrorMessageCase(name: "unexpected auth response error", error: AuthError.badResponse, message: "Coś poszło nie tak. Spróbuj ponownie."),
     ErrorMessageCase(name: "a refused card", error: CardError.rejected, message: "Sprawdź pola tekstowe."),
     ErrorMessageCase(name: "an archived card", error: CardError.gone, message: "Ta fiszka jest już w archiwum."),
     ErrorMessageCase(name: "a draft that the model refused", error: DraftError.refused, message: "Model AI odmówił odpowiedzi. Zmień zapytanie."),

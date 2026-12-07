@@ -2,14 +2,11 @@ import SwiftUI
 
 struct SignInView: View {
     let session: Session
-    let link: InvitationLink
 
     @State private var email = ""
     @State private var password = ""
     @State private var error: String?
     @State private var working = false
-    @State private var resetting = false
-    @State private var signUp: SignUpView.Start?
     @State private var floatPhase = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -43,15 +40,11 @@ struct SignInView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal)
                 }
-                VStack(spacing: 14) {
-                    Button { Task { await signIn() } } label: {
-                        Label("Zaloguj się", systemImage: "arrow.right.circle.fill")
-                    }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(!canSignIn)
-                    Button("Nie pamiętasz hasła?") { resetting = true }
-                        .font(.subheadline.weight(.semibold))
+                Button { Task { await signIn() } } label: {
+                    Label("Zaloguj się", systemImage: "arrow.right.circle.fill")
                 }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(!canSignIn)
             }
             .padding(24)
         }
@@ -66,21 +59,6 @@ struct SignInView: View {
                 floatPhase = true
             }
         }
-        .sheet(isPresented: $resetting) {
-            PasswordResetView(session: session, email: email)
-        }
-        // SwiftUI calls the setter with false for each close, also after "Zaloguj się" and "Załóż konto".
-        // The setter forgets the token only while the model still shows the sheet, so both buttons keep it.
-        .sheet(isPresented: Binding(get: { link.isPresented }, set: { if !$0 && link.isPresented { link.forget() } })) {
-            InvitationView(link: link, profile: nil, accepted: {}, signUp: { if let token = link.token { signUp = .invitation(token) }; link.isPresented = false })
-        }
-        // The sign-up sheet shows only while the invitation sheet does not show.
-        // "Anuluj" and a swipe end the sign-up through the setter.
-        // An invitation link ends it through `onChange`, because `sheet(item:)` does not call this setter when the getter closes the sheet.
-        .sheet(item: Binding(get: { link.isPresented ? nil : signUp }, set: { if $0 == nil { signUp = nil } })) { start in
-            SignUpView(session: session, start: start)
-        }
-        .onChange(of: link.isPresented) { _, shown in if shown { signUp = nil } }
     }
 
     /// The two letters of the app icon: the Russian Ж and the Polish Ł.
@@ -129,12 +107,10 @@ struct SignInView: View {
 
     private func signIn() async {
         working = true
+        error = nil
         defer { working = false }
         do {
             try await session.signIn(email: email, password: password)
-        } catch CognitoError.service("UserNotConfirmedException") {
-            error = nil
-            signUp = .unconfirmed(email: email, password: password)
         } catch {
             self.error = errorMessage(error)
         }

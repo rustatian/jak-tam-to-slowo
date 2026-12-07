@@ -277,7 +277,7 @@ struct NoGroupView: View {
                 Text("Nie należysz do żadnej grupy.")
                     .font(.title3.bold())
                     .multilineTextAlignment(.center)
-                Text("Załóż grupę na karcie „Grupa” lub otwórz link z zaproszenia.")
+                Text("Załóż grupę na karcie „Grupa”.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

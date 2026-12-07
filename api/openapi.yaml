@@ -3,7 +3,7 @@ info:
   title: Jak tam to słowo API
   version: 0.1.0
 servers:
-  - url: https://api.slowo.rustatian.me
+  - url: https://slowo-api-ufm46qaboa-ez.a.run.app
 security:
   - bearer: []
 paths:

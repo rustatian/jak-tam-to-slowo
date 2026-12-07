@@ -1,3 +1,4 @@
+import Foundation
 import OpenAPIURLSession
 import SwiftUI
 import UIKit
@@ -50,35 +51,40 @@ struct SlowoApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
     @State private var session: Session
-    @State private var link: InvitationLink
     @State private var push: PushRegistration
     private let api: Client
 
     init() {
         let stage = Stage.current
-        let session = Session(cognito: Cognito(url: stage.cognitoURL, clientID: stage.clientID), store: TokenStore())
+        let session = Session(auth: AuthClient(baseURL: stage.apiURL), store: TokenStore())
         _session = State(initialValue: session)
-        let api = Client(serverURL: stage.apiURL, configuration: .backend, transport: URLSessionTransport(), middlewares: [AuthMiddleware(session: session)])
+        let httpConfig = URLSessionConfiguration.default
+        httpConfig.timeoutIntervalForRequest = 300
+        httpConfig.timeoutIntervalForResource = 300
+        let httpSession = URLSession(configuration: httpConfig)
+        let api = Client(
+            serverURL: stage.apiURL,
+            configuration: .backend,
+            transport: URLSessionTransport(configuration: .init(session: httpSession)),
+            middlewares: [AuthMiddleware(session: session)]
+        )
         self.api = api
-        _link = State(initialValue: InvitationLink(api: api))
         _push = State(initialValue: PushRegistration(api: api))
     }
 
     var body: some Scene {
         WindowGroup {
-            // `onOpenURL` sits on one container of both branches, so it stays in place when the branch changes.
             ZStack {
                 if session.isSignedIn {
                     // The sheets of the signed-in screens take the tint and the font from here.
-                    SignedInView(api: api, session: session, link: link, push: push)
+                    SignedInView(api: api, session: session, push: push)
                         .tint(Theme.accent)
                         .fontDesign(.rounded)
                 } else {
-                    SignInView(session: session, link: link)
+                    SignInView(session: session)
                 }
             }
             .onAppear { appDelegate.connect(push) }
-            .onOpenURL { link.open($0) }
             // Every sign-out path ends in `Session.signOut()`, so this removes the notification for all of them.
             .onChange(of: session.isSignedIn) { _, signedIn in
                 if !signedIn {
@@ -97,10 +103,8 @@ struct SlowoApp: App {
 
 /// Loads the profile, which makes the user row on the first call, then shows the tabs.
 /// After a sign-in without AI consent, it offers the consent screen once.
-/// It shows one sheet at a time, and the invitation of a link goes first.
 struct SignedInView: View {
     let session: Session
-    let link: InvitationLink
     let push: PushRegistration
 
     @State private var profile: Profile
@@ -120,9 +124,8 @@ struct SignedInView: View {
         case study, words, add, contests, group
     }
 
-    init(api: Client, session: Session, link: InvitationLink, push: PushRegistration) {
+    init(api: Client, session: Session, push: PushRegistration) {
         self.session = session
-        self.link = link
         self.push = push
         let profile = Profile(api: api)
         _profile = State(initialValue: profile)
@@ -199,13 +202,7 @@ struct SignedInView: View {
             // A new group has its own due time. The next queue answer schedules the notification again.
             .onChange(of: profile.me?.groupId) { reminder.clear() }
             .onChange(of: profile.me?.id) { _, id in progress.bind(userId: id) }
-            // SwiftUI calls each setter with false also when the code closes the sheet.
-            // The invitation setter forgets the token only while the model still shows the invitation.
-            // The consent setter ends the offer only when no invitation takes the place of the consent sheet.
-            .sheet(isPresented: Binding(get: { link.isPresented }, set: { if !$0 && link.isPresented { link.forget() } })) {
-                InvitationView(link: link, profile: profile) { tab = .group }
-            }
-            .sheet(isPresented: Binding(get: { offeringConsent && !link.isPresented }, set: { if !$0 && !link.isPresented { offeringConsent = false } })) {
+            .sheet(isPresented: $offeringConsent) {
                 ConsentView(profile: profile)
             }
         } else if failed {
@@ -230,9 +227,6 @@ struct SignedInView: View {
             try await profile.load()
             progress.bind(userId: profile.me?.id)
             offeringConsent = session.signedInThisRun && profile.me?.aiConsentAt == nil
-            if link.token != nil {
-                link.isPresented = true
-            }
             Task { await push.didSignIn() }
         } catch {
             // After a 401 AuthMiddleware has signed out, and the sign-in screen replaces this view.
