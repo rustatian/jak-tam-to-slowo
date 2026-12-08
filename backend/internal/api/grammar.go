@@ -31,8 +31,8 @@ func (s *Server) createGrammarCheck(w http.ResponseWriter, r *http.Request) {
 	// Validated strings always marshal.
 	text, _ := json.Marshal(body)
 	req := AIRequest{
-		Model:     "gemini-4-neon",
-		Effort:    "MEDIUM",
+		Model:     "gemini-4-hydrogen",
+		Effort:    "HIGH",
 		MaxTokens: 64000,
 		System:    grammarPrompt,
 		Schema:    grammarSchema,

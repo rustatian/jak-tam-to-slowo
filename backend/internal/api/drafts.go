@@ -52,8 +52,8 @@ func (s *Server) createDraft(w http.ResponseWriter, r *http.Request) {
 		Text      string  `json:"text"`
 	}{MeaningRu: body.MeaningRu, Text: body.Text})
 	req := AIRequest{
-		Model:     "gemini-4-neon",
-		Effort:    "MEDIUM",
+		Model:     "gemini-4-hydrogen",
+		Effort:    "HIGH",
 		MaxTokens: 64000,
 		System:    prompt,
 		Schema:    draftSchema(body),
