@@ -315,7 +315,7 @@ func TestDraftAIRequest(t *testing.T) {
 				t.Errorf("schema = %s, want %s", gotSchema, tt.wantSchema)
 			}
 			got.Schema = nil
-			if want := (AIRequest{Model: "gemini-4-neon", Effort: "MEDIUM", MaxTokens: 64000, System: tt.wantSystem, Input: tt.wantInput}); !reflect.DeepEqual(got, want) {
+			if want := (AIRequest{Model: "gemini-4-hydrogen", Effort: "HIGH", MaxTokens: 64000, System: tt.wantSystem, Input: tt.wantInput}); !reflect.DeepEqual(got, want) {
 				t.Errorf("request = %+v, want %+v", got, want)
 			}
 			if earliest, latest := before.Add(80*time.Second), after.Add(80*time.Second); !hasDeadline || deadline.Before(earliest) || deadline.After(latest) {

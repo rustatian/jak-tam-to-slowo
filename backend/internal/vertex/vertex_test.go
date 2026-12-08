@@ -67,8 +67,8 @@ func TestNewClient(t *testing.T) {
 
 func TestCaller(t *testing.T) {
 	req := api.AIRequest{
-		Model:     "gemini-4-neon",
-		Effort:    "XHIGH",
+		Model:     "gemini-4-hydrogen",
+		Effort:    "HIGH",
 		MaxTokens: 64000,
 		System:    "PROMPT",
 		Schema: map[string]any{
@@ -87,7 +87,7 @@ func TestCaller(t *testing.T) {
 		`"contents":[{"role":"user","parts":[{"text":"{\"text\":\"słowo\"}"}]}],` +
 		`"generationConfig":{"maxOutputTokens":64000,"responseMimeType":"application/json",` +
 		`"responseJsonSchema":{"type":"object","properties":{"card":{"type":"string"},"kind":{"type":"string"}},"propertyOrdering":["kind","card"],"required":["kind","card"],"additionalProperties":false},` +
-		`"thinkingConfig":{"thinkingLevel":"XHIGH"}}}`
+		`"thinkingConfig":{"thinkingLevel":"HIGH"}}}`
 
 	tests := []struct {
 		name    string
@@ -100,13 +100,13 @@ func TestCaller(t *testing.T) {
 		{
 			name:   "a thought part comes before the text",
 			status: http.StatusOK,
-			body: `{"responseId":"resp_1","modelVersion":"gemini-4-neon-001",` +
+			body: `{"responseId":"resp_1","modelVersion":"gemini-4-hydrogen-001",` +
 				`"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"thought":true,"text":"Drafting."},{"text":"{\"a\":1}"}]}}],` +
 				`"usageMetadata":{"promptTokenCount":10,"cachedContentTokenCount":20,"candidatesTokenCount":30,"thoughtsTokenCount":40,"totalTokenCount":80}}`,
 			want: api.AIResponse{
 				FinishReason: "STOP",
 				Text:         `{"a":1}`,
-				Model:        "gemini-4-neon-001",
+				Model:        "gemini-4-hydrogen-001",
 				RequestID:    "resp_1",
 				Location:     "eu",
 				Usage:        api.AIUsage{Input: 10, Cached: 20, Output: 30, Thoughts: 40},
@@ -120,7 +120,7 @@ func TestCaller(t *testing.T) {
 			want: api.AIResponse{
 				FinishReason: "STOP",
 				Text:         `{"a":1}`,
-				Model:        "gemini-4-neon",
+				Model:        "gemini-4-hydrogen",
 				RequestID:    "resp_2",
 				Location:     "eu",
 			},
@@ -128,10 +128,10 @@ func TestCaller(t *testing.T) {
 		{
 			name:   "prompt feedback block reason",
 			status: http.StatusOK,
-			body:   `{"responseId":"resp_3","modelVersion":"gemini-4-neon","promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}`,
+			body:   `{"responseId":"resp_3","modelVersion":"gemini-4-hydrogen","promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}`,
 			want: api.AIResponse{
 				BlockedReason: "PROHIBITED_CONTENT",
-				Model:         "gemini-4-neon",
+				Model:         "gemini-4-hydrogen",
 				RequestID:     "resp_3",
 				Location:      "eu",
 			},
@@ -139,10 +139,10 @@ func TestCaller(t *testing.T) {
 		{
 			name:   "candidate safety refusal",
 			status: http.StatusOK,
-			body:   `{"responseId":"resp_4","modelVersion":"gemini-4-neon","candidates":[{"finishReason":"SAFETY"}]}`,
+			body:   `{"responseId":"resp_4","modelVersion":"gemini-4-hydrogen","candidates":[{"finishReason":"SAFETY"}]}`,
 			want: api.AIResponse{
 				FinishReason: "SAFETY",
-				Model:        "gemini-4-neon",
+				Model:        "gemini-4-hydrogen",
 				RequestID:    "resp_4",
 				Location:     "eu",
 			},
@@ -150,11 +150,11 @@ func TestCaller(t *testing.T) {
 		{
 			name:   "candidate max tokens",
 			status: http.StatusOK,
-			body:   `{"responseId":"resp_5","modelVersion":"gemini-4-neon","candidates":[{"finishReason":"MAX_TOKENS","content":{"role":"model","parts":[{"text":"{\"a\":"}]}}]}`,
+			body:   `{"responseId":"resp_5","modelVersion":"gemini-4-hydrogen","candidates":[{"finishReason":"MAX_TOKENS","content":{"role":"model","parts":[{"text":"{\"a\":"}]}}]}`,
 			want: api.AIResponse{
 				FinishReason: "MAX_TOKENS",
 				Text:         `{"a":`,
-				Model:        "gemini-4-neon",
+				Model:        "gemini-4-hydrogen",
 				RequestID:    "resp_5",
 				Location:     "eu",
 			},
@@ -162,11 +162,11 @@ func TestCaller(t *testing.T) {
 		{
 			name:   "candidate continuation does not send a follow-up request",
 			status: http.StatusOK,
-			body:   `{"responseId":"resp_6","modelVersion":"gemini-4-neon","candidates":[{"finishReason":"CONTINUATION","continuationToken":"dG9r","content":{"role":"model","parts":[{"text":"{\"a\":"}]}}]}`,
+			body:   `{"responseId":"resp_6","modelVersion":"gemini-4-hydrogen","candidates":[{"finishReason":"CONTINUATION","continuationToken":"dG9r","content":{"role":"model","parts":[{"text":"{\"a\":"}]}}]}`,
 			want: api.AIResponse{
 				FinishReason: "CONTINUATION",
 				Text:         `{"a":`,
-				Model:        "gemini-4-neon",
+				Model:        "gemini-4-hydrogen",
 				RequestID:    "resp_6",
 				Location:     "eu",
 			},
@@ -255,7 +255,7 @@ func TestCaller(t *testing.T) {
 				t.Fatalf("request count = %d, want 1", len(requests))
 			}
 			r := <-requests
-			const wantPath = "/v1beta1/projects/test-project/locations/eu/publishers/google/models/gemini-4-neon:generateContent"
+			const wantPath = "/v1beta1/projects/test-project/locations/eu/publishers/google/models/gemini-4-hydrogen:generateContent"
 			if r.method != http.MethodPost || r.path != wantPath {
 				t.Errorf("request = %s %s, want POST %s", r.method, r.path, wantPath)
 			}

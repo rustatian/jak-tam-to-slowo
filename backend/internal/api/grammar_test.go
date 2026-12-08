@@ -257,7 +257,7 @@ func TestGrammarCheckAIRequest(t *testing.T) {
 				t.Errorf("schema = %s, want %s", gotSchema, wantSchema)
 			}
 			got.req.Schema = nil
-			if want := (AIRequest{Model: "gemini-4-neon", Effort: "MEDIUM", MaxTokens: 64000, System: grammarPrompt, Input: `{"text":"Idę do sklep."}`}); !reflect.DeepEqual(got.req, want) {
+			if want := (AIRequest{Model: "gemini-4-hydrogen", Effort: "HIGH", MaxTokens: 64000, System: grammarPrompt, Input: `{"text":"Idę do sklep."}`}); !reflect.DeepEqual(got.req, want) {
 				t.Errorf("request = %+v, want %+v", got.req, want)
 			}
 			if earliest, latest := before.Add(120*time.Second), after.Add(120*time.Second); !got.hasDeadline || got.deadline.Before(earliest) || got.deadline.After(latest) {
