@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json/v2"
 	"net/http"
 	"reflect"
@@ -113,7 +112,7 @@ type cardRow struct {
 // https://www.postgresql.org/docs/16/queries-order.html
 func cardRows(t *testing.T, pool *pgxpool.Pool) []cardRow {
 	t.Helper()
-	rows, err := pool.Query(context.Background(), "SELECT id, kind, pl, ru, example_pl, example_ru, meaning_ru, alternatives_pl, alternatives_ru, grammar, group_id, archived FROM cards ORDER BY id")
+	rows, err := pool.Query(t.Context(), "SELECT id, kind, pl, ru, example_pl, example_ru, meaning_ru, alternatives_pl, alternatives_ru, grammar, group_id, archived FROM cards ORDER BY id")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +261,7 @@ func TestCreateCard(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, _ := groupFixture(t)
 			groupID := tt.group
 			if groupID == "rodzina" {
@@ -360,7 +359,7 @@ func TestListCards(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, _ := groupFixture(t)
 			if tt.setup != "" {
 				if _, err := pool.Exec(ctx, tt.setup); err != nil {
@@ -510,7 +509,7 @@ func TestSearchCards(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, _ := groupFixture(t)
 			if _, err := pool.Exec(ctx, searchFixture+"; "+grammarFixture); err != nil {
 				t.Fatal(err)
@@ -594,7 +593,7 @@ func TestListCardPages(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, _ := groupFixture(t)
 			if tt.setup != "" {
 				if _, err := pool.Exec(ctx, tt.setup); err != nil {
@@ -707,7 +706,7 @@ func TestPatchCard(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, praca := groupFixture(t)
 			if _, err := pool.Exec(ctx, cardFixture+"; "+grammarFixture); err != nil {
 				t.Fatal(err)
@@ -771,7 +770,7 @@ func TestArchiveCard(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, _ := groupFixture(t)
 			if _, err := pool.Exec(ctx, cardFixture+"; "+grammarFixture); err != nil {
 				t.Fatal(err)

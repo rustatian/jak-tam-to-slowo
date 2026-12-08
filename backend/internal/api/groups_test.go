@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json/v2"
 	"errors"
 	"net/http"
@@ -36,7 +35,7 @@ const (
 // groupFixture makes the group Rodzina with Ola and Adam, the group Praca with Ewa, and Jan without a group.
 func groupFixture(t *testing.T) (pool *pgxpool.Pool, srv *Server, rodzina, praca string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	pool = dbtest.New(t)
 	if _, err := db.Migrate(ctx, pool, migrations.FS); err != nil {
 		t.Fatal(err)
@@ -65,7 +64,7 @@ func groupFixture(t *testing.T) (pool *pgxpool.Pool, srv *Server, rodzina, praca
 func groupOf(t *testing.T, pool *pgxpool.Pool, sub string) string {
 	t.Helper()
 	var id *string
-	if err := pool.QueryRow(context.Background(), "SELECT group_id FROM users WHERE id = $1", sub).Scan(&id); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err := pool.QueryRow(t.Context(), "SELECT group_id FROM users WHERE id = $1", sub).Scan(&id); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal(err)
 	}
 	if id == nil {
@@ -77,7 +76,7 @@ func groupOf(t *testing.T, pool *pgxpool.Pool, sub string) string {
 func countRows(t *testing.T, pool *pgxpool.Pool, table string) int {
 	t.Helper()
 	var n int
-	if err := pool.QueryRow(context.Background(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
+	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -86,7 +85,7 @@ func countRows(t *testing.T, pool *pgxpool.Pool, table string) int {
 // groupRow returns the name and the creation time of a group.
 func groupRow(t *testing.T, pool *pgxpool.Pool, id string) (name string, created time.Time) {
 	t.Helper()
-	if err := pool.QueryRow(context.Background(), "SELECT name, created_at FROM groups WHERE id = $1", id).Scan(&name, &created); err != nil {
+	if err := pool.QueryRow(t.Context(), "SELECT name, created_at FROM groups WHERE id = $1", id).Scan(&name, &created); err != nil {
 		t.Fatalf("group %q: %v", id, err)
 	}
 	return name, created
@@ -114,7 +113,7 @@ func TestCreateGroup(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, _, _ := groupFixture(t)
 			before := groupOf(t, pool, tt.sub)
 
@@ -246,7 +245,7 @@ func TestGroup(t *testing.T) {
 func groupNameOf(t *testing.T, pool *pgxpool.Pool, sub string) string {
 	t.Helper()
 	var name string
-	err := pool.QueryRow(context.Background(), "SELECT g.name FROM users u JOIN groups g ON g.id = u.group_id WHERE u.id = $1", sub).Scan(&name)
+	err := pool.QueryRow(t.Context(), "SELECT g.name FROM users u JOIN groups g ON g.id = u.group_id WHERE u.id = $1", sub).Scan(&name)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal(err)
 	}
@@ -275,7 +274,7 @@ func TestGroupMembers(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, _ := groupFixture(t)
 			if tt.setup != "" {
 				if _, err := pool.Exec(ctx, tt.setup); err != nil {
@@ -377,7 +376,7 @@ func TestLeaveThenCreate(t *testing.T) {
 // groupNames returns the names of the groups that exist, in the order of the names.
 func groupNames(t *testing.T, pool *pgxpool.Pool) []string {
 	t.Helper()
-	rows, err := pool.Query(context.Background(), "SELECT name FROM groups ORDER BY name")
+	rows, err := pool.Query(t.Context(), "SELECT name FROM groups ORDER BY name")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +394,7 @@ func waitForLockWaits(t *testing.T, pool *pgxpool.Pool, n int) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		var waiting int
-		err := pool.QueryRow(context.Background(), "SELECT count(*) FROM pg_stat_activity WHERE application_name = current_setting('application_name') AND wait_event_type = 'Lock'").Scan(&waiting)
+		err := pool.QueryRow(t.Context(), "SELECT count(*) FROM pg_stat_activity WHERE application_name = current_setting('application_name') AND wait_event_type = 'Lock'").Scan(&waiting)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -412,7 +411,7 @@ func waitForLockWaits(t *testing.T, pool *pgxpool.Pool, n int) {
 // TestMemberChangesAtTheSameInstant sends two concurrent leave requests for the last two members of Rodzina,
 // holding row locks so both start from the state before either leaves.
 func TestMemberChangesAtTheSameInstant(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	pool, srv, rodzina, _ := groupFixture(t)
 
 	sendLeave := func(sub string) <-chan int {

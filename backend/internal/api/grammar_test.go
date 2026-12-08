@@ -54,7 +54,7 @@ func TestCreateGrammarCheckValidationAndGates(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, _ := groupFixture(t)
 			if _, err := pool.Exec(ctx, "UPDATE users SET ai_consent_at = now() WHERE id IN ($1, $2)", subOla, subEwa); err != nil {
 				t.Fatal(err)
@@ -125,7 +125,7 @@ func TestCreateGrammarCheckOutcomesAndRetries(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, _ := groupFixture(t)
 			if _, err := pool.Exec(ctx, "UPDATE users SET ai_consent_at = now() WHERE id = $1", subOla); err != nil {
 				t.Fatal(err)
@@ -218,7 +218,7 @@ func TestGrammarCheckAIRequest(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, _ := groupFixture(t)
 			if _, err := pool.Exec(ctx, "UPDATE users SET ai_consent_at = now() WHERE id = $1", subOla); err != nil {
 				t.Fatal(err)

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
@@ -247,7 +246,7 @@ func TestGetStudyQueue(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, _ := groupFixture(t)
 			if tt.setup != "" {
 				if _, err := pool.Exec(ctx, tt.setup); err != nil {

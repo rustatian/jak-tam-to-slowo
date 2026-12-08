@@ -23,9 +23,9 @@ func New(t testing.TB) *pgxpool.Pool {
 		}
 		t.Skip("TEST_DATABASE_URL is not set")
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 	schema := fmt.Sprintf("t_%x", rand.Uint64())
-	exec(t, url, "CREATE SCHEMA "+schema)
+	exec(ctx, t, url, "CREATE SCHEMA "+schema)
 
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
@@ -40,14 +40,13 @@ func New(t testing.TB) *pgxpool.Pool {
 	}
 	t.Cleanup(func() {
 		pool.Close()
-		exec(t, url, "DROP SCHEMA "+schema+" CASCADE")
+		exec(context.Background(), t, url, "DROP SCHEMA "+schema+" CASCADE")
 	})
 	return pool
 }
 
-func exec(t testing.TB, url, sql string) {
+func exec(ctx context.Context, t testing.TB, url, sql string) {
 	t.Helper()
-	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, url)
 	if err != nil {
 		t.Fatal(err)

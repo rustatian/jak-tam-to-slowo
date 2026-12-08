@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json/v2"
 	"net/http"
@@ -19,7 +18,7 @@ const subMarek = "10000000-0000-4000-8000-000000000004"
 func raceFixture(t *testing.T) (pool *pgxpool.Pool, srv *Server, rodzina, praca string) {
 	t.Helper()
 	pool, srv, rodzina, praca = groupFixture(t)
-	if _, err := pool.Exec(context.Background(),
+	if _, err := pool.Exec(t.Context(),
 		"INSERT INTO users (id, email, password_hash, display_name, group_id) VALUES ($1, $2, 'test-hash', $3, $4)",
 		subMarek, "marek@example.com", "Marek", rodzina); err != nil {
 		t.Fatal(err)
@@ -250,7 +249,7 @@ func TestStartRaceConcurrent(t *testing.T) {
 		t.Fatalf("statuses = %v, want [201 409]", statuses)
 	}
 	var openCount int
-	if err := pool.QueryRow(context.Background(), "SELECT COUNT(*) FROM races WHERE group_id = $1 AND status = 'open'", rodzina).Scan(&openCount); err != nil {
+	if err := pool.QueryRow(t.Context(), "SELECT COUNT(*) FROM races WHERE group_id = $1 AND status = 'open'", rodzina).Scan(&openCount); err != nil {
 		t.Fatal(err)
 	}
 	if openCount != 1 {
@@ -405,7 +404,7 @@ func TestJoinRace(t *testing.T) {
 			sub:  subMarek,
 			setup: func(t *testing.T, pool *pgxpool.Pool, srv *Server, rodzina, _ string) string {
 				r := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
-				if _, err := pool.Exec(context.Background(),
+				if _, err := pool.Exec(t.Context(),
 					"UPDATE races SET status = 'finished', winner_id = $2, started_at = now(), finished_at = now(), version = 2 WHERE id = $1",
 					r.Id, subOla); err != nil {
 					t.Fatal(err)
@@ -552,7 +551,7 @@ func TestCancelRace(t *testing.T) {
 			sub:  subOla,
 			setup: func(t *testing.T, pool *pgxpool.Pool, srv *Server, rodzina, _ string) string {
 				r := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
-				if _, err := pool.Exec(context.Background(),
+				if _, err := pool.Exec(t.Context(),
 					"UPDATE races SET status = 'finished', winner_id = $2, started_at = now(), finished_at = now(), version = 2 WHERE id = $1",
 					r.Id, subOla); err != nil {
 					t.Fatal(err)
@@ -673,7 +672,7 @@ func TestListRaces(t *testing.T) {
 
 	t.Run("order, pagination, participant sort, and deleted user fallback", func(t *testing.T) {
 		pool, srv, rodzina, praca := raceFixture(t)
-		ctx := context.Background()
+		ctx := t.Context()
 		t1 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
 		t2 := time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)
 		t3 := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
@@ -794,7 +793,7 @@ func TestJoinRacePreservesStartedAt(t *testing.T) {
 
 func TestJoinAndCancelRaceConcurrent(t *testing.T) {
 	pool, srv, rodzina, _ := raceFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	r := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
 
 	var wg sync.WaitGroup

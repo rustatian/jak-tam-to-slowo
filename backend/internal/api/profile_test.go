@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json/v2"
 	"net/http"
 	"strings"
@@ -49,7 +48,7 @@ func TestPatchMe(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool := dbtest.New(t)
 			if _, err := db.Migrate(ctx, pool, migrations.FS); err != nil {
 				t.Fatal(err)
@@ -120,7 +119,7 @@ func TestConsent(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool := dbtest.New(t)
 			if _, err := db.Migrate(ctx, pool, migrations.FS); err != nil {
 				t.Fatal(err)

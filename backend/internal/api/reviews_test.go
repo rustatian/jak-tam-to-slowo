@@ -131,7 +131,7 @@ func TestGradeRequest(t *testing.T) {
 			}}
 
 			before := time.Now()
-			got, ok := srv.gradeWithAI(context.Background(), subOla, tt.card, tt.direction, " Chata ")
+			got, ok := srv.gradeWithAI(t.Context(), subOla, tt.card, tt.direction, " Chata ")
 			after := time.Now()
 			if want := (aiGrade{grade: Correct, explanation: "Dobrze."}); got != want || !ok {
 				t.Errorf("gradeWithAI = %+v, %t, want %+v, true", got, ok, want)
@@ -188,7 +188,7 @@ type reviewRow struct {
 // reviewRows reads all reviews rows.
 func reviewRows(t *testing.T, pool *pgxpool.Pool) map[reviewRow]bool {
 	t.Helper()
-	rows, err := pool.Query(context.Background(), "SELECT user_id, attempt_id::text, card_id::text, grade FROM reviews")
+	rows, err := pool.Query(t.Context(), "SELECT user_id, attempt_id::text, card_id::text, grade FROM reviews")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ type progressKey struct{ userID, cardID string }
 // progressRows reads all progress rows.
 func progressRows(t *testing.T, pool *pgxpool.Pool) map[progressKey]progress {
 	t.Helper()
-	rows, err := pool.Query(context.Background(), "SELECT user_id, card_id, correct, incorrect, last_correct_at, last_incorrect_at, version FROM card_progress")
+	rows, err := pool.Query(t.Context(), "SELECT user_id, card_id, correct, incorrect, last_correct_at, last_incorrect_at, version FROM card_progress")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +440,7 @@ func TestCreateReview(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, _ := groupFixture(t)
 			if _, err := pool.Exec(ctx, cardFixture+";"+tt.setup); err != nil {
 				t.Fatal(err)
@@ -549,7 +549,7 @@ func TestCreateReviewAtTheSameInstant(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, _ := groupFixture(t)
 			if _, err := pool.Exec(ctx, cardFixture+";"+tt.setup); err != nil {
 				t.Fatal(err)
@@ -623,7 +623,7 @@ func TestCreateReviewAtTheSameInstant(t *testing.T) {
 }
 
 func TestCreateReviewTimestampAfterAI(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	pool, srv, rodzina, _ := groupFixture(t)
 	if _, err := pool.Exec(ctx, cardFixture+";"+giveConsent); err != nil {
 		t.Fatal(err)
