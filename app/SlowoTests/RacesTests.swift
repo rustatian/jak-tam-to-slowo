@@ -4,6 +4,15 @@ import UserNotifications
 
 @testable import Slowo
 
+private extension Races {
+    func answer(_ text: String) async throws {
+        guard let raceId = current?.id else { throw RaceError.unexpected }
+        try await submitAnswer(text)
+        guard review != nil else { return }
+        await refreshAfterAnswer(raceId: raceId)
+    }
+}
+
 private let pOla0 = Components.Schemas.RaceParticipant(id: "p1", userId: "s1", displayName: "Ola", score: 0, joinedAt: start)
 private let pOla1 = Components.Schemas.RaceParticipant(id: "p1", userId: "s1", displayName: "Ola", score: 1, joinedAt: start)
 private let pOla2 = Components.Schemas.RaceParticipant(id: "p1", userId: "s1", displayName: "Ola", score: 2, joinedAt: start)
@@ -293,7 +302,7 @@ let racesCases: [RacesCase] = [
         name: "moving to another group clears old race state",
         answers: .init(
             getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(inG2)))],
-            listRaces: [pastPage([pastRaceOld])],
+            listRaces: [pastPage([pastRaceOld]), pastPage([])],
             getCurrentRace: [.ok(.init(body: .json(activeRace))), .internalServerError(.init(body: .json(.init(message: "x"))))]
         ),
         action: { races, profile in
@@ -301,8 +310,8 @@ let racesCases: [RacesCase] = [
             try await profile.load()
             try await races.load()
         },
-        calls: ["getCurrentRace", "listRaces", "getMe", "getCurrentRace"],
-        inputs: ["getCurrentRace g1", "listRaces g1 limit=20", "getCurrentRace g2"],
+        calls: ["getCurrentRace", "listRaces", "getMe", "getCurrentRace", "listRaces"],
+        inputs: ["getCurrentRace g1", "listRaces g1 limit=20", "getCurrentRace g2", "listRaces g2 limit=20"],
         error: .unexpected, loaded: false, current: nil, past: [], next: nil, endedRace: nil
     ),
 ]
@@ -325,8 +334,8 @@ func racesLifecycle(_ c: RacesCase) async throws {
     }
 
     #expect(thrown == c.error)
-    #expect(Array(api.calls.dropFirst()) == c.calls)
-    #expect(api.inputs == c.inputs)
+    #expect(Array(api.calls.dropFirst()).sorted() == c.calls.sorted())
+    #expect(api.inputs.sorted() == c.inputs.sorted())
     #expect(races.loaded == c.loaded)
     #expect(races.current == c.current)
     #expect(races.past == c.past)
@@ -462,4 +471,354 @@ func raceNotificationsRequestedOnceWhenNotDetermined() async throws {
 ])
 func raceErrorMessage(_ c: ErrorMessageCase) {
     #expect(errorMessage(c.error) == c.message)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func racesSubmitAnswerReturnsImmediatelyWhileRefreshIsSuspended() async throws {
+    let score1 = Components.Schemas.RaceScore(raceId: "r1", delta: 1, scoreAfter: 1, version: 1, status: .open)
+    let (entered, enteredCont) = AsyncStream<Void>.makeStream()
+    let (release, releaseCont) = AsyncStream<Void>.makeStream()
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createReview: [.created(.init(body: .json(raceReview(.correct, "Cebula", score: score1))))],
+            listRaces: [pastPage([])],
+            getCurrentRace: [.ok(.init(body: .json(activeRace))), .ok(.init(body: .json(activeRace)))],
+            getRaceStudyQueue: [raceStudy([cebula0, dom3]), raceStudy([dom3, cebula0])]
+        ),
+        holdGetRaceStudyQueue: { call in
+            guard call == 2 else { return }
+            enteredCont.yield()
+            for await _ in release {}
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let notifications = FakeNotifications(status: .authorized)
+    let races = Races(api: api, profile: profile, reminder: Reminder(center: notifications, profile: profile), notifications: notifications)
+
+    try await races.load()
+    try await races.loadStudy()
+    try await races.submitAnswer("Cebula")
+
+    #expect(races.review?.race == score1)
+    #expect(races.current?.participants.first(where: { $0.userId == "s1" })?.score == 1)
+    #expect(api.calls.filter { $0 == "getRaceStudyQueue" }.count == 1)
+
+    let refresh = Task { await races.refreshAfterAnswer(raceId: "r1") }
+    for await _ in entered { break }
+
+    #expect(races.review?.race == score1)
+
+    releaseCont.finish()
+    await refresh.value
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func winningSubmitAnswerSetsEndedRaceFallbackBeforeRefreshPast() async throws {
+    let winScore = Components.Schemas.RaceScore(raceId: "r1", delta: 1, scoreAfter: 2, version: 2, status: .finished, winnerId: "s1")
+    let (entered, enteredCont) = AsyncStream<Void>.makeStream()
+    let (release, releaseCont) = AsyncStream<Void>.makeStream()
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createReview: [.created(.init(body: .json(raceReview(.correct, "Cebula", score: winScore))))],
+            listRaces: [pastPage([]), pastPage([finishedRace])],
+            getCurrentRace: [.ok(.init(body: .json(activeRace)))],
+            getRaceStudyQueue: [raceStudy([cebula0])]
+        ),
+        holdListRaces: { call in
+            guard call == 2 else { return }
+            enteredCont.yield()
+            for await _ in release {}
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let notifications = FakeNotifications(status: .authorized)
+    let races = Races(api: api, profile: profile, reminder: Reminder(center: notifications, profile: profile), notifications: notifications)
+
+    try await races.load()
+    try await races.loadStudy()
+    try await races.submitAnswer("Cebula")
+
+    // Fallback endedRace is populated immediately so RaceEndedView never flashes empty state.
+    #expect(races.current == nil)
+    #expect(races.endedRace?.id == "r1")
+    #expect(races.endedRace?.status == .finished)
+    #expect(races.endedRace?.winnerId == "s1")
+    #expect(races.endedRace?.participants.first(where: { $0.userId == "s1" })?.score == 2)
+
+    let refresh = Task { await races.refreshAfterAnswer(raceId: "r1") }
+    for await _ in entered { break }
+    #expect(races.endedRace != nil)
+
+    releaseCont.finish()
+    await refresh.value
+    #expect(races.endedRace == finishedRace)
+    #expect(races.past == [finishedRace])
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func nextCardDuringSuspendedLoadStudyPreservesNextCard() async throws {
+    let (entered, enteredCont) = AsyncStream<Void>.makeStream()
+    let (release, releaseCont) = AsyncStream<Void>.makeStream()
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            listRaces: [pastPage([])],
+            getCurrentRace: [.ok(.init(body: .json(activeRace)))],
+            getRaceStudyQueue: [raceStudy([cebula0, dom3]), raceStudy([luk0, dom3])]
+        ),
+        holdGetRaceStudyQueue: { call in
+            guard call == 2 else { return }
+            enteredCont.yield()
+            for await _ in release {}
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let notifications = FakeNotifications(status: .authorized)
+    let races = Races(api: api, profile: profile, reminder: Reminder(center: notifications, profile: profile), notifications: notifications)
+
+    try await races.load()
+    try await races.loadStudy()
+    let reload = Task { try? await races.loadStudy() }
+    for await _ in entered { break }
+
+    races.nextCard()
+    #expect(races.card == dom3)
+    #expect(races.review == nil)
+
+    releaseCont.finish()
+    await reload.value
+
+    #expect(races.card == dom3)
+    #expect(races.review == nil)
+    #expect(races.queue == [luk0, dom3])
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func stalePollDoesNotClobberNewerMutation() async throws {
+    let (entered, enteredCont) = AsyncStream<Void>.makeStream()
+    let (release, releaseCont) = AsyncStream<Void>.makeStream()
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            startRace: [.created(.init(body: .json(otherOpenRace)))],
+            listRaces: [pastPage([]), pastPage([cancelledRace])],
+            getCurrentRace: [.ok(.init(body: .json(activeRace))), .noContent(.init())],
+            cancelRace: [.noContent(.init())]
+        ),
+        holdGetCurrentRace: { call in
+            guard call == 2 else { return }
+            enteredCont.yield()
+            for await _ in release {}
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let notifications = FakeNotifications(status: .authorized)
+    let races = Races(api: api, profile: profile, reminder: Reminder(center: notifications, profile: profile), notifications: notifications)
+
+    try await races.load()
+    let stalePoll = Task { await races.poll() }
+    for await _ in entered { break }
+
+    try await races.cancel()
+    try await races.start(direction: .plRu, target: 5)
+    #expect(races.current == otherOpenRace)
+    #expect(races.endedRace == nil)
+
+    releaseCont.finish()
+    await stalePoll.value
+
+    #expect(races.current == otherOpenRace)
+    #expect(races.endedRace == nil)
+    #expect(races.past == [cancelledRace])
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func racesLoadRunsCurrentAndPastConcurrently() async throws {
+    let barrier = ConcurrencyBarrier()
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            listRaces: [pastPage([pastRaceOld])],
+            getCurrentRace: [.ok(.init(body: .json(activeRace)))]
+        ),
+        holdGetCurrentRace: { _ in await barrier.arrive() },
+        holdListRaces: { _ in await barrier.arrive() }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let notifications = FakeNotifications(status: .authorized)
+    let races = Races(api: api, profile: profile, reminder: Reminder(center: notifications, profile: profile), notifications: notifications)
+
+    try await races.load()
+
+    #expect(races.current == activeRace)
+    #expect(races.past == [pastRaceOld])
+    #expect(Set(api.calls) == ["getMe", "getCurrentRace", "listRaces"])
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func refreshAfterAnswerRunsStudyQueueAndCurrentRaceConcurrently() async throws {
+    let barrier = ConcurrencyBarrier()
+    let score1 = Components.Schemas.RaceScore(raceId: "r1", delta: 1, scoreAfter: 1, version: 1, status: .open)
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createReview: [.created(.init(body: .json(raceReview(.correct, "Cebula", score: score1))))],
+            listRaces: [pastPage([])],
+            getCurrentRace: [.ok(.init(body: .json(activeRace))), .ok(.init(body: .json(activeRace)))],
+            getRaceStudyQueue: [raceStudy([cebula0, dom3]), raceStudy([dom3])]
+        ),
+        holdGetCurrentRace: { call in
+            if call == 2 { await barrier.arrive() }
+        },
+        holdGetRaceStudyQueue: { call in
+            if call == 2 { await barrier.arrive() }
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let notifications = FakeNotifications(status: .authorized)
+    let races = Races(api: api, profile: profile, reminder: Reminder(center: notifications, profile: profile), notifications: notifications)
+
+    try await races.load()
+    try await races.loadStudy()
+    try await races.submitAnswer("Cebula")
+    await races.refreshAfterAnswer(raceId: "r1")
+
+    #expect(races.queue == [dom3])
+    #expect(races.current == activeRace)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func pollWhenOpponentEndsRaceDoesNotClearCurrentBeforeEndedRaceIsReady() async throws {
+    let (entered, enteredCont) = AsyncStream<Void>.makeStream()
+    let (release, releaseCont) = AsyncStream<Void>.makeStream()
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            listRaces: [pastPage([]), pastPage([finishedByAdam])],
+            getCurrentRace: [.ok(.init(body: .json(activeRace))), .noContent(.init())],
+            getRaceStudyQueue: [raceStudy([cebula0])]
+        ),
+        holdListRaces: { call in
+            guard call == 2 else { return }
+            enteredCont.yield()
+            for await _ in release {}
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let notifications = FakeNotifications(status: .authorized)
+    let races = Races(api: api, profile: profile, reminder: Reminder(center: notifications, profile: profile), notifications: notifications)
+
+    try await races.load()
+    try await races.loadStudy()
+
+    let pollTask = Task { await races.poll() }
+    for await _ in entered { break }
+
+    // While refreshPast is in flight, current and endedRace must not both be nil (that flashes the empty ended state).
+    #expect((races.current == nil && races.endedRace == nil) == false)
+
+    releaseCont.finish()
+    await pollTask.value
+    #expect(races.current == nil)
+    #expect(races.endedRace == finishedByAdam)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func pollWhenOpponentEndsAndStartsNewRaceStillSetsEndedRace() async throws {
+    let (entered, enteredCont) = AsyncStream<Void>.makeStream()
+    let (release, releaseCont) = AsyncStream<Void>.makeStream()
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            listRaces: [pastPage([]), pastPage([finishedByAdam])],
+            getCurrentRace: [.ok(.init(body: .json(activeRace))), .ok(.init(body: .json(otherOpenRace)))],
+            getRaceStudyQueue: [
+                raceStudy([cebula0]),
+                .forbidden(.init(body: .json(.init(message: "not a participant of this race")))),
+            ]
+        ),
+        holdListRaces: { call in
+            guard call == 2 else { return }
+            enteredCont.yield()
+            for await _ in release {}
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let notifications = FakeNotifications(status: .authorized)
+    let races = Races(api: api, profile: profile, reminder: Reminder(center: notifications, profile: profile), notifications: notifications)
+
+    try await races.load()
+    try await races.loadStudy()
+
+    let pollTask = Task { await races.poll() }
+    for await _ in entered { break }
+
+    // Simulates RaceStudyView `.task(id: races.current?.id)` calling `loadStudy()` if `current` changes before `refreshPast` finishes.
+    if races.current?.id == otherOpenRace.id {
+        try? await races.loadStudy()
+    }
+
+    releaseCont.finish()
+    await pollTask.value
+    #expect(races.endedRace == finishedByAdam)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func dismissingEndedRaceWhileRefreshPastInFlightUpdatesPastWithoutReopeningBanner() async throws {
+    let winScore = Components.Schemas.RaceScore(raceId: "r1", delta: 1, scoreAfter: 2, version: 2, status: .finished, winnerId: "s1")
+    let (entered, enteredCont) = AsyncStream<Void>.makeStream()
+    let (release, releaseCont) = AsyncStream<Void>.makeStream()
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createReview: [.created(.init(body: .json(raceReview(.correct, "Cebula", score: winScore))))],
+            listRaces: [pastPage([]), pastPage([finishedRace])],
+            getCurrentRace: [.ok(.init(body: .json(activeRace)))],
+            getRaceStudyQueue: [raceStudy([cebula0])]
+        ),
+        holdListRaces: { call in
+            guard call == 2 else { return }
+            enteredCont.yield()
+            for await _ in release {}
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let notifications = FakeNotifications(status: .authorized)
+    let races = Races(api: api, profile: profile, reminder: Reminder(center: notifications, profile: profile), notifications: notifications)
+
+    try await races.load()
+    try await races.loadStudy()
+    try await races.submitAnswer("Cebula")
+
+    let refresh = Task { await races.refreshAfterAnswer(raceId: "r1") }
+    for await _ in entered { break }
+
+    races.clearEndedRace()
+    #expect(races.endedRace == nil)
+
+    releaseCont.finish()
+    await refresh.value
+
+    #expect(races.endedRace == nil)
+    #expect(races.past == [finishedRace])
 }

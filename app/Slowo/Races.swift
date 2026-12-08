@@ -54,6 +54,10 @@ final class Races {
     private var attempt: Components.Schemas.ReviewCreate?
     /// Ensures the tab asks for notification permission at most once per run.
     private var askedNotifications = false
+    /// Invalidates stale poll or reload responses after mutations.
+    private var stateGeneration = 0
+    /// Tracks `nextCard()` and `clearTraining()` so concurrent `loadStudy()` preserves an active next card.
+    private var cardGeneration = 0
 
     init(
         api: any APIProtocol,
@@ -87,35 +91,53 @@ final class Races {
         }
         guard let groupId = profile.me?.groupId else { return }
         self.groupId = groupId
-        let fetchedCurrent = try await fetchCurrent(groupId)
-        guard self.groupId == groupId else { return }
-        guard let fetchedCurrent else { return }
+        stateGeneration &+= 1
+        let gen = stateGeneration
         let limit = max(Self.pageSize, past.count)
-        let fetchedPast = try await fetchPast(groupId, limit: limit, after: nil)
-        guard self.groupId == groupId else { return }
-        guard let fetchedPast else { return }
-        current = fetchedCurrent.race
-        past = fetchedPast.races
-        next = fetchedPast.next
-        loaded = true
-        if let trainingRaceId, current?.id != trainingRaceId {
-            clearTraining()
+        async let currentTask = fetchCurrent(groupId)
+        async let pastTask = fetchPast(groupId, limit: limit, after: nil)
+        let (fetchedCurrent, fetchedPast) = try await (currentTask, pastTask)
+        guard self.groupId == groupId, stateGeneration == gen else { return }
+        switch (fetchedCurrent, fetchedPast) {
+        case (.forbidden, _), (_, .forbidden):
+            try await dropGroup()
+        case let (.race(race), .page(page)):
+            current = race
+            past = page.races
+            next = page.next
+            loaded = true
+            if let trainingRaceId, current?.id != trainingRaceId {
+                clearTraining()
+            }
         }
     }
 
     /// Refreshes the open race silently while the race screen is open.
     func poll() async {
         guard loaded, let groupId = profile.me?.groupId, self.groupId == groupId else { return }
+        let gen = stateGeneration
         let previousId = current?.id
         do {
-            guard let fetched = try await fetchCurrent(groupId), self.groupId == groupId else { return }
-            current = fetched.race
-            loaded = true
-            if let previousId, fetched.race?.id != previousId {
-                try? await refreshPast(groupId)
-                if fetched.race == nil || trainingRaceId == previousId,
-                   let finished = past.first(where: { $0.id == previousId }) {
-                    endedRace = finished
+            let fetched = try await fetchCurrent(groupId)
+            guard self.groupId == groupId, stateGeneration == gen else { return }
+            switch fetched {
+            case .forbidden:
+                try await dropGroup()
+            case let .race(race):
+                if let previousId, race?.id != previousId {
+                    let wasTrainingPrevious = trainingRaceId == previousId
+                    try? await refreshPast(groupId)
+                    guard self.groupId == groupId, stateGeneration == gen else { return }
+                    stateGeneration &+= 1
+                    current = race
+                    loaded = true
+                    if (race == nil || wasTrainingPrevious),
+                       let finished = past.first(where: { $0.id == previousId }) {
+                        endedRace = finished
+                    }
+                } else {
+                    current = race
+                    loaded = true
                 }
             }
         } catch {
@@ -126,11 +148,17 @@ final class Races {
     /// Adds the next page of past races to `past`.
     func loadMorePast() async throws {
         guard let after = next, let groupId, profile.me?.groupId == groupId else { return }
-        guard let page = try await fetchPast(groupId, limit: Self.pageSize, after: after) else { return }
-        guard self.groupId == groupId, next == after else { return }
-        let shown = Set(past.map(\.id))
-        past.append(contentsOf: page.races.filter { !shown.contains($0.id) })
-        next = page.next
+        let gen = stateGeneration
+        let fetched = try await fetchPast(groupId, limit: Self.pageSize, after: after)
+        guard self.groupId == groupId, stateGeneration == gen, next == after else { return }
+        switch fetched {
+        case .forbidden:
+            try await dropGroup()
+        case let .page(page):
+            let shown = Set(past.map(\.id))
+            past.append(contentsOf: page.races.filter { !shown.contains($0.id) })
+            next = page.next
+        }
     }
 
     /// Starts a new open race in the current group.
@@ -139,6 +167,7 @@ final class Races {
         self.groupId = groupId
         switch try await api.startRace(.init(path: .init(groupId: groupId), body: .json(.init(direction: direction, target: target)))) {
         case let .created(created):
+            stateGeneration &+= 1
             current = try created.body.json
             loaded = true
             endedRace = nil
@@ -160,9 +189,11 @@ final class Races {
         guard let groupId = profile.me?.groupId, let raceId = current?.id else { throw RaceError.unexpected }
         switch try await api.joinRace(.init(path: .init(groupId: groupId, raceId: raceId))) {
         case let .ok(ok):
+            stateGeneration &+= 1
             current = try ok.body.json
             endedRace = nil
         case let .created(created):
+            stateGeneration &+= 1
             current = try created.body.json
             endedRace = nil
         case .notFound, .conflict:
@@ -180,6 +211,7 @@ final class Races {
         guard let groupId = profile.me?.groupId, let raceId = current?.id else { throw RaceError.unexpected }
         switch try await api.cancelRace(.init(path: .init(groupId: groupId, raceId: raceId))) {
         case .noContent:
+            stateGeneration &+= 1
             current = nil
             endedRace = nil
             clearTraining()
@@ -201,10 +233,13 @@ final class Races {
             clearTraining()
             trainingRaceId = race.id
         }
+        let stateGen = stateGeneration
+        let cardGen = cardGeneration
         let output = try await api.getRaceStudyQueue(.init(path: .init(groupId: groupId, raceId: race.id)))
-        guard self.groupId == groupId, trainingRaceId == race.id else { return }
+        guard self.groupId == groupId, stateGeneration == stateGen, trainingRaceId == race.id else { return }
         switch output {
         case let .ok(ok):
+            guard current?.id == race.id else { return }
             let answer = try ok.body.json
             queue = answer.cards
             total = answer.total
@@ -213,7 +248,7 @@ final class Races {
             } else if review == nil, let currentCard = card {
                 if let updated = answer.cards.first(where: { $0.card.id == currentCard.card.id }) {
                     card = updated
-                } else if answer.total == 0 {
+                } else if cardGeneration == cardGen, answer.total == 0 {
                     card = nil
                 }
             }
@@ -227,8 +262,8 @@ final class Races {
         }
     }
 
-    /// Sends an answer for the card on screen inside the open race. An empty text counts as a miss.
-    func answer(_ text: String) async throws {
+    /// Sends an answer for the card on screen inside the open race without awaiting background refreshes.
+    func submitAnswer(_ text: String) async throws {
         guard let me = profile.me, let groupId = me.groupId, let race = current, let card else {
             throw RaceError.unexpected
         }
@@ -253,6 +288,10 @@ final class Races {
             scored = try ok.body.json
         case .notFound, .conflict:
             attempt = nil
+            stateGeneration &+= 1
+            if current?.id != race.id {
+                throw RaceError.ended
+            }
             try? await loadStudy()
             if current?.id != race.id {
                 throw RaceError.ended
@@ -269,23 +308,41 @@ final class Races {
             throw RaceError.unexpected
         }
         attempt = nil
+        stateGeneration &+= 1
         review = scored
         if let raceScore = scored.race {
             applyScore(raceScore, userId: me.id)
             if raceScore.status == .finished {
-                await syncEndedRace(race.id, groupId: groupId)
-                return
+                if current?.id == race.id {
+                    endedRace = current
+                }
+                current = nil
             }
         }
-        // The server counted the answer, so an error during refresh does not fail the answer.
-        if current?.id == race.id {
-            try? await loadStudy()
-            await poll()
+    }
+
+    /// Refreshes race training queue and open race state concurrently after `submitAnswer(_:)`.
+    func refreshAfterAnswer(raceId: String) async {
+        guard let groupId = profile.me?.groupId, self.groupId == groupId else { return }
+        if endedRace?.id == raceId {
+            let gen = stateGeneration
+            try? await refreshPast(groupId)
+            guard self.groupId == groupId, stateGeneration == gen, endedRace?.id == raceId else { return }
+            if let finished = past.first(where: { $0.id == raceId }) {
+                endedRace = finished
+            }
+        } else if current?.id == raceId {
+            async let studyRefresh: Void = {
+                try? await loadStudy()
+            }()
+            async let pollRefresh: Void = poll()
+            _ = await (studyRefresh, pollRefresh)
         }
     }
 
     /// Advances to the next card of the race training queue.
     func nextCard() {
+        cardGeneration &+= 1
         let answered = card?.card.id
         queue?.removeAll { $0.card.id == answered }
         review = nil
@@ -298,43 +355,52 @@ final class Races {
         clearTraining()
     }
 
-    private struct CurrentResult {
-        let race: Components.Schemas.Race?
+    private enum CurrentFetch: Sendable {
+        case race(Components.Schemas.Race?)
+        case forbidden
     }
 
-    /// Returns nil when the user is no longer a member of the group.
-    private func fetchCurrent(_ groupId: String) async throws -> CurrentResult? {
+    private enum PastFetch: Sendable {
+        case page(Components.Schemas.Races)
+        case forbidden
+    }
+
+    private func fetchCurrent(_ groupId: String) async throws -> CurrentFetch {
         switch try await api.getCurrentRace(.init(path: .init(groupId: groupId))) {
         case let .ok(ok):
-            return CurrentResult(race: try ok.body.json)
+            return .race(try ok.body.json)
         case .noContent:
-            return CurrentResult(race: nil)
+            return .race(nil)
         case .forbidden:
-            try await dropGroup()
-            return nil
+            return .forbidden
         default:
             throw RaceError.unexpected
         }
     }
 
-    /// Returns nil when the user is no longer a member of the group.
-    private func fetchPast(_ groupId: String, limit: Int, after: String?) async throws -> Components.Schemas.Races? {
+    private func fetchPast(_ groupId: String, limit: Int, after: String?) async throws -> PastFetch {
         switch try await api.listRaces(.init(path: .init(groupId: groupId), query: .init(limit: limit, after: after))) {
         case let .ok(ok):
-            return try ok.body.json
+            return .page(try ok.body.json)
         case .forbidden:
-            try await dropGroup()
-            return nil
+            return .forbidden
         default:
             throw RaceError.unexpected
         }
     }
 
     private func refreshPast(_ groupId: String) async throws {
+        let gen = stateGeneration
         let limit = max(Self.pageSize, past.count)
-        guard let page = try await fetchPast(groupId, limit: limit, after: nil), self.groupId == groupId else { return }
-        past = page.races
-        next = page.next
+        let fetched = try await fetchPast(groupId, limit: limit, after: nil)
+        guard self.groupId == groupId, stateGeneration == gen else { return }
+        switch fetched {
+        case .forbidden:
+            try await dropGroup()
+        case let .page(page):
+            past = page.races
+            next = page.next
+        }
     }
 
     private func applyScore(_ score: Components.Schemas.RaceScore, userId: String) {
@@ -356,18 +422,22 @@ final class Races {
     }
 
     private func syncEndedRace(_ raceId: String, groupId: String) async {
-        let fallback = current?.id == raceId ? current : nil
+        stateGeneration &+= 1
+        let gen = stateGeneration
+        if current?.id == raceId {
+            endedRace = current
+        }
         current = nil
         try? await refreshPast(groupId)
+        guard self.groupId == groupId, stateGeneration == gen, endedRace?.id == raceId else { return }
         if let finished = past.first(where: { $0.id == raceId }) {
             endedRace = finished
-        } else if let fallback {
-            endedRace = fallback
         }
     }
 
     /// Distinguishes removal from the group from not being a participant of the race.
     private func handleForbidden(_ groupId: String) async throws {
+        stateGeneration &+= 1
         try await profile.load()
         if profile.me?.groupId != groupId {
             clear()
@@ -384,6 +454,7 @@ final class Races {
     }
 
     private func clearTraining() {
+        cardGeneration &+= 1
         queue = nil
         total = nil
         card = nil
@@ -393,6 +464,7 @@ final class Races {
     }
 
     private func clear() {
+        stateGeneration &+= 1
         loaded = false
         current = nil
         past = []

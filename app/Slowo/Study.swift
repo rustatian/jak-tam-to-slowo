@@ -21,6 +21,8 @@ final class Study {
     private(set) var card: Components.Schemas.StudyCard?
     /// The feedback for `card`.
     private(set) var review: Components.Schemas.Review?
+    /// True while a post-answer queue reload is in flight.
+    var isRefreshing: Bool { activeRefreshes > 0 }
 
     private let api: any APIProtocol
     private let profile: Profile
@@ -29,6 +31,12 @@ final class Study {
     private var groupId: String?
     /// The body of the last review that got no final answer.
     private var attempt: Components.Schemas.ReviewCreate?
+    /// Invalidates pre-answer or superseded queue loads.
+    private var loadGeneration = 0
+    /// Tracks manual card advances (`next()`) so a matching post-answer load keeps the active next card.
+    private var cardGeneration = 0
+    /// Counts concurrent `refreshAfterAnswer()` calls driving `isRefreshing`.
+    private var activeRefreshes = 0
 
     init(api: any APIProtocol, profile: Profile, reminder: Reminder) {
         self.api = api
@@ -46,9 +54,12 @@ final class Study {
             return
         }
         self.groupId = groupId
+        loadGeneration &+= 1
+        let gen = loadGeneration
+        let cardGen = cardGeneration
         let output = try await api.getStudyQueue(.init(path: .init(groupId: groupId)))
-        // A later call for another group started, so this answer is old.
-        guard self.groupId == groupId else { return }
+        // A later load, group change, or answered card superseded this response.
+        guard self.groupId == groupId, loadGeneration == gen else { return }
         switch output {
         case let .ok(ok):
             let answer = try ok.body.json
@@ -60,7 +71,7 @@ final class Study {
             } else if review == nil, let current = card {
                 if let updated = answer.cards.first(where: { $0.card.id == current.card.id }) {
                     card = updated
-                } else if answer.due == 0 {
+                } else if cardGeneration == cardGen, answer.due == 0 {
                     card = nil
                 }
             }
@@ -72,8 +83,8 @@ final class Study {
         }
     }
 
-    /// Sends the answer to `card`. An empty text asks for the right answer and counts as a miss.
-    func answer(_ text: String) async throws {
+    /// Sends the answer to `card` without awaiting the background queue reload.
+    func submitAnswer(_ text: String) async throws {
         guard let me = profile.me, let groupId = me.groupId, let card else { throw StudyError.unexpected }
         var body = Components.Schemas.ReviewCreate(
             attemptId: attempt?.attemptId ?? "", cardId: card.card.id, progressVersion: card.progressVersion, direction: me.direction,
@@ -97,6 +108,7 @@ final class Study {
             next()
             throw StudyError.changed
         case .forbidden:
+            attempt = nil
             try await dropGroup()
             return
         case .serviceUnavailable:
@@ -105,12 +117,20 @@ final class Study {
             throw StudyError.unexpected
         }
         attempt = nil
+        loadGeneration &+= 1
+    }
+
+    /// Reloads the study queue after `submitAnswer(_:)` without failing the already-counted answer.
+    func refreshAfterAnswer() async {
+        activeRefreshes += 1
+        defer { activeRefreshes -= 1 }
         // The server counted the answer, so an error of this load is no error of the answer.
         try? await load()
     }
 
     /// Shows the next card of the queue.
     func next() {
+        cardGeneration &+= 1
         let answered = card?.card.id
         // After a failed reload the old queue still has the answered card.
         let before = queue?.count ?? 0
@@ -129,6 +149,9 @@ final class Study {
     }
 
     private func clear() {
+        loadGeneration &+= 1
+        cardGeneration &+= 1
+        groupId = nil
         queue = nil
         due = nil
         nextDueAt = nil

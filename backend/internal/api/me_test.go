@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json/v2"
 	"net/http"
 	"strings"
@@ -48,7 +47,7 @@ func TestGetMe(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool := dbtest.New(t)
 			if _, err := db.Migrate(ctx, pool, migrations.FS); err != nil {
 				t.Fatal(err)
@@ -113,6 +112,33 @@ func TestGetMe(t *testing.T) {
 			}
 			if got := strings.Contains(resp.Body, `"groupId"`); got != (want.GroupId != nil) {
 				t.Errorf("body %s: groupId present = %v, want %v", resp.Body, got, want.GroupId != nil)
+			}
+		})
+	}
+}
+
+func TestGetMeAndStudyQueryCount(t *testing.T) {
+	pool, _, rodzina, _ := groupFixture(t)
+	tPool, counter := tracedPool(t, pool)
+	srv := &Server{DB: tPool}
+
+	tests := []struct {
+		name        string
+		path        string
+		wantQueries int64
+	}{
+		{name: "GET /v1/me runs 1 query", path: "/v1/me", wantQueries: 1},
+		{name: "GET /v1/groups/{groupId}/study runs 2 queries", path: "/v1/groups/" + rodzina + "/study", wantQueries: 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			counter.queries.Store(0)
+			resp := callHandler(srv, http.MethodGet, tt.path, subOla, "")
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d, want 200 (body %s)", resp.StatusCode, resp.Body)
+			}
+			if got := counter.queries.Load(); got != tt.wantQueries {
+				t.Errorf("queries = %d, want %d", got, tt.wantQueries)
 			}
 		})
 	}

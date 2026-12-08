@@ -22,13 +22,8 @@ var (
 // only after this check: PostgreSQL refuses a uuid parameter that is not a UUID (SQLSTATE 22P02).
 // https://www.postgresql.org/docs/18/errcodes-appendix.html
 func (s *Server) member(w http.ResponseWriter, r *http.Request) (Me, bool) {
-	sub := caller(r).userID
-	me, found, err := readUser(r.Context(), s.DB, sub)
-	if err != nil {
-		serverError(w, r, sub, err)
-		return Me{}, false
-	}
-	if !found {
+	me := caller(r).me
+	if me.Id == "" {
 		writeJSON(w, http.StatusUnauthorized, Error{Message: "unauthorized"})
 		return Me{}, false
 	}

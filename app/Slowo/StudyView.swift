@@ -12,6 +12,7 @@ struct StudyView: View {
     @State private var reviewDirection: Components.Schemas.Direction?
     @State private var cardReward: ReviewReward?
     @State private var burst = 0
+    @State private var sendToken = 0
     @State private var working = false
     @State private var failed = false
     @State private var error: String?
@@ -91,6 +92,8 @@ struct StudyView: View {
                     onOpenAdd: openAdd
                 )
                 .refreshable { await load() }
+            } else if study.isRefreshing {
+                ProgressView()
             } else {
                 ThemedList(mood: nil) {}
                     .overlay {
@@ -177,8 +180,6 @@ struct StudyView: View {
                         .frame(minHeight: 56)
                         .background(Theme.surface, in: fieldShape)
                         .overlay { fieldShape.strokeBorder(focused ? Theme.accent : Theme.line, lineWidth: 2) }
-                        // The text field has the height of one line. A tap on the other area of the box also gives the focus.
-                        .onTapGesture { focused = true }
                 }
                 if study.review == nil {
                     Button { send(text) } label: {
@@ -248,21 +249,30 @@ struct StudyView: View {
         }
     }
 
-    /// Sends the answer to the card on screen. The call includes the reload of the queue, so `working` stays on until the reload ends.
+    /// Sends the answer to the card on screen and refreshes the queue in the background once the review returns.
     private func send(_ answer: String) {
         error = nil
         reviewDirection = profile.me?.direction
+        sendToken &+= 1
+        let token = sendToken
         working = true
         Task {
-            defer { working = false }
+            defer {
+                if sendToken == token {
+                    working = false
+                }
+            }
             do {
-                try await study.answer(answer)
+                try await study.submitAnswer(answer)
                 if let grade = study.review?.grade {
                     let reward = progress.recordReview(grade: grade)
                     cardReward = reward
                     if reward.didCompleteGoal || reward.didLevelUp || (reward.combo >= 3 && reward.combo.isMultiple(of: 3)) {
                         burst += 1
                     }
+                }
+                if study.review != nil {
+                    Task { await study.refreshAfterAnswer() }
                 }
             } catch {
                 self.error = errorMessage(error)

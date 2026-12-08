@@ -27,17 +27,16 @@ final class Membership {
             clear()
         }
         guard let groupId = profile.me?.groupId else { return }
-        switch try await api.getGroup(.init(path: .init(groupId: groupId))) {
-        case let .ok(ok):
-            let group = try ok.body.json
-            if let members = try await listMembers(groupId) {
-                self.group = group
-                self.members = members
-            }
-        case .forbidden:
+        async let groupTask = fetchGroup(groupId)
+        async let membersTask = fetchMembers(groupId)
+        let (groupResult, membersResult) = try await (groupTask, membersTask)
+        guard profile.me?.groupId == groupId else { return }
+        switch (groupResult, membersResult) {
+        case (.forbidden, _), (_, .forbidden):
             try await dropGroup()
-        default:
-            throw GroupError.unexpected
+        case let (.ok(group), .ok(members)):
+            self.group = group
+            self.members = members
         }
     }
 
@@ -73,8 +72,13 @@ final class Membership {
         guard let groupId = group?.id else { throw GroupError.unexpected }
         switch try await api.removeGroupMember(.init(path: .init(groupId: groupId, userId: memberID))) {
         case .noContent, .notFound:
-            if let members = (try? await listMembers(groupId)) ?? nil {
+            switch try? await fetchMembers(groupId) {
+            case let .ok(members):
                 self.members = members
+            case .forbidden:
+                try? await dropGroup()
+            case nil:
+                break
             }
         case .forbidden:
             try await dropGroup()
@@ -94,14 +98,33 @@ final class Membership {
         }
     }
 
-    /// The members, or nil when the user is not a member of the group any more.
-    private func listMembers(_ groupId: String) async throws -> [Components.Schemas.Member]? {
+    private enum GroupResult: Sendable {
+        case ok(Components.Schemas.Group)
+        case forbidden
+    }
+
+    private enum MembersResult: Sendable {
+        case ok([Components.Schemas.Member])
+        case forbidden
+    }
+
+    private func fetchGroup(_ groupId: String) async throws -> GroupResult {
+        switch try await api.getGroup(.init(path: .init(groupId: groupId))) {
+        case let .ok(ok):
+            return .ok(try ok.body.json)
+        case .forbidden:
+            return .forbidden
+        default:
+            throw GroupError.unexpected
+        }
+    }
+
+    private func fetchMembers(_ groupId: String) async throws -> MembersResult {
         switch try await api.listGroupMembers(.init(path: .init(groupId: groupId))) {
         case let .ok(ok):
-            return try ok.body.json.members
+            return .ok(try ok.body.json.members)
         case .forbidden:
-            try await dropGroup()
-            return nil
+            return .forbidden
         default:
             throw GroupError.unexpected
         }

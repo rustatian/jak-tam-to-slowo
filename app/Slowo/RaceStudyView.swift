@@ -9,6 +9,7 @@ struct RaceStudyView: View {
     @State private var text = ""
     @State private var cardReward: ReviewReward?
     @State private var burst = 0
+    @State private var sendToken = 0
     @State private var working = false
     @State private var failed = false
     @State private var error: String?
@@ -68,19 +69,14 @@ struct RaceStudyView: View {
             }
         }
         .onAppear { visible = true }
-        .onDisappear {
-            visible = false
-            if races.endedRace != nil {
-                races.clearEndedRace()
-            }
-        }
+        .onDisappear { visible = false }
         .onChange(of: profile.me?.groupId) { _, groupId in
             if groupId == nil {
                 dismiss()
             }
         }
         .task(id: races.current?.id) {
-            if races.current != nil {
+            if races.current != nil, races.endedRace == nil {
                 await loadStudy()
             }
         }
@@ -149,7 +145,6 @@ struct RaceStudyView: View {
                             .frame(minHeight: 56)
                             .background(Theme.surface, in: fieldShape)
                             .overlay { fieldShape.strokeBorder(focused ? Theme.flame : Theme.line, lineWidth: 2) }
-                            .onTapGesture { focused = true }
                     }
 
                     if races.review == nil {
@@ -247,17 +242,27 @@ struct RaceStudyView: View {
 
     private func send(_ answer: String) {
         error = nil
+        let raceId = races.current?.id
+        sendToken &+= 1
+        let token = sendToken
         working = true
         Task {
-            defer { working = false }
+            defer {
+                if sendToken == token {
+                    working = false
+                }
+            }
             do {
-                try await races.answer(answer)
+                try await races.submitAnswer(answer)
                 if let grade = races.review?.grade {
                     let reward = progress.recordReview(grade: grade)
                     cardReward = reward
                     if reward.didCompleteGoal || reward.didLevelUp || (reward.combo >= 3 && reward.combo.isMultiple(of: 3)) {
                         burst += 1
                     }
+                }
+                if let raceId, races.review != nil {
+                    Task { await races.refreshAfterAnswer(raceId: raceId) }
                 }
             } catch {
                 if races.endedRace == nil {
@@ -303,7 +308,7 @@ private struct RaceScoreboardCard: View {
                     }
                 }
             }
-            ForEach(Array(race.participants.enumerated()), id: \.element.id) { index, participant in
+            ForEach(race.participants.enumerated(), id: \.element.id) { index, participant in
                 RaceProgressBarRow(
                     participant: participant,
                     isMe: participant.userId == meId,
@@ -352,7 +357,7 @@ private struct RaceEndedView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Wyniki").font(.headline)
-                    ForEach(Array(race.participants.enumerated()), id: \.element.id) { index, participant in
+                    ForEach(race.participants.enumerated(), id: \.element.id) { index, participant in
                         RaceProgressBarRow(
                             participant: participant,
                             isMe: participant.userId == meId,

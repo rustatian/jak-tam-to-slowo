@@ -120,6 +120,12 @@ func trimmed(_ text: String) -> String {
     text.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
+/// Replaces line breaks (including CRLF, line separator, and paragraph separator) with single spaces.
+func singleLine(_ text: String) -> String {
+    guard text.contains(where: \.isNewline) else { return text }
+    return String(text.map { $0.isNewline ? " " : $0 })
+}
+
 /// Normalized lookup key matching the backend searchKey: NFC, lowercase, ё -> е, collapsed whitespace, no Polish marks.
 func searchKey(_ text: String) -> String {
     let polish: [Character: Character] = [

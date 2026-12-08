@@ -107,8 +107,8 @@ func session(_ c: SessionCase) async throws {
     defer { try? store.delete() }
     let fake = FakeAuthClient(answer: #"{"accessToken":"a1","refreshToken":"r1","expiresIn":3600}"#)
     let session = Session(auth: fake.client(now: { start }), store: store, now: { start })
-    #expect(!session.isSignedIn)
-    #expect(!session.signedInThisRun)
+    #expect(session.isSignedIn == false)
+    #expect(session.signedInThisRun == false)
 
     try await session.signIn(email: "ola@example.com", password: "Haslo-1a")
 
@@ -182,7 +182,7 @@ func logOut(_ c: LogOutCase) async throws {
     await session.logOut()
 
     #expect(c.fake.requests.map { $0.url?.path } == ["/v1/auth/logout"])
-    #expect(!session.isSignedIn)
+    #expect(session.isSignedIn == false)
     #expect(try store.load() == nil)
 }
 

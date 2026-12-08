@@ -19,7 +19,7 @@ func testDeviceToken(fill string) string {
 
 func TestDeviceRoutes(t *testing.T) {
 	pool, srv, _, _ := raceFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	tokUpper := strings.ToUpper(testDeviceToken("a1"))
 	tokLower := strings.ToLower(tokUpper)

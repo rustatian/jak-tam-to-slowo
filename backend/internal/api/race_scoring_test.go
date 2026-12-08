@@ -17,7 +17,7 @@ import (
 func insertTranslationCard(t *testing.T, pool *pgxpool.Pool, groupID, pl, ru string, archived bool, createdAt time.Time) string {
 	t.Helper()
 	var id string
-	if err := pool.QueryRow(context.Background(),
+	if err := pool.QueryRow(t.Context(),
 		"INSERT INTO cards (group_id, kind, pl, ru, example_pl, example_ru, meaning_ru, archived, created_at) "+
 			"VALUES ($1, 'translation', $2, $3, 'Przykład.', 'Пример.', 'значение', $4, $5) RETURNING id",
 		groupID, pl, ru, archived, createdAt).Scan(&id); err != nil {
@@ -29,7 +29,7 @@ func insertTranslationCard(t *testing.T, pool *pgxpool.Pool, groupID, pl, ru str
 func insertGrammarCard(t *testing.T, pool *pgxpool.Pool, groupID string) string {
 	t.Helper()
 	var id string
-	if err := pool.QueryRow(context.Background(),
+	if err := pool.QueryRow(t.Context(),
 		"INSERT INTO cards (group_id, kind, pl, ru, example_pl, example_ru, meaning_ru, grammar) "+
 			`VALUES ($1, 'grammar', 'kota', '', 'Widzę ___.', '', '', '{"topic":"przypadek","sentence":"Widzę ___.","hint":"(kot)","rule":"Biernik.","examples":["Widzę psa."],"facts":[],"slots":[]}') RETURNING id`,
 		groupID).Scan(&id); err != nil {
@@ -141,7 +141,7 @@ func TestGetRaceStudyQueue(t *testing.T) {
 				sub:  subOla,
 				setup: func(t *testing.T, pool *pgxpool.Pool, srv *Server, rodzina, _ string) string {
 					r := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
-					if _, err := pool.Exec(context.Background(),
+					if _, err := pool.Exec(t.Context(),
 						"UPDATE races SET status = 'finished', winner_id = $2, started_at = now(), finished_at = now(), version = 2 WHERE id = $1",
 						r.Id, subOla); err != nil {
 						t.Fatal(err)
@@ -179,7 +179,7 @@ func TestGetRaceStudyQueue(t *testing.T) {
 
 	t.Run("filtering, miss-first ordering, cap of 10, and seen-in-race rotation", func(t *testing.T) {
 		pool, srv, rodzina, _ := raceFixture(t)
-		ctx := context.Background()
+		ctx := t.Context()
 		base := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
 
 		// Excluded cards: grammar and archived.
@@ -496,7 +496,7 @@ func TestRaceReviewScoring(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pool, srv, rodzina, praca := raceFixture(t)
-			ctx := context.Background()
+			ctx := t.Context()
 			aiCalls := 0
 			if tt.aiGrade != nil {
 				if _, err := pool.Exec(ctx, "UPDATE users SET ai_consent_at = now() WHERE id = $1", tt.sub); err != nil {
@@ -615,7 +615,7 @@ func TestRaceReviewScoring(t *testing.T) {
 func TestRaceReviewIdempotency(t *testing.T) {
 	t.Run("active race replay returns stored RaceScore and rejects cross-race reuse", func(t *testing.T) {
 		pool, srv, rodzina, _ := raceFixture(t)
-		ctx := context.Background()
+		ctx := t.Context()
 		cardID := insertTranslationCard(t, pool, rodzina, "kot", "кот", false, time.Now())
 		race := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
 		joinRaceOK(t, srv, subAdam, rodzina, race.Id)
@@ -695,7 +695,7 @@ func TestRaceReviewIdempotency(t *testing.T) {
 
 	t.Run("waiting race replay stays unscored even after second member joins", func(t *testing.T) {
 		pool, srv, rodzina, _ := raceFixture(t)
-		ctx := context.Background()
+		ctx := t.Context()
 		cardID := insertTranslationCard(t, pool, rodzina, "kot", "кот", false, time.Now())
 		race := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
 
@@ -730,7 +730,7 @@ func TestRaceReviewIdempotency(t *testing.T) {
 func TestRaceReviewConcurrent(t *testing.T) {
 	t.Run("two participants at target-1 racing to win produce one winner", func(t *testing.T) {
 		pool, srv, rodzina, _ := raceFixture(t)
-		ctx := context.Background()
+		ctx := t.Context()
 		cardID := insertTranslationCard(t, pool, rodzina, "kot", "кот", false, time.Now())
 		race := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":5}`)
 		joinRaceOK(t, srv, subAdam, rodzina, race.Id)
@@ -784,7 +784,7 @@ func TestRaceReviewConcurrent(t *testing.T) {
 
 	t.Run("same participant answering two cards concurrently loses no points", func(t *testing.T) {
 		pool, srv, rodzina, _ := raceFixture(t)
-		ctx := context.Background()
+		ctx := t.Context()
 		c1 := insertTranslationCard(t, pool, rodzina, "kot", "кот", false, time.Now())
 		c2 := insertTranslationCard(t, pool, rodzina, "pies", "собака", false, time.Now())
 		race := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
@@ -824,4 +824,28 @@ func TestRaceReviewConcurrent(t *testing.T) {
 			t.Errorf("score=%d events=%d, want 2 and 2", score, events)
 		}
 	})
+}
+
+func TestGetRaceStudyQueueQueryCount(t *testing.T) {
+	pool, _, rodzina, _ := raceFixture(t)
+	tPool, counter := tracedPool(t, pool)
+	srv := &Server{DB: tPool}
+
+	cardID := insertTranslationCard(t, tPool, rodzina, "kot", "кот", false, time.Now())
+	race := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
+	joinRaceOK(t, srv, subAdam, rodzina, race.Id)
+
+	body := fmt.Sprintf(`{"attemptId":"00000000-0000-0000-0000-000000000601","cardId":%q,"progressVersion":0,"direction":"ru-pl","answer":"kot","raceId":%q}`, cardID, race.Id)
+	if resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, body); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("review failed: %d %s", resp.StatusCode, resp.Body)
+	}
+
+	counter.queries.Store(0)
+	resp := callHandler(srv, http.MethodGet, "/v1/groups/"+rodzina+"/races/"+race.Id+"/study", subOla, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("getRaceStudyQueue = %d, want 200 (%s)", resp.StatusCode, resp.Body)
+	}
+	if got := counter.queries.Load(); got != 3 {
+		t.Errorf("getRaceStudyQueue queries = %d, want 3", got)
+	}
 }

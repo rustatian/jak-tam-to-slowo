@@ -1,7 +1,6 @@
 package apns
 
 import (
-	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -109,7 +108,7 @@ func TestSendSignsES256AndRoutesEnvironment(t *testing.T) {
 	}
 
 	token := strings.Repeat("ab", 32)
-	if err := client.Send(context.Background(), Notification{
+	if err := client.Send(t.Context(), Notification{
 		Token:  token,
 		Title:  "Nowe zawody",
 		Body:   "Ola rozpoczyna zawody do 10 pkt. Dołącz!",
@@ -145,7 +144,7 @@ func TestSendSignsES256AndRoutesEnvironment(t *testing.T) {
 	}
 
 	// Second call within TTL reuses the cached JWT and routes sandbox notifications to the sandbox URL.
-	if err := client.Send(context.Background(), Notification{
+	if err := client.Send(t.Context(), Notification{
 		Token:   token,
 		Sandbox: true,
 		Title:   "Zawody",
@@ -198,7 +197,7 @@ func TestSendHandles410AndExpiredToken(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = client.Send(context.Background(), Notification{Token: strings.Repeat("cd", 32), Title: "t", Body: "b"})
+	err = client.Send(t.Context(), Notification{Token: strings.Repeat("cd", 32), Title: "t", Body: "b"})
 	if !errors.Is(err, ErrUnregistered) {
 		t.Fatalf("410 err = %v, want ErrUnregistered", err)
 	}
@@ -206,7 +205,7 @@ func TestSendHandles410AndExpiredToken(t *testing.T) {
 	firstJWT, _ := client.providerToken()
 	status.Store(http.StatusForbidden)
 	reason.Store("ExpiredProviderToken")
-	err = client.Send(context.Background(), Notification{Token: strings.Repeat("cd", 32), Title: "t", Body: "b"})
+	err = client.Send(t.Context(), Notification{Token: strings.Repeat("cd", 32), Title: "t", Body: "b"})
 	if err == nil || !strings.Contains(err.Error(), "ExpiredProviderToken") {
 		t.Fatalf("403 err = %v, want ExpiredProviderToken", err)
 	}

@@ -26,24 +26,30 @@ func hexTokenEncodesLowercaseHexWithLeadingZeroes() {
     #expect(PushRegistration.hexToken(from: sampleTokenData) == sampleTokenHex)
 }
 
-@MainActor
-@Test
-func didSignInRegistersForRemoteNotificationsOnlyWhenAuthorized() async {
-    for (status, expectedCalls) in [
-        (UNAuthorizationStatus.authorized, 1),
-        (UNAuthorizationStatus.provisional, 1),
-        (UNAuthorizationStatus.notDetermined, 0),
-        (UNAuthorizationStatus.denied, 0),
-    ] {
-        let api = FakeAPI(.init())
-        let notifications = FakeNotifications(status: status)
-        let registrar = FakeRegistrar()
-        let push = PushRegistration(api: api, notifications: notifications, registrar: registrar, environment: .sandbox)
+struct SignInRegistrationCase: Sendable, CustomTestStringConvertible {
+    let name: String
+    let status: UNAuthorizationStatus
+    let expectedCalls: Int
 
-        await push.didSignIn()
-        #expect(registrar.calls == expectedCalls)
-        #expect(api.calls.isEmpty)
-    }
+    var testDescription: String { name }
+}
+
+@MainActor
+@Test(arguments: [
+    SignInRegistrationCase(name: "authorized registers for remote notifications", status: .authorized, expectedCalls: 1),
+    SignInRegistrationCase(name: "provisional registers for remote notifications", status: .provisional, expectedCalls: 1),
+    SignInRegistrationCase(name: "notDetermined skips remote registration", status: .notDetermined, expectedCalls: 0),
+    SignInRegistrationCase(name: "denied skips remote registration", status: .denied, expectedCalls: 0),
+])
+func didSignInRegistersForRemoteNotificationsOnlyWhenAuthorized(_ c: SignInRegistrationCase) async {
+    let api = FakeAPI(.init())
+    let notifications = FakeNotifications(status: c.status)
+    let registrar = FakeRegistrar()
+    let push = PushRegistration(api: api, notifications: notifications, registrar: registrar, environment: .sandbox)
+
+    await push.didSignIn()
+    #expect(registrar.calls == c.expectedCalls)
+    #expect(api.calls.isEmpty)
 }
 
 @MainActor

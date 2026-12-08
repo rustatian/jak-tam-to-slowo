@@ -56,12 +56,15 @@ struct SlowoApp: App {
 
     init() {
         let stage = Stage.current
-        let session = Session(auth: AuthClient(baseURL: stage.apiURL), store: TokenStore())
-        _session = State(initialValue: session)
         let httpConfig = URLSessionConfiguration.default
         httpConfig.timeoutIntervalForRequest = 300
         httpConfig.timeoutIntervalForResource = 300
         let httpSession = URLSession(configuration: httpConfig)
+        let session = Session(
+            auth: AuthClient(baseURL: stage.apiURL, send: { try await httpSession.data(for: $0) }),
+            store: TokenStore()
+        )
+        _session = State(initialValue: session)
         let api = Client(
             serverURL: stage.apiURL,
             configuration: .backend,

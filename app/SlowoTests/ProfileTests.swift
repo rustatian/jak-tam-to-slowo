@@ -22,6 +22,7 @@ final class FakeAPI: APIProtocol {
         var removeGroupMember: [Operations.RemoveGroupMember.Output] = []
         var createCard: [Operations.CreateCard.Output] = []
         var listCards: [Operations.ListCards.Output] = []
+        var listCardsByQuery: [String: [Operations.ListCards.Output]] = [:]
         var updateCard: [Operations.UpdateCard.Output] = []
         var archiveCard: [Operations.ArchiveCard.Output] = []
         var getStudyQueue: [Operations.GetStudyQueue.Output] = []
@@ -39,12 +40,33 @@ final class FakeAPI: APIProtocol {
     struct Empty: Error {}
 
     private let state: Mutex<(answers: Answers, calls: [String], updates: [Components.Schemas.MeUpdate], inputs: [String], reviews: [Components.Schemas.ReviewCreate], created: [Components.Schemas.CardCreate])>
+    private let holdGetGroup: (@Sendable (_ call: Int) async -> Void)?
+    private let holdListGroupMembers: (@Sendable (_ call: Int) async -> Void)?
     /// Runs in `listCards` after the answer is taken, with the number of the `listCards` call, from 1.
     private let holdListCards: (@Sendable (_ call: Int) async -> Void)?
+    private let holdGetStudyQueue: (@Sendable (_ call: Int) async -> Void)?
+    private let holdGetCurrentRace: (@Sendable (_ call: Int) async -> Void)?
+    private let holdListRaces: (@Sendable (_ call: Int) async -> Void)?
+    private let holdGetRaceStudyQueue: (@Sendable (_ call: Int) async -> Void)?
 
-    init(_ answers: Answers, holdListCards: (@Sendable (_ call: Int) async -> Void)? = nil) {
+    init(
+        _ answers: Answers,
+        holdGetGroup: (@Sendable (_ call: Int) async -> Void)? = nil,
+        holdListGroupMembers: (@Sendable (_ call: Int) async -> Void)? = nil,
+        holdListCards: (@Sendable (_ call: Int) async -> Void)? = nil,
+        holdGetStudyQueue: (@Sendable (_ call: Int) async -> Void)? = nil,
+        holdGetCurrentRace: (@Sendable (_ call: Int) async -> Void)? = nil,
+        holdListRaces: (@Sendable (_ call: Int) async -> Void)? = nil,
+        holdGetRaceStudyQueue: (@Sendable (_ call: Int) async -> Void)? = nil
+    ) {
         state = Mutex((answers, [], [], [], [], []))
+        self.holdGetGroup = holdGetGroup
+        self.holdListGroupMembers = holdListGroupMembers
         self.holdListCards = holdListCards
+        self.holdGetStudyQueue = holdGetStudyQueue
+        self.holdGetCurrentRace = holdGetCurrentRace
+        self.holdListRaces = holdListRaces
+        self.holdGetRaceStudyQueue = holdGetRaceStudyQueue
     }
 
     var calls: [String] { state.withLock { $0.calls } }
@@ -129,10 +151,12 @@ final class FakeAPI: APIProtocol {
     }
 
     func getGroup(_ input: Operations.GetGroup.Input) async throws -> Operations.GetGroup.Output {
-        try state.withLock { s in
+        let (call, answer) = try state.withLock { s in
             s.calls.append("getGroup")
-            return try Self.next(&s.answers.getGroup)
+            return (s.calls.count { $0 == "getGroup" }, try Self.next(&s.answers.getGroup))
         }
+        await holdGetGroup?(call)
+        return answer
     }
 
     func updateGroup(_ input: Operations.UpdateGroup.Input) async throws -> Operations.UpdateGroup.Output {
@@ -146,10 +170,12 @@ final class FakeAPI: APIProtocol {
     }
 
     func listGroupMembers(_ input: Operations.ListGroupMembers.Input) async throws -> Operations.ListGroupMembers.Output {
-        try state.withLock { s in
+        let (call, answer) = try state.withLock { s in
             s.calls.append("listGroupMembers")
-            return try Self.next(&s.answers.listGroupMembers)
+            return (s.calls.count { $0 == "listGroupMembers" }, try Self.next(&s.answers.listGroupMembers))
         }
+        await holdListGroupMembers?(call)
+        return answer
     }
 
     func removeGroupMember(_ input: Operations.RemoveGroupMember.Input) async throws -> Operations.RemoveGroupMember.Output {
@@ -185,7 +211,13 @@ final class FakeAPI: APIProtocol {
                 record += " after=\(after)"
             }
             s.inputs.append(record)
-            return (s.calls.count { $0 == "listCards" }, try Self.next(&s.answers.listCards))
+            let call = s.calls.count { $0 == "listCards" }
+            if let q = input.query.q, var queue = s.answers.listCardsByQuery[q], !queue.isEmpty {
+                let answer = queue.removeFirst()
+                s.answers.listCardsByQuery[q] = queue
+                return (call, answer)
+            }
+            return (call, try Self.next(&s.answers.listCards))
         }
         await holdListCards?(call)
         return answer
@@ -210,11 +242,13 @@ final class FakeAPI: APIProtocol {
     }
 
     func getStudyQueue(_ input: Operations.GetStudyQueue.Input) async throws -> Operations.GetStudyQueue.Output {
-        try state.withLock { s in
+        let (call, answer) = try state.withLock { s in
             s.calls.append("getStudyQueue")
             s.inputs.append("getStudyQueue \(input.path.groupId)")
-            return try Self.next(&s.answers.getStudyQueue)
+            return (s.calls.count { $0 == "getStudyQueue" }, try Self.next(&s.answers.getStudyQueue))
         }
+        await holdGetStudyQueue?(call)
+        return answer
     }
 
     func createReview(_ input: Operations.CreateReview.Input) async throws -> Operations.CreateReview.Output {
@@ -263,7 +297,7 @@ final class FakeAPI: APIProtocol {
     }
 
     func listRaces(_ input: Operations.ListRaces.Input) async throws -> Operations.ListRaces.Output {
-        try state.withLock { s in
+        let (call, answer) = try state.withLock { s in
             s.calls.append("listRaces")
             var record = "listRaces \(input.path.groupId)"
             if let limit = input.query.limit {
@@ -273,16 +307,20 @@ final class FakeAPI: APIProtocol {
                 record += " after=\(after)"
             }
             s.inputs.append(record)
-            return try Self.next(&s.answers.listRaces)
+            return (s.calls.count { $0 == "listRaces" }, try Self.next(&s.answers.listRaces))
         }
+        await holdListRaces?(call)
+        return answer
     }
 
     func getCurrentRace(_ input: Operations.GetCurrentRace.Input) async throws -> Operations.GetCurrentRace.Output {
-        try state.withLock { s in
+        let (call, answer) = try state.withLock { s in
             s.calls.append("getCurrentRace")
             s.inputs.append("getCurrentRace \(input.path.groupId)")
-            return try Self.next(&s.answers.getCurrentRace)
+            return (s.calls.count { $0 == "getCurrentRace" }, try Self.next(&s.answers.getCurrentRace))
         }
+        await holdGetCurrentRace?(call)
+        return answer
     }
 
     func cancelRace(_ input: Operations.CancelRace.Input) async throws -> Operations.CancelRace.Output {
@@ -302,10 +340,66 @@ final class FakeAPI: APIProtocol {
     }
 
     func getRaceStudyQueue(_ input: Operations.GetRaceStudyQueue.Input) async throws -> Operations.GetRaceStudyQueue.Output {
-        try state.withLock { s in
+        let (call, answer) = try state.withLock { s in
             s.calls.append("getRaceStudyQueue")
             s.inputs.append("getRaceStudyQueue \(input.path.groupId) \(input.path.raceId)")
-            return try Self.next(&s.answers.getRaceStudyQueue)
+            return (s.calls.count { $0 == "getRaceStudyQueue" }, try Self.next(&s.answers.getRaceStudyQueue))
+        }
+        await holdGetRaceStudyQueue?(call)
+        return answer
+    }
+}
+
+/// Suspends the first caller until a second caller arrives, proving both operations overlap concurrently.
+final class ConcurrencyBarrier: Sendable {
+    private enum State {
+        case idle
+        case waiting(CheckedContinuation<Void, Never>)
+        case released
+    }
+
+    private let state = Mutex(State.idle)
+
+    func arrive() async {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let toResume: [CheckedContinuation<Void, Never>] = state.withLock { s in
+                    if Task.isCancelled {
+                        switch s {
+                        case .idle, .released:
+                            s = .released
+                            return [continuation]
+                        case let .waiting(first):
+                            s = .released
+                            return [first, continuation]
+                        }
+                    }
+                    switch s {
+                    case .idle:
+                        s = .waiting(continuation)
+                        return []
+                    case let .waiting(first):
+                        s = .released
+                        return [first, continuation]
+                    case .released:
+                        return [continuation]
+                    }
+                }
+                for item in toResume {
+                    item.resume()
+                }
+            }
+        } onCancel: {
+            let waiting: CheckedContinuation<Void, Never>? = state.withLock { s in
+                switch s {
+                case let .waiting(first):
+                    s = .released
+                    return first
+                case .idle, .released:
+                    return nil
+                }
+            }
+            waiting?.resume()
         }
     }
 }

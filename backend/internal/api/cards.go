@@ -150,46 +150,57 @@ func (s *Server) listCards(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, me.Id, err)
 		return
 	}
-	k := searchKey(q)
-	// termRank is the rank of one term for k. An empty term has the same key as an empty query, so the rank 0 needs
-	// a k that is not empty. Primary matches get 0..2, alternative matches get 3..5, and 6 is no match.
-	const noMatch = 6
-	termRank := func(term string) int {
-		key := searchKey(term)
-		switch {
-		case k != "" && key == k:
-			return 0
-		case strings.HasPrefix(key, k):
-			return 1
-		case strings.Contains(key, k):
-			return 2
-		}
-		return noMatch
+	var k string
+	if q != "" {
+		k = searchKey(q)
 	}
-	rank := make(map[string]int, len(cards))
-	cards = slices.DeleteFunc(cards, func(c Card) bool {
-		r := min(termRank(c.Pl), termRank(c.Ru))
-		if k != "" && r == noMatch {
-			for _, alt := range c.AlternativesPl {
-				if ar := termRank(alt); ar < noMatch {
-					r = min(r, ar+3)
-				}
+	var rank map[string]int
+	if k != "" {
+		// termRank is the rank of one term for k. Primary matches get 0..2, alternative matches get 3..5, and 6 is no match.
+		const noMatch = 6
+		termRank := func(term string) int {
+			key := searchKey(term)
+			switch {
+			case key == k:
+				return 0
+			case strings.HasPrefix(key, k):
+				return 1
+			case strings.Contains(key, k):
+				return 2
 			}
-			for _, alt := range c.AlternativesRu {
-				if ar := termRank(alt); ar < noMatch {
-					r = min(r, ar+3)
-				}
-			}
+			return noMatch
 		}
-		rank[c.Id] = r
-		return r == noMatch
-	})
+		rank = make(map[string]int, len(cards))
+		cards = slices.DeleteFunc(cards, func(c Card) bool {
+			r := min(termRank(c.Pl), termRank(c.Ru))
+			if r == noMatch {
+				for _, alt := range c.AlternativesPl {
+					if ar := termRank(alt); ar < noMatch {
+						r = min(r, ar+3)
+					}
+				}
+				for _, alt := range c.AlternativesRu {
+					if ar := termRank(alt); ar < noMatch {
+						r = min(r, ar+3)
+					}
+				}
+			}
+			rank[c.Id] = r
+			return r == noMatch
+		})
+	}
 	// C.UTF-8 sorts by code point, so Polish ordering uses a Collator, as in listMembers.
 	polish := collate.New(language.Polish)
 	compare := func(a, b cardKey) int {
 		return cmp.Or(cmp.Compare(a.Rank, b.Rank), polish.CompareString(a.Pl, b.Pl), cmp.Compare(a.ID, b.ID))
 	}
-	key := func(c Card) cardKey { return cardKey{Rank: rank[c.Id], Pl: c.Pl, ID: c.Id} }
+	key := func(c Card) cardKey {
+		r := 1
+		if rank != nil {
+			r = rank[c.Id]
+		}
+		return cardKey{Rank: r, Pl: c.Pl, ID: c.Id}
+	}
 	slices.SortFunc(cards, func(a, b Card) int { return compare(key(a), key(b)) })
 	if after != nil {
 		cards = slices.DeleteFunc(cards, func(c Card) bool { return compare(key(c), *after) <= 0 })

@@ -377,7 +377,13 @@ final class LearningProgress {
 
     private func dayKey(for date: Date) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+        return "\(padded(c.year ?? 0, width: 4))-\(padded(c.month ?? 0, width: 2))-\(padded(c.day ?? 0, width: 2))"
+    }
+
+    private func padded(_ value: Int, width: Int) -> String {
+        let raw = String(max(0, value))
+        guard raw.count < width else { return raw }
+        return String(repeating: "0", count: width - raw.count) + raw
     }
 
     private func yesterdayKey() -> String {

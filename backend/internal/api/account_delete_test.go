@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
@@ -14,7 +13,7 @@ import (
 func countQuery(t *testing.T, pool *pgxpool.Pool, query string, args ...any) int {
 	t.Helper()
 	var n int
-	if err := pool.QueryRow(context.Background(), query, args...).Scan(&n); err != nil {
+	if err := pool.QueryRow(t.Context(), query, args...).Scan(&n); err != nil {
 		t.Fatalf("%s: %v", query, err)
 	}
 	return n
@@ -22,7 +21,7 @@ func countQuery(t *testing.T, pool *pgxpool.Pool, query string, args ...any) int
 
 func TestDeleteMeWithRemainingMember(t *testing.T) {
 	pool, srv, rodzina, _ := raceFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	// Create 5 translation cards, reviews, progress, devices, and a finished race won by Ola.
 	cards := make([]string, 5)

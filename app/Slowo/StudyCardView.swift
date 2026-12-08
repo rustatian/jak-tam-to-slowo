@@ -6,7 +6,7 @@ struct QueueStripView: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            ForEach(Array(strip.segments.enumerated()), id: \.offset) { _, segment in
+            ForEach(strip.segments.enumerated(), id: \.offset) { _, segment in
                 Capsule()
                     .fill(color(segment))
                     .frame(height: segment == .current ? 12 : 9)

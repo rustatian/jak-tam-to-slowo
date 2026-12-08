@@ -1,8 +1,8 @@
 package api
 
 import (
-	"context"
 	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
@@ -113,7 +113,7 @@ type cardRow struct {
 // https://www.postgresql.org/docs/16/queries-order.html
 func cardRows(t *testing.T, pool *pgxpool.Pool) []cardRow {
 	t.Helper()
-	rows, err := pool.Query(context.Background(), "SELECT id, kind, pl, ru, example_pl, example_ru, meaning_ru, alternatives_pl, alternatives_ru, grammar, group_id, archived FROM cards ORDER BY id")
+	rows, err := pool.Query(t.Context(), "SELECT id, kind, pl, ru, example_pl, example_ru, meaning_ru, alternatives_pl, alternatives_ru, grammar, group_id, archived FROM cards ORDER BY id")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestCreateCard(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, _ := groupFixture(t)
 			groupID := tt.group
 			if groupID == "rodzina" {
@@ -360,7 +360,7 @@ func TestListCards(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, _ := groupFixture(t)
 			if tt.setup != "" {
 				if _, err := pool.Exec(ctx, tt.setup); err != nil {
@@ -510,7 +510,7 @@ func TestSearchCards(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, _ := groupFixture(t)
 			if _, err := pool.Exec(ctx, searchFixture+"; "+grammarFixture); err != nil {
 				t.Fatal(err)
@@ -566,6 +566,7 @@ func TestListCardPages(t *testing.T) {
 		wantPages [][]string // the pl values of each page
 	}{
 		{name: "pages of 2 keep the Polish order", setup: pagesFixture, query: "limit=2", wantPages: pagesOf2},
+		{name: "pages of 2 with empty q keep the Polish order", setup: pagesFixture, query: "q=&limit=2", wantPages: pagesOf2},
 		{name: "the last page has the rest", setup: pagesFixture, query: "limit=4", wantPages: [][]string{{"adam", "Ąb", "lato", "łódź"}, {"zamek", "żaba"}}},
 		{name: "a limit equal to the number of cards gives one page", setup: pagesFixture, query: "limit=6", wantPages: [][]string{all}},
 		{name: "a limit above the number of cards gives one page", setup: pagesFixture, query: "limit=100", wantPages: [][]string{all}},
@@ -594,7 +595,7 @@ func TestListCardPages(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, _ := groupFixture(t)
 			if tt.setup != "" {
 				if _, err := pool.Exec(ctx, tt.setup); err != nil {
@@ -707,7 +708,7 @@ func TestPatchCard(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, praca := groupFixture(t)
 			if _, err := pool.Exec(ctx, cardFixture+"; "+grammarFixture); err != nil {
 				t.Fatal(err)
@@ -771,7 +772,7 @@ func TestArchiveCard(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			pool, srv, rodzina, _ := groupFixture(t)
 			if _, err := pool.Exec(ctx, cardFixture+"; "+grammarFixture); err != nil {
 				t.Fatal(err)
@@ -992,5 +993,24 @@ func TestCheckGrammarCard(t *testing.T) {
 				t.Errorf("card = %s, want %s", gotJSON, wantJSON)
 			}
 		})
+	}
+}
+
+func BenchmarkListCardsEmptyQuery(b *testing.B) {
+	pool, srv, rodzina, _ := groupFixture(b)
+	ctx := b.Context()
+	for i := range 200 {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO cards (group_id, pl, ru, example_pl, example_ru, meaning_ru, alternatives_pl, alternatives_ru) VALUES ($1, $2, $3, $4, $5, $6, '["zdrój"]', '["источник"]')`,
+			rodzina, fmt.Sprintf("źródło-%03d", i), fmt.Sprintf("ёлка-%03d", i), "To jest źródło.", "Это ёлка.", "значение"); err != nil {
+			b.Fatal(err)
+		}
+	}
+	path := "/v1/groups/" + rodzina + "/cards"
+	for b.Loop() {
+		resp := callHandler(srv, http.MethodGet, path, subOla, "")
+		if resp.StatusCode != http.StatusOK {
+			b.Fatalf("status = %d, want 200 (body %s)", resp.StatusCode, resp.Body)
+		}
 	}
 }

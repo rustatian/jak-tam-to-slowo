@@ -8,8 +8,24 @@ struct CardFieldsForm: View {
         Section("Po polsku") { TextField("Po polsku", text: $fields.pl) }
         Section("Po rosyjsku") { TextField("Po rosyjsku", text: $fields.ru) }
         Section("Znaczenie (po rosyjsku)") { TextField("Znaczenie (po rosyjsku)", text: $fields.meaningRu) }
-        Section("Przykład po polsku") { TextField("Przykład po polsku", text: $fields.examplePl, axis: .vertical) }
-        Section("Przykład po rosyjsku") { TextField("Przykład po rosyjsku", text: $fields.exampleRu, axis: .vertical) }
+        Section("Przykład po polsku") {
+            TextField("Przykład po polsku", text: $fields.examplePl, axis: .vertical)
+                .onChange(of: fields.examplePl) { _, newValue in
+                    let normalized = singleLine(newValue)
+                    if normalized != newValue {
+                        fields.examplePl = normalized
+                    }
+                }
+        }
+        Section("Przykład po rosyjsku") {
+            TextField("Przykład po rosyjsku", text: $fields.exampleRu, axis: .vertical)
+                .onChange(of: fields.exampleRu) { _, newValue in
+                    let normalized = singleLine(newValue)
+                    if normalized != newValue {
+                        fields.exampleRu = normalized
+                    }
+                }
+        }
         Section("Inne odpowiedzi po polsku") { TextField("Inne odpowiedzi po polsku", text: $fields.alternativesPl, axis: .vertical) }
         Section {
             TextField("Inne odpowiedzi po rosyjsku", text: $fields.alternativesRu, axis: .vertical)

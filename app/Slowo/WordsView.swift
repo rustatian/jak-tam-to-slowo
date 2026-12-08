@@ -157,12 +157,12 @@ struct WordsView: View {
                                         }
                                     }
                                     if let grammar = card.grammar {
-                                        Text(grammar.topic + " · " + card.examplePl)
+                                        Text(verbatim: "\(grammar.topic) · \(card.examplePl)")
                                             .font(.subheadline)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(2)
                                     } else {
-                                        Text(card.ru + " · " + card.meaningRu)
+                                        Text(verbatim: "\(card.ru) · \(card.meaningRu)")
                                             .font(.subheadline)
                                             .foregroundStyle(.secondary)
                                     }

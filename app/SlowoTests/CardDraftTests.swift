@@ -171,7 +171,7 @@ func cardDraft(_ c: DraftCase) async throws {
 }
 
 @MainActor
-@Test func aCallThatThrowsEndsTheWait() async throws {
+@Test func cardDraftRequestThrowingEndsWait() async throws {
     let api = FakeAPI(.init(getMe: [.ok(.init(body: .json(grouped)))]))
     let profile = Profile(api: api)
     try await profile.load()

@@ -86,7 +86,7 @@ final class Cards {
     func similar(to text: String, kind: Components.Schemas.CardKind = .translation) async throws -> [Components.Schemas.Card] {
         guard let groupId = profile.me?.groupId else { return [] }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        switch try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: text, kind: [kind]))) {
+        switch try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: text, kind: [kind], limit: 5))) {
         case let .ok(ok):
             return try Array(ok.body.json.cards.filter { $0.kind == kind }.prefix(5))
         case .forbidden:
@@ -104,10 +104,28 @@ final class Cards {
             guard !q.isEmpty, !list.contains(where: { searchKey($0) == searchKey(q) }) else { return }
             list.append(q)
         }
+        guard !queries.isEmpty else { return [] }
+        let api = self.api
+        let kind = fields.kind
+        let outputs = try await withThrowingTaskGroup(of: (Int, Operations.ListCards.Output).self) { group in
+            for (index, q) in queries.enumerated() {
+                group.addTask {
+                    let output = try await api.listCards(
+                        .init(path: .init(groupId: groupId), query: .init(q: q, kind: [kind], limit: Self.pageSize))
+                    )
+                    return (index, output)
+                }
+            }
+            var ordered = Array<Operations.ListCards.Output?>(repeating: nil, count: queries.count)
+            for try await (index, output) in group {
+                ordered[index] = output
+            }
+            return ordered.compactMap { $0 }
+        }
         var seen = Set<String>()
         var proposals: [SynonymProposal] = []
-        for q in queries {
-            switch try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: q, kind: [fields.kind]))) {
+        for output in outputs {
+            switch output {
             case let .ok(ok):
                 for card in try ok.body.json.cards where seen.insert(card.id).inserted {
                     if let proposal = fields.synonymProposal(for: card) {
