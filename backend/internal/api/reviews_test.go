@@ -644,3 +644,21 @@ func TestCreateReviewTimestampAfterAI(t *testing.T) {
 		t.Errorf("last_correct_at = %v, want at or after %v", row.lastCorrectAt, afterAI)
 	}
 }
+
+func TestCreateReviewUsesServerNow(t *testing.T) {
+	pool, srv, rodzina, _ := groupFixture(t)
+	fixedNow := time.Date(2025, 1, 2, 3, 4, 5, 123000000, time.UTC)
+	srv.Now = func() time.Time { return fixedNow }
+	if _, err := pool.Exec(t.Context(), cardFixture); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, reviewBody(attemptA1, cardK1.Id, 0, RuPl, "dom"))
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201 (body %s)", resp.StatusCode, resp.Body)
+	}
+	row := progressRows(t, pool)[progressKey{subOla, cardK1.Id}]
+	if row.lastCorrectAt == nil || !row.lastCorrectAt.Equal(fixedNow) {
+		t.Errorf("last_correct_at = %v, want %v", row.lastCorrectAt, fixedNow)
+	}
+}

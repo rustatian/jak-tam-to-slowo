@@ -94,5 +94,5 @@ func (s *Server) getStudyQueue(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, me.Id, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, studyQueue(list, time.Now()))
+	writeJSON(w, http.StatusOK, studyQueue(list, s.now()))
 }

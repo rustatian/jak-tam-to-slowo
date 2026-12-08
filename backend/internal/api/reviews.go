@@ -197,7 +197,7 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 			}
 			return errOtherCard
 		}
-		now := time.Now()
+		now := s.now()
 		// add is the counts and the time of this answer. Each grade that is not correct counts as a miss.
 		add := progress{incorrect: 1, lastIncorrectAt: &now}
 		if review.Grade == Correct {

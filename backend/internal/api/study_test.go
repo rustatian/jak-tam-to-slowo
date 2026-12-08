@@ -309,3 +309,43 @@ func TestGetStudyQueue(t *testing.T) {
 		})
 	}
 }
+
+func TestGetStudyQueueUsesServerNow(t *testing.T) {
+	pool, srv, rodzina, _ := groupFixture(t)
+	now := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
+	srv.Now = func() time.Time { return now }
+
+	if _, err := pool.Exec(t.Context(), cardFixture); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO card_progress (user_id, card_id, correct, incorrect, last_correct_at, last_incorrect_at, version) VALUES ('`+subOla+`', '`+cardK1.Id+`', 1, 0, $1, NULL, 1)`,
+		now.Add(-23*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := callHandler(srv, http.MethodGet, "/v1/groups/"+rodzina+"/study", subOla, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", resp.StatusCode, resp.Body)
+	}
+	var q StudyQueue
+	if err := json.Unmarshal([]byte(resp.Body), &q); err != nil {
+		t.Fatal(err)
+	}
+	wantNext := now.Add(time.Hour)
+	if q.Due != 0 || q.NextDueAt == nil || !q.NextDueAt.Equal(wantNext) {
+		t.Fatalf("at %v: due=%d nextDueAt=%v, want due=0 nextDueAt=%v", now, q.Due, q.NextDueAt, wantNext)
+	}
+
+	now = now.Add(2 * time.Hour)
+	resp = callHandler(srv, http.MethodGet, "/v1/groups/"+rodzina+"/study", subOla, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", resp.StatusCode, resp.Body)
+	}
+	var q2 StudyQueue
+	if err := json.Unmarshal([]byte(resp.Body), &q2); err != nil {
+		t.Fatal(err)
+	}
+	if q2.Due != 1 || len(q2.Cards) != 1 || q2.Cards[0].Card.Id != cardK1.Id {
+		t.Fatalf("at %v: queue = %+v, want due=1 with cardK1", now, q2)
+	}
+}
