@@ -7,14 +7,15 @@ resource "google_sql_database_instance" "main" {
   deletion_protection = var.db_deletion_protection
 
   settings {
-    tier                  = "db-f1-micro"
-    edition               = "ENTERPRISE"
-    availability_type     = "ZONAL"
-    disk_type             = "PD_SSD"
-    disk_size             = 10
-    disk_autoresize       = true
-    disk_autoresize_limit = 20
-    user_labels           = local.labels
+    tier                        = "db-f1-micro"
+    edition                     = "ENTERPRISE"
+    availability_type           = "ZONAL"
+    disk_type                   = "PD_SSD"
+    disk_size                   = 10
+    disk_autoresize             = true
+    disk_autoresize_limit       = 20
+    deletion_protection_enabled = var.db_deletion_protection
+    user_labels                 = local.labels
 
     ip_configuration {
       ipv4_enabled    = false
