@@ -631,7 +631,7 @@ let similarCases: [SimilarCase] = [
         ),
         before: { _ in },
         text: "o",
-        calls: ["getMe", "listCards"], inputs: ["listCards g1 o kind=translation"], error: nil, result: [cebula, dom, luk, slowo, zaba], cards: nil, query: ""
+        calls: ["getMe", "listCards"], inputs: ["listCards g1 o kind=translation limit=5"], error: nil, result: [cebula, dom, luk, slowo, zaba], cards: nil, query: ""
     ),
     SimilarCase(
         name: "similar idiom search sends kind idiom and keeps only idioms",
@@ -642,14 +642,14 @@ let similarCases: [SimilarCase] = [
         before: { _ in },
         text: "prosto",
         kind: .idiom,
-        calls: ["getMe", "listCards"], inputs: ["listCards g1 prosto kind=idiom"], error: nil, result: [idiom], cards: nil, query: ""
+        calls: ["getMe", "listCards"], inputs: ["listCards g1 prosto kind=idiom limit=5"], error: nil, result: [idiom], cards: nil, query: ""
     ),
     SimilarCase(
         name: "a search sends the trimmed text",
         answers: .init(getMe: [.ok(.init(body: .json(grouped)))], listCards: [.ok(.init(body: .json(.init(cards: [dom]))))]),
         before: { _ in },
         text: " dom \n",
-        calls: ["getMe", "listCards"], inputs: ["listCards g1 dom kind=translation"], error: nil, result: [dom], cards: nil, query: ""
+        calls: ["getMe", "listCards"], inputs: ["listCards g1 dom kind=translation limit=5"], error: nil, result: [dom], cards: nil, query: ""
     ),
     SimilarCase(
         name: "a search keeps the list of Słówka",
@@ -659,7 +659,7 @@ let similarCases: [SimilarCase] = [
         ),
         before: { try await $0.load(query: "ceb") },
         text: "dom",
-        calls: ["getMe", "listCards", "listCards"], inputs: ["listCards g1 ceb limit=50", "listCards g1 dom kind=translation"], error: nil, result: [dom], cards: [cebula], query: "ceb"
+        calls: ["getMe", "listCards", "listCards"], inputs: ["listCards g1 ceb limit=50", "listCards g1 dom kind=translation limit=5"], error: nil, result: [dom], cards: [cebula], query: "ceb"
     ),
     SimilarCase(
         name: "a failed search throws",
@@ -672,7 +672,7 @@ let similarCases: [SimilarCase] = [
         ),
         before: { try await $0.load(query: "ceb") },
         text: "dom",
-        calls: ["getMe", "listCards", "listCards"], inputs: ["listCards g1 ceb limit=50", "listCards g1 dom kind=translation"], error: .unexpected, result: nil, cards: [cebula], query: "ceb"
+        calls: ["getMe", "listCards", "listCards"], inputs: ["listCards g1 ceb limit=50", "listCards g1 dom kind=translation limit=5"], error: .unexpected, result: nil, cards: [cebula], query: "ceb"
     ),
     SimilarCase(
         name: "a search after a removal from the group",
@@ -685,7 +685,7 @@ let similarCases: [SimilarCase] = [
         ),
         before: { try await $0.load(query: "ceb") },
         text: "dom",
-        calls: ["getMe", "listCards", "listCards", "getMe"], inputs: ["listCards g1 ceb limit=50", "listCards g1 dom kind=translation"], error: nil, result: [], cards: nil, query: ""
+        calls: ["getMe", "listCards", "listCards", "getMe"], inputs: ["listCards g1 ceb limit=50", "listCards g1 dom kind=translation limit=5"], error: nil, result: [], cards: nil, query: ""
     ),
     SimilarCase(
         name: "a search with no group makes no call",
@@ -807,14 +807,14 @@ let synonymProposalsCases: [SynonymProposalsCase] = [
         name: "queries both pl and ru, deduplicates matches, and skips grammar or unrelated prefix hits",
         answers: .init(
             getMe: [.ok(.init(body: .json(grouped)))],
-            listCards: [
-                .ok(.init(body: .json(.init(cards: [rule, zamek])))),
-                .ok(.init(body: .json(.init(cards: [dom, cebula])))),
+            listCardsByQuery: [
+                "Chata": [.ok(.init(body: .json(.init(cards: [rule, zamek]))))],
+                "Дом": [.ok(.init(body: .json(.init(cards: [dom, cebula]))))],
             ]
         ),
         fields: CardFields(.init(pl: "Chata", ru: "Дом", examplePl: "p", exampleRu: "r", meaningRu: "m")),
         calls: ["getMe", "listCards", "listCards"],
-        inputs: ["listCards g1 Chata kind=translation", "listCards g1 Дом kind=translation"],
+        inputs: ["listCards g1 Chata kind=translation limit=50", "listCards g1 Дом kind=translation limit=50"],
         result: [
             SynonymProposal(card: dom, outcome: .add(pl: ["Chata"], ru: [], update: .init(alternativesPl: ["Domek", "Chata"]))),
         ]
@@ -823,14 +823,14 @@ let synonymProposalsCases: [SynonymProposalsCase] = [
         name: "idiom draft queries kind idiom and proposes merge only with idiom cards",
         answers: .init(
             getMe: [.ok(.init(body: .json(grouped)))],
-            listCards: [
-                .ok(.init(body: .json(.init(cards: [dom])))),
-                .ok(.init(body: .json(.init(cards: [idiom])))),
+            listCardsByQuery: [
+                "Bez owijania w bawełnę": [.ok(.init(body: .json(.init(cards: [dom]))))],
+                "Откровенно": [.ok(.init(body: .json(.init(cards: [idiom]))))],
             ]
         ),
         fields: CardFields(.init(pl: "Bez owijania w bawełnę", ru: "Откровенно", examplePl: "p", exampleRu: "r", meaningRu: "m", kind: .idiom)),
         calls: ["getMe", "listCards", "listCards"],
-        inputs: ["listCards g1 Bez owijania w bawełnę kind=idiom", "listCards g1 Откровенно kind=idiom"],
+        inputs: ["listCards g1 Bez owijania w bawełnę kind=idiom limit=50", "listCards g1 Откровенно kind=idiom limit=50"],
         result: [
             SynonymProposal(card: idiom, outcome: .add(pl: ["Bez owijania w bawełnę"], ru: [], update: .init(alternativesPl: ["Bez ogródek", "Bez owijania w bawełnę"]))),
         ]
@@ -839,25 +839,28 @@ let synonymProposalsCases: [SynonymProposalsCase] = [
         name: "a duplicate returned by both pl and ru searches appears once",
         answers: .init(
             getMe: [.ok(.init(body: .json(grouped)))],
-            listCards: [
-                .ok(.init(body: .json(.init(cards: [dom])))),
-                .ok(.init(body: .json(.init(cards: [dom])))),
+            listCardsByQuery: [
+                "Dom": [.ok(.init(body: .json(.init(cards: [dom]))))],
+                "Дом": [.ok(.init(body: .json(.init(cards: [dom]))))],
             ]
         ),
         fields: CardFields(dom),
         calls: ["getMe", "listCards", "listCards"],
-        inputs: ["listCards g1 Dom kind=translation", "listCards g1 Дом kind=translation"],
+        inputs: ["listCards g1 Dom kind=translation limit=50", "listCards g1 Дом kind=translation limit=50"],
         result: [SynonymProposal(card: dom, outcome: .alreadyPresent)]
     ),
     SynonymProposalsCase(
-        name: "a forbidden search drops the group and returns no proposals",
+        name: "a forbidden search drops the group once and returns no proposals",
         answers: .init(
             getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(alone)))],
-            listCards: [.forbidden(.init(body: .json(.init(message: "not a member of this group"))))]
+            listCardsByQuery: [
+                "Dom": [.forbidden(.init(body: .json(.init(message: "not a member of this group"))))],
+                "Дом": [.forbidden(.init(body: .json(.init(message: "not a member of this group"))))],
+            ]
         ),
         fields: CardFields(dom),
-        calls: ["getMe", "listCards", "getMe"],
-        inputs: ["listCards g1 Dom kind=translation"],
+        calls: ["getMe", "listCards", "listCards", "getMe"],
+        inputs: ["listCards g1 Dom kind=translation limit=50", "listCards g1 Дом kind=translation limit=50"],
         result: []
     ),
 ]
@@ -873,8 +876,38 @@ func synonymProposals(_ c: SynonymProposalsCase) async throws {
     let got = try await cards.synonymProposals(for: c.fields)
 
     #expect(got == c.result)
-    #expect(api.calls == c.calls)
-    #expect(api.inputs == c.inputs)
+    #expect(api.calls.sorted() == c.calls.sorted())
+    #expect(Set(api.inputs) == Set(c.inputs))
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func synonymProposalsRunsPolishAndRussianQueriesConcurrently() async throws {
+    let barrier = ConcurrencyBarrier()
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            listCardsByQuery: [
+                "Chata": [.ok(.init(body: .json(.init(cards: [rule]))))],
+                "Дом": [.ok(.init(body: .json(.init(cards: [dom]))))],
+            ]
+        ),
+        holdListCards: { _ in await barrier.arrive() }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let cards = Cards(api: api, profile: profile)
+    let fields = CardFields(.init(pl: "Chata", ru: "Дом", examplePl: "p", exampleRu: "r", meaningRu: "m"))
+
+    let got = try await cards.synonymProposals(for: fields)
+
+    #expect(got == [
+        SynonymProposal(card: dom, outcome: .add(pl: ["Chata"], ru: [], update: .init(alternativesPl: ["Domek", "Chata"]))),
+    ])
+    #expect(Set(api.inputs) == [
+        "listCards g1 Chata kind=translation limit=50",
+        "listCards g1 Дом kind=translation limit=50",
+    ])
 }
 
 struct DroppedAnswerCase: Sendable, CustomTestStringConvertible {
@@ -1014,7 +1047,7 @@ func aSearchOfSimilarCardsKeepsTheAnswerOfARunningLoad() async throws {
     try await first.value
 
     #expect(result == [dom])
-    #expect(api.inputs == ["listCards g1 ceb limit=50", "listCards g1 dom kind=translation"])
+    #expect(api.inputs == ["listCards g1 ceb limit=50", "listCards g1 dom kind=translation limit=5"])
     #expect(cards.cards == [cebula])
     #expect(cards.query == "ceb")
 }

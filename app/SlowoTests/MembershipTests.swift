@@ -44,19 +44,21 @@ let membershipCases: [MembershipCase] = [
         name: "a removed member sees no group",
         answers: .init(
             getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(alone)))],
-            getGroup: [.forbidden(.init(body: .json(.init(message: "not a member of this group"))))]
+            getGroup: [.forbidden(.init(body: .json(.init(message: "not a member of this group"))))],
+            listGroupMembers: [.forbidden(.init(body: .json(.init(message: "not a member of this group"))))]
         ),
         action: { try await $0.load() },
-        calls: ["getMe", "getGroup", "getMe"], inputs: [], error: nil, group: nil, members: []
+        calls: ["getMe", "getGroup", "listGroupMembers", "getMe"], inputs: [], error: nil, group: nil, members: []
     ),
     MembershipCase(
         name: "a failed load shows no group",
         answers: .init(
             getMe: [.ok(.init(body: .json(grouped)))],
-            getGroup: [.internalServerError(.init(body: .json(.init(message: "internal error"))))]
+            getGroup: [.internalServerError(.init(body: .json(.init(message: "internal error"))))],
+            listGroupMembers: [.ok(.init(body: .json(.init(members: [ola, ivan]))))]
         ),
         action: { try await $0.load() },
-        calls: ["getMe", "getGroup"], inputs: [], error: .unexpected, group: nil, members: []
+        calls: ["getMe", "getGroup", "listGroupMembers"], inputs: [], error: .unexpected, group: nil, members: []
     ),
     MembershipCase(
         name: "a removal between the two reads shows no group",
@@ -83,13 +85,13 @@ let membershipCases: [MembershipCase] = [
         answers: .init(
             getMe: [.ok(.init(body: .json(grouped)))],
             getGroup: [.ok(.init(body: .json(nasza))), .internalServerError(.init(body: .json(.init(message: "internal error"))))],
-            listGroupMembers: [.ok(.init(body: .json(.init(members: [ola, ivan]))))]
+            listGroupMembers: [.ok(.init(body: .json(.init(members: [ola, ivan])))), .ok(.init(body: .json(.init(members: [ola, ivan]))))]
         ),
         action: {
             try await $0.load()
             try await $0.load()
         },
-        calls: ["getMe", "getGroup", "listGroupMembers", "getGroup"], inputs: [], error: .unexpected, group: nasza, members: [ola, ivan]
+        calls: ["getMe", "getGroup", "listGroupMembers", "getGroup", "listGroupMembers"], inputs: [], error: .unexpected, group: nasza, members: [ola, ivan]
     ),
     MembershipCase(
         name: "create joins the new group",
@@ -286,14 +288,14 @@ let membershipCases: [MembershipCase] = [
             getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(inG2)))],
             createGroup: [.conflict(.init(body: .json(.init(message: "already in a group"))))],
             getGroup: [.ok(.init(body: .json(nasza))), .internalServerError(.init(body: .json(.init(message: "internal error"))))],
-            listGroupMembers: [.ok(.init(body: .json(.init(members: [ola, ivan]))))]
+            listGroupMembers: [.ok(.init(body: .json(.init(members: [ola, ivan])))), .ok(.init(body: .json(.init(members: [ola, ivan]))))]
         ),
         action: {
             try await $0.load()
             try await $0.create(name: "Nowa")
             try await $0.load()
         },
-        calls: ["getMe", "getGroup", "listGroupMembers", "createGroup", "getMe", "getGroup"], inputs: ["createGroup Nowa"],
+        calls: ["getMe", "getGroup", "listGroupMembers", "createGroup", "getMe", "getGroup", "listGroupMembers"], inputs: ["createGroup Nowa"],
         error: .unexpected, group: nil, members: []
     ),
 ]
@@ -314,8 +316,32 @@ func membership(_ c: MembershipCase) async throws {
     }
 
     #expect(thrown == c.error)
-    #expect(api.calls == c.calls)
+    #expect(api.calls.sorted() == c.calls.sorted())
     #expect(api.inputs == c.inputs)
     #expect(membership.group == c.group)
     #expect(membership.members == c.members)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func membershipLoadRunsGroupAndMembersConcurrently() async throws {
+    let barrier = ConcurrencyBarrier()
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            getGroup: [.ok(.init(body: .json(nasza)))],
+            listGroupMembers: [.ok(.init(body: .json(.init(members: [ola, ivan]))))]
+        ),
+        holdGetGroup: { _ in await barrier.arrive() },
+        holdListGroupMembers: { _ in await barrier.arrive() }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let membership = Membership(api: api, profile: profile)
+
+    try await membership.load()
+
+    #expect(membership.group == nasza)
+    #expect(membership.members == [ola, ivan])
+    #expect(Set(api.calls) == ["getMe", "getGroup", "listGroupMembers"])
 }
