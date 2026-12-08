@@ -308,3 +308,25 @@ let synonymProposalCases: [SynonymProposalCase] = [
 func synonymProposalRule(_ c: SynonymProposalCase) {
     #expect(c.draft.synonymProposal(for: c.existing)?.outcome == c.want)
 }
+
+struct SingleLineCase: Sendable, CustomTestStringConvertible {
+    let name: String
+    let input: String
+    let expected: String
+
+    var testDescription: String { name }
+}
+
+let singleLineCases: [SingleLineCase] = [
+    SingleLineCase(name: "plain text stays unchanged", input: "To jest dom.", expected: "To jest dom."),
+    SingleLineCase(name: "LF becomes a space", input: "To\njest dom.", expected: "To jest dom."),
+    SingleLineCase(name: "CR becomes a space", input: "To\rjest dom.", expected: "To jest dom."),
+    SingleLineCase(name: "CRLF becomes a single space", input: "To\r\njest dom.", expected: "To jest dom."),
+    SingleLineCase(name: "Unicode line separator becomes a space", input: "To\u{2028}jest dom.", expected: "To jest dom."),
+    SingleLineCase(name: "Unicode paragraph separator becomes a space", input: "To\u{2029}jest dom.", expected: "To jest dom."),
+]
+
+@Test(arguments: singleLineCases)
+func singleLineNormalizesLineBreaks(_ c: SingleLineCase) {
+    #expect(singleLine(c.input) == c.expected)
+}

@@ -931,12 +931,4 @@ extension View {
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
     }
-
-    /// For a standalone secondary tactile button row inside a form or list.
-    func secondaryButtonRow(tint: Color = Theme.accent) -> some View {
-        buttonStyle(SecondaryButtonStyle(tint: tint))
-            .padding(.vertical, 2)
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
-    }
 }

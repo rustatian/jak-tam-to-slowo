@@ -28,6 +28,12 @@ struct GrammarCheckView: View {
                         TextField("Zdanie z luką", text: $card.examplePl, axis: .vertical)
                             .autocorrectionDisabled()
                             .disabled(working)
+                            .onChange(of: card.examplePl) { _, newValue in
+                                let normalized = singleLine(newValue)
+                                if normalized != newValue {
+                                    card.examplePl = normalized
+                                }
+                            }
                     }
                     LabeledContent("Podpowiedź", value: card.grammar.hint)
                     if !card.alternativesPl.isEmpty {

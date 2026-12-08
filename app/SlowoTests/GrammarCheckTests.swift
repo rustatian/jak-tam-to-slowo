@@ -222,7 +222,7 @@ func grammarCheck(_ c: CheckCase) async throws {
 }
 
 @MainActor
-@Test func aCallThatThrowsEndsTheWait() async throws {
+@Test func grammarRequestThrowingEndsWait() async throws {
     let api = FakeAPI(.init(getMe: [.ok(.init(body: .json(grouped)))]))
     let profile = Profile(api: api)
     try await profile.load()
