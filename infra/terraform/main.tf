@@ -24,7 +24,7 @@ resource "google_artifact_registry_repository" "app" {
     action = "KEEP"
 
     most_recent_versions {
-      keep_count = 10
+      keep_count = 3
     }
   }
 
@@ -33,7 +33,7 @@ resource "google_artifact_registry_repository" "app" {
     action = "DELETE"
 
     condition {
-      older_than = "2592000s"
+      older_than = "86400s"
     }
   }
 
