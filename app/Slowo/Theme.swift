@@ -168,14 +168,14 @@ struct PlayfulDecorOverlay: View {
             ZStack {
                 if includeOrbs {
                     orb(color: colors.top, opacity: isDark ? 0.24 : 0.17, radius: w * 0.72)
-                        .position(x: w * 0.14 + (floatPhase ? 14 : -10), y: h * 0.08 + (floatPhase ? 10 : -8))
+                        .position(x: w * 0.14, y: h * 0.08)
                     orb(color: colors.mid, opacity: isDark ? 0.19 : 0.15, radius: w * 0.64)
-                        .position(x: w * 0.88 + (floatPhase ? -14 : 10), y: h * 0.40 + (floatPhase ? -12 : 10))
+                        .position(x: w * 0.88, y: h * 0.40)
                     orb(color: colors.bottom, opacity: isDark ? 0.20 : 0.15, radius: w * 0.68)
-                        .position(x: w * 0.22 + (floatPhase ? 12 : -12), y: h * 0.86 + (floatPhase ? -10 : 12))
+                        .position(x: w * 0.22, y: h * 0.86)
                 }
 
-                ForEach(Array(Self.tileSpecs.enumerated()), id: \.offset) { index, spec in
+                ForEach(Self.tileSpecs.enumerated(), id: \.offset) { index, spec in
                     let glyph = mood.glyphs[index % mood.glyphs.count]
                     let accent = palette[index % palette.count]
                     floatingTile(glyph: glyph, size: spec.size, accent: accent, isDark: isDark)
@@ -186,7 +186,7 @@ struct PlayfulDecorOverlay: View {
                         )
                 }
 
-                ForEach(Array(Self.confettiSpecs.enumerated()), id: \.offset) { index, spec in
+                ForEach(Self.confettiSpecs.enumerated(), id: \.offset) { index, spec in
                     let accent = palette[spec.colorIndex % palette.count]
                     Group {
                         if spec.isSparkle {
@@ -212,7 +212,20 @@ struct PlayfulDecorOverlay: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .onAppear {
-            guard !reduceMotion else { return }
+            updateDrift(for: reduceMotion)
+        }
+        .onChange(of: reduceMotion) { _, reduced in
+            updateDrift(for: reduced)
+        }
+    }
+
+    private func updateDrift(for reduced: Bool) {
+        if reduced {
+            withAnimation(nil) {
+                floatPhase = false
+            }
+        } else {
+            guard !floatPhase else { return }
             withAnimation(.easeInOut(duration: 6.5).repeatForever(autoreverses: true)) {
                 floatPhase = true
             }
@@ -736,7 +749,7 @@ struct CelebrationBurstView: View {
     var body: some View {
         ZStack {
             if !reduceMotion && trigger > 0 {
-                ForEach(Array(Self.particles.enumerated()), id: \.offset) { index, particle in
+                ForEach(Self.particles.enumerated(), id: \.offset) { index, particle in
                     Group {
                         if particle.isCircle {
                             Circle().fill(particle.color)

@@ -27,7 +27,15 @@ final class PushRegistration {
     }
 
     nonisolated static func hexToken(from data: Data) -> String {
-        data.map { String(format: "%02x", $0) }.joined()
+        var result = ""
+        result.reserveCapacity(data.count * 2)
+        for byte in data {
+            if byte < 16 {
+                result.append("0")
+            }
+            result.append(String(byte, radix: 16))
+        }
+        return result
     }
 
     private(set) var deviceToken: String?

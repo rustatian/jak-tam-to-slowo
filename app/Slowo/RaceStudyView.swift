@@ -145,7 +145,6 @@ struct RaceStudyView: View {
                             .frame(minHeight: 56)
                             .background(Theme.surface, in: fieldShape)
                             .overlay { fieldShape.strokeBorder(focused ? Theme.flame : Theme.line, lineWidth: 2) }
-                            .onTapGesture { focused = true }
                     }
 
                     if races.review == nil {
@@ -309,7 +308,7 @@ private struct RaceScoreboardCard: View {
                     }
                 }
             }
-            ForEach(Array(race.participants.enumerated()), id: \.element.id) { index, participant in
+            ForEach(race.participants.enumerated(), id: \.element.id) { index, participant in
                 RaceProgressBarRow(
                     participant: participant,
                     isMe: participant.userId == meId,
@@ -358,7 +357,7 @@ private struct RaceEndedView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Wyniki").font(.headline)
-                    ForEach(Array(race.participants.enumerated()), id: \.element.id) { index, participant in
+                    ForEach(race.participants.enumerated(), id: \.element.id) { index, participant in
                         RaceProgressBarRow(
                             participant: participant,
                             isMe: participant.userId == meId,

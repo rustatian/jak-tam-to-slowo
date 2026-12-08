@@ -27,7 +27,7 @@ struct GrammarAnswer: View {
         let feedback = GapFeedback(answer: answer, review: review)
         Text(sentence(feedback.text)).font(.title3)
         if let cardForm = feedback.cardForm {
-            Text("Na fiszce: " + cardForm).foregroundStyle(.secondary)
+            Text("Na fiszce: \(cardForm)").foregroundStyle(.secondary)
         }
         if let explanation = review.explanation {
             Text(explanation).foregroundStyle(.secondary)
@@ -54,17 +54,18 @@ struct GrammarRuleBody: View {
     var body: some View {
         let chips = grammar.facts + grammar.slots
         if !chips.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 HStack(spacing: 6) {
-                    ForEach(Array(chips.enumerated()), id: \.offset) { _, label in
+                    ForEach(chips.enumerated(), id: \.offset) { _, label in
                         Chip(label, color: Theme.grammar)
                     }
                 }
             }
+            .scrollIndicators(.hidden)
         }
         Text(grammar.rule)
         // Texts can repeat, so the position identifies each item.
-        ForEach(Array(grammar.examples.enumerated()), id: \.offset) { _, example in
+        ForEach(grammar.examples.enumerated(), id: \.offset) { _, example in
             Text(example)
         }
     }
@@ -97,18 +98,18 @@ struct GrammarTableView: View {
     var body: some View {
         Grid(alignment: .leadingFirstTextBaseline) {
             GridRow {
-                ForEach(Array(table.columns.enumerated()), id: \.offset) { _, column in
+                ForEach(table.columns.enumerated(), id: \.offset) { _, column in
                     Text(column)
                 }
             }
             .font(.caption)
             .foregroundStyle(.secondary)
-            ForEach(Array(table.groups.enumerated()), id: \.offset) { _, group in
+            ForEach(table.groups.enumerated(), id: \.offset) { _, group in
                 if let title = group.title {
                     // A view outside a grid row takes all columns.
                     Text(title).font(.caption).foregroundStyle(.secondary)
                 }
-                ForEach(Array(group.rows.enumerated()), id: \.offset) { _, row in
+                ForEach(group.rows.enumerated(), id: \.offset) { _, row in
                     GridRow {
                         Text(row.names.joined(separator: "\n"))
                         Text(row.endings)

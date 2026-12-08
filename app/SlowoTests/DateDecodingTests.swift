@@ -37,7 +37,7 @@ func dateDecoding(_ c: DateDecodingCase) async throws {
     let client = Client(serverURL: URL(string: "https://api.test")!, configuration: .backend, transport: FixedTransport(body: body))
 
     guard !c.fails else {
-        await #expect(throws: (any Error).self) { _ = try await client.getMe().ok.body.json }
+        await #expect(throws: ClientError.self) { _ = try await client.getMe().ok.body.json }
         return
     }
     let me = try await client.getMe().ok.body.json

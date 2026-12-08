@@ -395,7 +395,7 @@ struct BadgesShelfView: View {
                     .font(.caption.bold().monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 HStack(spacing: 10) {
                     ForEach(progress.badges) { badge in
                         badgeTile(badge)
@@ -403,6 +403,7 @@ struct BadgesShelfView: View {
                 }
                 .padding(.vertical, 2)
             }
+            .scrollIndicators(.hidden)
         }
         if compact {
             content.padding(.vertical, 4)
@@ -464,8 +465,7 @@ struct BadgesShelfView: View {
     let suite = "slowo.preview.readme"
     let defaults = UserDefaults(suiteName: suite)!
     defaults.removePersistentDomain(forName: suite)
-    let today = Calendar.current.dateComponents([.year, .month, .day], from: Date())
-    let todayKey = String(format: "%04d-%02d-%02d", today.year ?? 2026, today.month ?? 11, today.day ?? 29)
+    let todayKey = Date.now.formatted(Date.ISO8601FormatStyle(timeZone: Calendar.current.timeZone).year().month().day())
     let seedJSON = """
     {
         "totalXP": 320,

@@ -139,7 +139,7 @@ struct RacesView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            ForEach(Array(race.participants.enumerated()), id: \.element.id) { index, participant in
+            ForEach(race.participants.enumerated(), id: \.element.id) { index, participant in
                 RaceProgressBarRow(
                     participant: participant,
                     isMe: participant.userId == profile.me?.id,
@@ -407,7 +407,7 @@ private struct RaceDetailView: View {
                 .listRowBackground(Color.clear)
             }
             Section("Uczestnicy") {
-                ForEach(Array(race.participants.enumerated()), id: \.element.id) { index, participant in
+                ForEach(race.participants.enumerated(), id: \.element.id) { index, participant in
                     RaceProgressBarRow(
                         participant: participant,
                         isMe: participant.userId == meId,

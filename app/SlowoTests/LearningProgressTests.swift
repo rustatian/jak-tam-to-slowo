@@ -63,12 +63,12 @@ private func isolatedDefaults() -> (UserDefaults, String) {
     let r1 = progress.recordReview(grade: .correct)
     #expect(r1.xp == 10)
     #expect(r1.combo == 1)
-    #expect(!r1.comboBonus)
+    #expect(r1.comboBonus == false)
 
     let r2 = progress.recordReview(grade: .correct)
     #expect(r2.xp == 10)
     #expect(r2.combo == 2)
-    #expect(!r2.comboBonus)
+    #expect(r2.comboBonus == false)
 
     let r3 = progress.recordReview(grade: .correct)
     #expect(r3.xp == 15)
@@ -78,7 +78,7 @@ private func isolatedDefaults() -> (UserDefaults, String) {
     let r4 = progress.recordReview(grade: .almost)
     #expect(r4.xp == 5)
     #expect(r4.combo == 0)
-    #expect(!r4.comboBonus)
+    #expect(r4.comboBonus == false)
 
     let r5 = progress.recordReview(grade: .again)
     #expect(r5.xp == 2)
@@ -130,7 +130,7 @@ private func isolatedDefaults() -> (UserDefaults, String) {
     progress.bind(userId: "u1")
 
     #expect(progress.streakDays == 0)
-    #expect(!progress.isActiveToday)
+    #expect(progress.isActiveToday == false)
 
     progress.recordReview(grade: .correct)
     #expect(progress.streakDays == 1)
@@ -145,7 +145,7 @@ private func isolatedDefaults() -> (UserDefaults, String) {
     progress.refreshDay()
     #expect(progress.todayCount == 0)
     #expect(progress.streakDays == 1)
-    #expect(!progress.isActiveToday)
+    #expect(progress.isActiveToday == false)
 
     progress.recordReview(grade: .almost)
     #expect(progress.streakDays == 2)

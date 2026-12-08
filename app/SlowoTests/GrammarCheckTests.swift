@@ -218,7 +218,7 @@ func grammarCheck(_ c: CheckCase) async throws {
     #expect(api.inputs == c.inputs)
     #expect(check.cards == c.cards.enumerated().compactMap { GrammarFields(id: $0.offset, $0.element) })
     #expect(check.clean == c.clean)
-    #expect(!check.waiting)
+    #expect(check.waiting == false)
 }
 
 @MainActor
@@ -229,7 +229,7 @@ func grammarCheck(_ c: CheckCase) async throws {
     let check = GrammarCheck(api: api, profile: profile, collection: Cards(api: api, profile: profile))
 
     await #expect(throws: FakeAPI.Empty.self) { try await check.request(text: "dwa piesy") }
-    #expect(!check.waiting)
+    #expect(check.waiting == false)
 }
 
 /// `psyDraft` after a change of the answer to `psiaki`.
@@ -302,7 +302,7 @@ let saveCases: [SaveCase] = [
         drafts: [psyDraft, napisalamDraft], getMe: 2, createCard: [cardForbidden],
         action: {
             let ok = try await $0.save()
-            #expect(!ok)
+            #expect(ok == false)
         },
         created: [psyDraft], left: []
     ),

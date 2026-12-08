@@ -109,10 +109,15 @@ struct AddView: View {
         }
         .navigationDestination(for: Components.Schemas.Card.self) { CardEditView(card: $0, cards: cards) }
         // The check screen shows only while the model has a card, so it closes after the save or the removal of the last card.
-        .navigationDestination(isPresented: Binding(get: { checking && !check.cards.isEmpty }, set: { checking = $0 })) {
+        .navigationDestination(isPresented: $checking) {
             GrammarCheckView(check: check) {
                 grammarText = ""
                 grammarSaved = true
+            }
+        }
+        .onChange(of: check.cards.isEmpty) { _, isEmpty in
+            if isEmpty {
+                checking = false
             }
         }
         .task(id: SearchKey(groupId: profile.me?.groupId, query: query, mode: mode)) {
@@ -351,7 +356,7 @@ struct AddView: View {
             Section("Już w kolekcji") {
                 ForEach(found, id: \.id) { card in
                     NavigationLink(value: card) {
-                        Text(card.pl + " / " + card.ru)
+                        Text(verbatim: "\(card.pl) / \(card.ru)")
                     }
                     // The draft cannot end under an open card form.
                     .disabled(waiting)

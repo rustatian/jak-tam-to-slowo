@@ -180,8 +180,6 @@ struct StudyView: View {
                         .frame(minHeight: 56)
                         .background(Theme.surface, in: fieldShape)
                         .overlay { fieldShape.strokeBorder(focused ? Theme.accent : Theme.line, lineWidth: 2) }
-                        // The text field has the height of one line. A tap on the other area of the box also gives the focus.
-                        .onTapGesture { focused = true }
                 }
                 if study.review == nil {
                     Button { send(text) } label: {

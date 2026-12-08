@@ -37,12 +37,12 @@ struct GrammarCheckView: View {
                     }
                     LabeledContent("Podpowiedź", value: card.grammar.hint)
                     if !card.alternativesPl.isEmpty {
-                        Text("Inne poprawne odpowiedzi: " + card.alternativesPl.joined(separator: ", ")).foregroundStyle(.secondary)
+                        Text("Inne poprawne odpowiedzi: \(card.alternativesPl.joined(separator: ", "))").foregroundStyle(.secondary)
                     }
                     DisclosureGroup(card.grammar.table == nil ? "Reguła" : "Reguła i tabela") {
                         Text(card.grammar.rule)
                         // Texts can repeat, so the position identifies each item.
-                        ForEach(Array(card.grammar.examples.enumerated()), id: \.offset) { _, example in
+                        ForEach(card.grammar.examples.enumerated(), id: \.offset) { _, example in
                             Text(example)
                         }
                         if let table = card.grammar.table {
