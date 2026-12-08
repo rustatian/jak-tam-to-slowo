@@ -4,6 +4,15 @@ import UserNotifications
 
 @testable import Slowo
 
+private extension Study {
+    func answer(_ text: String) async throws {
+        try await submitAnswer(text)
+        if review != nil {
+            await refreshAfterAnswer()
+        }
+    }
+}
+
 let cebula0 = Components.Schemas.StudyCard(card: cebula, progressVersion: 0, correct: 0, incorrect: 0)
 let cebulaEdited: Components.Schemas.StudyCard = {
     var card = cebula
@@ -558,4 +567,164 @@ func studyReminder(_ c: StudyReminderCase) async throws {
     try? await study.load()
 
     #expect(center.calls == c.calls)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func studySubmitAnswerReturnsImmediatelyWhileRefreshIsSuspended() async throws {
+    let (entered, enteredCont) = AsyncStream<Void>.makeStream()
+    let (release, releaseCont) = AsyncStream<Void>.makeStream()
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            getStudyQueue: [q([dom3, luk0]), q([luk0], next: later)],
+            createReview: [.created(.init(body: .json(graded(.correct, "Dom"))))]
+        ),
+        holdGetStudyQueue: { call in
+            guard call == 2 else { return }
+            enteredCont.yield()
+            for await _ in release {}
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let study = Study(api: api, profile: profile, reminder: Reminder(center: FakeNotifications(status: .notDetermined), profile: profile))
+
+    try await study.load()
+    try await study.submitAnswer("dom")
+
+    #expect(study.review == graded(.correct, "Dom"))
+    #expect(api.calls == ["getMe", "getStudyQueue", "createReview"])
+
+    let refresh = Task { await study.refreshAfterAnswer() }
+    for await _ in entered { break }
+
+    // Even while getStudyQueue is suspended, review is already set for UI unlock.
+    #expect(study.review == graded(.correct, "Dom"))
+
+    releaseCont.finish()
+    await refresh.value
+    #expect(study.queue == [luk0])
+    #expect(study.nextDueAt == later)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func nextDuringSuspendedRefreshOnFinalCardUpdatesNextDueAtAndReminder() async throws {
+    let (entered, enteredCont) = AsyncStream<Void>.makeStream()
+    let (release, releaseCont) = AsyncStream<Void>.makeStream()
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(reminded)))],
+            getStudyQueue: [q([dom3]), q([], due: 0, next: later)],
+            createReview: [.created(.init(body: .json(graded(.correct, "Dom"))))]
+        ),
+        holdGetStudyQueue: { call in
+            guard call == 2 else { return }
+            enteredCont.yield()
+            for await _ in release {}
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let center = FakeNotifications(status: .authorized)
+    let study = Study(api: api, profile: profile, reminder: Reminder(center: center, profile: profile, now: { start }))
+
+    try await study.load()
+    try await study.submitAnswer("dom")
+    let refresh = Task { await study.refreshAfterAnswer() }
+    for await _ in entered { break }
+
+    study.next()
+    #expect(study.card == nil)
+    #expect(study.review == nil)
+    #expect(study.due == 0)
+    #expect(study.isRefreshing == true)
+
+    releaseCont.finish()
+    await refresh.value
+
+    #expect(study.isRefreshing == false)
+    #expect(study.card == nil)
+    #expect(study.queue == [])
+    #expect(study.due == 0)
+    #expect(study.nextDueAt == later)
+    #expect(center.calls == [removed, scheduled])
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func nextDuringSuspendedRefreshPreservesActiveNextCard() async throws {
+    let (entered, enteredCont) = AsyncStream<Void>.makeStream()
+    let (release, releaseCont) = AsyncStream<Void>.makeStream()
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(reminded)))],
+            getStudyQueue: [q([dom3, luk0]), q([cebula0, luk0], due: 2, next: later)],
+            createReview: [.created(.init(body: .json(graded(.correct, "Dom"))))]
+        ),
+        holdGetStudyQueue: { call in
+            guard call == 2 else { return }
+            enteredCont.yield()
+            for await _ in release {}
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let center = FakeNotifications(status: .authorized)
+    let study = Study(api: api, profile: profile, reminder: Reminder(center: center, profile: profile, now: { start }))
+
+    try await study.load()
+    try await study.submitAnswer("dom")
+    let refresh = Task { await study.refreshAfterAnswer() }
+    for await _ in entered { break }
+
+    study.next()
+    #expect(study.card == luk0)
+    #expect(study.review == nil)
+
+    releaseCont.finish()
+    await refresh.value
+
+    #expect(study.card == luk0)
+    #expect(study.review == nil)
+    #expect(study.queue == [cebula0, luk0])
+    #expect(study.due == 2)
+    #expect(study.nextDueAt == later)
+    #expect(center.calls == [removed, scheduled])
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func stalePreAnswerLoadDoesNotOverwritePostAnswerReviewOrQueue() async throws {
+    let (entered, enteredCont) = AsyncStream<Void>.makeStream()
+    let (release, releaseCont) = AsyncStream<Void>.makeStream()
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            getStudyQueue: [q([dom3, luk0]), q([cebula0], due: 1, next: later)],
+            createReview: [.created(.init(body: .json(graded(.correct, "Dom"))))]
+        ),
+        holdGetStudyQueue: { call in
+            guard call == 2 else { return }
+            enteredCont.yield()
+            for await _ in release {}
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let study = Study(api: api, profile: profile, reminder: Reminder(center: FakeNotifications(status: .notDetermined), profile: profile))
+
+    try await study.load()
+    let staleLoad = Task { try? await study.load() }
+    for await _ in entered { break }
+
+    try await study.submitAnswer("dom")
+    releaseCont.finish()
+    await staleLoad.value
+
+    #expect(study.card == dom3)
+    #expect(study.review == graded(.correct, "Dom"))
+    #expect(study.queue == [dom3, luk0])
+    #expect(study.nextDueAt == nil)
 }
