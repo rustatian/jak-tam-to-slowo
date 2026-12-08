@@ -36,6 +36,11 @@ struct RacesView: View {
         .navigationDestination(isPresented: $training) {
             RaceStudyView(profile: profile, races: races, progress: progress)
         }
+        .onChange(of: training) { _, isTraining in
+            if !isTraining {
+                races.clearEndedRace()
+            }
+        }
         .navigationDestination(for: Components.Schemas.Race.self) { race in
             RaceDetailView(race: race, meId: profile.me?.id)
         }
