@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
@@ -565,6 +566,7 @@ func TestListCardPages(t *testing.T) {
 		wantPages [][]string // the pl values of each page
 	}{
 		{name: "pages of 2 keep the Polish order", setup: pagesFixture, query: "limit=2", wantPages: pagesOf2},
+		{name: "pages of 2 with empty q keep the Polish order", setup: pagesFixture, query: "q=&limit=2", wantPages: pagesOf2},
 		{name: "the last page has the rest", setup: pagesFixture, query: "limit=4", wantPages: [][]string{{"adam", "Ąb", "lato", "łódź"}, {"zamek", "żaba"}}},
 		{name: "a limit equal to the number of cards gives one page", setup: pagesFixture, query: "limit=6", wantPages: [][]string{all}},
 		{name: "a limit above the number of cards gives one page", setup: pagesFixture, query: "limit=100", wantPages: [][]string{all}},
@@ -991,5 +993,24 @@ func TestCheckGrammarCard(t *testing.T) {
 				t.Errorf("card = %s, want %s", gotJSON, wantJSON)
 			}
 		})
+	}
+}
+
+func BenchmarkListCardsEmptyQuery(b *testing.B) {
+	pool, srv, rodzina, _ := groupFixture(b)
+	ctx := b.Context()
+	for i := range 200 {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO cards (group_id, pl, ru, example_pl, example_ru, meaning_ru, alternatives_pl, alternatives_ru) VALUES ($1, $2, $3, $4, $5, $6, '["zdrój"]', '["источник"]')`,
+			rodzina, fmt.Sprintf("źródło-%03d", i), fmt.Sprintf("ёлка-%03d", i), "To jest źródło.", "Это ёлка.", "значение"); err != nil {
+			b.Fatal(err)
+		}
+	}
+	path := "/v1/groups/" + rodzina + "/cards"
+	for b.Loop() {
+		resp := callHandler(srv, http.MethodGet, path, subOla, "")
+		if resp.StatusCode != http.StatusOK {
+			b.Fatalf("status = %d, want 200 (body %s)", resp.StatusCode, resp.Body)
+		}
 	}
 }

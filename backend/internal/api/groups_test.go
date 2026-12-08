@@ -33,7 +33,7 @@ const (
 )
 
 // groupFixture makes the group Rodzina with Ola and Adam, the group Praca with Ewa, and Jan without a group.
-func groupFixture(t *testing.T) (pool *pgxpool.Pool, srv *Server, rodzina, praca string) {
+func groupFixture(t testing.TB) (pool *pgxpool.Pool, srv *Server, rodzina, praca string) {
 	t.Helper()
 	ctx := t.Context()
 	pool = dbtest.New(t)
