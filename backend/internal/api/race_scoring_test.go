@@ -825,3 +825,27 @@ func TestRaceReviewConcurrent(t *testing.T) {
 		}
 	})
 }
+
+func TestGetRaceStudyQueueQueryCount(t *testing.T) {
+	pool, _, rodzina, _ := raceFixture(t)
+	tPool, counter := tracedPool(t, pool)
+	srv := &Server{DB: tPool}
+
+	cardID := insertTranslationCard(t, tPool, rodzina, "kot", "кот", false, time.Now())
+	race := startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
+	joinRaceOK(t, srv, subAdam, rodzina, race.Id)
+
+	body := fmt.Sprintf(`{"attemptId":"00000000-0000-0000-0000-000000000601","cardId":%q,"progressVersion":0,"direction":"ru-pl","answer":"kot","raceId":%q}`, cardID, race.Id)
+	if resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, body); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("review failed: %d %s", resp.StatusCode, resp.Body)
+	}
+
+	counter.queries.Store(0)
+	resp := callHandler(srv, http.MethodGet, "/v1/groups/"+rodzina+"/races/"+race.Id+"/study", subOla, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("getRaceStudyQueue = %d, want 200 (%s)", resp.StatusCode, resp.Body)
+	}
+	if got := counter.queries.Load(); got != 3 {
+		t.Errorf("getRaceStudyQueue queries = %d, want 3", got)
+	}
+}

@@ -93,13 +93,8 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) getMe(w http.ResponseWriter, r *http.Request) {
-	c := caller(r)
-	me, found, err := readUser(r.Context(), s.DB, c.userID)
-	if err != nil {
-		serverError(w, r, c.userID, err)
-		return
-	}
-	if !found {
+	me := caller(r).me
+	if me.Id == "" {
 		writeJSON(w, http.StatusUnauthorized, Error{Message: "unauthorized"})
 		return
 	}

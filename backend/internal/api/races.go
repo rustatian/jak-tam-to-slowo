@@ -436,21 +436,16 @@ func (s *Server) getRaceStudyQueue(w http.ResponseWriter, r *http.Request) {
 	groupID := r.PathValue("groupId")
 	var dir Direction
 	var status RaceStatus
+	var participant bool
 	err := s.DB.QueryRow(ctx,
-		"SELECT direction, status FROM races WHERE group_id = $1 AND id = $2",
-		groupID, raceID).Scan(&dir, &status)
+		"SELECT r.direction, r.status, EXISTS (SELECT 1 FROM race_participants rp WHERE rp.race_id = r.id AND rp.user_id = $2) "+
+			"FROM races r WHERE r.group_id = $1 AND r.id = $3",
+		groupID, me.Id, raceID).Scan(&dir, &status, &participant)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, Error{Message: "race not found"})
 		return
 	}
 	if err != nil {
-		serverError(w, r, me.Id, err)
-		return
-	}
-	var participant bool
-	if err := s.DB.QueryRow(ctx,
-		"SELECT EXISTS (SELECT 1 FROM race_participants WHERE race_id = $1 AND user_id = $2)",
-		raceID, me.Id).Scan(&participant); err != nil {
 		serverError(w, r, me.Id, err)
 		return
 	}
@@ -463,44 +458,32 @@ func (s *Server) getRaceStudyQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := s.DB.Query(ctx,
-		"SELECT "+cardColumns+", created_at, COALESCE(correct, 0), COALESCE(incorrect, 0), last_correct_at, last_incorrect_at, COALESCE(version, 0) "+
-			"FROM cards LEFT JOIN card_progress ON card_progress.card_id = cards.id AND card_progress.user_id = $2 "+
+		"SELECT "+cardColumns+", created_at, COALESCE(correct, 0), COALESCE(incorrect, 0), last_correct_at, last_incorrect_at, COALESCE(version, 0), COALESCE(ev.seen, 0) "+
+			"FROM cards "+
+			"LEFT JOIN card_progress ON card_progress.card_id = cards.id AND card_progress.user_id = $2 "+
+			"LEFT JOIN (SELECT card_id, COUNT(*) AS seen FROM race_events WHERE race_id = $3 AND user_id = $2 GROUP BY card_id) ev ON ev.card_id = cards.id "+
 			"WHERE group_id = $1 AND kind = 'translation' AND NOT archived",
-		groupID, me.Id)
+		groupID, me.Id, raceID)
 	if err != nil {
 		serverError(w, r, me.Id, err)
 		return
 	}
+	seen := map[string]int{}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (studyRow, error) {
 		var r studyRow
+		var n int
 		p := &r.progress
 		var err error
-		r.card, err = scanCard(row, &r.createdAt, &p.correct, &p.incorrect, &p.lastCorrectAt, &p.lastIncorrectAt, &p.version)
-		return r, err
+		r.card, err = scanCard(row, &r.createdAt, &p.correct, &p.incorrect, &p.lastCorrectAt, &p.lastIncorrectAt, &p.version, &n)
+		if err != nil {
+			return r, err
+		}
+		if n > 0 {
+			seen[r.card.Id] = n
+		}
+		return r, nil
 	})
 	if err != nil {
-		serverError(w, r, me.Id, err)
-		return
-	}
-	seenRows, err := s.DB.Query(ctx,
-		"SELECT card_id, COUNT(*) FROM race_events WHERE race_id = $1 AND user_id = $2 GROUP BY card_id",
-		raceID, me.Id)
-	if err != nil {
-		serverError(w, r, me.Id, err)
-		return
-	}
-	defer seenRows.Close()
-	seen := map[string]int{}
-	for seenRows.Next() {
-		var cardID string
-		var n int
-		if err := seenRows.Scan(&cardID, &n); err != nil {
-			serverError(w, r, me.Id, err)
-			return
-		}
-		seen[cardID] = n
-	}
-	if err := seenRows.Err(); err != nil {
 		serverError(w, r, me.Id, err)
 		return
 	}

@@ -38,14 +38,18 @@ type callerKey struct{}
 type callerSession struct {
 	userID    string
 	sessionID string
+	me        Me
 }
 
-func withCaller(ctx context.Context, c callerSession) context.Context {
+func withCaller(ctx context.Context, c *callerSession) context.Context {
 	return context.WithValue(ctx, callerKey{}, c)
 }
 
-func caller(r *http.Request) callerSession {
-	c, _ := r.Context().Value(callerKey{}).(callerSession)
+func caller(r *http.Request) *callerSession {
+	c, ok := r.Context().Value(callerKey{}).(*callerSession)
+	if !ok || c == nil {
+		return new(callerSession)
+	}
 	return c
 }
 
@@ -168,9 +172,13 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 		now := s.now().UTC()
 		var c callerSession
 		err := s.DB.QueryRow(r.Context(),
-			"SELECT s.id, u.id FROM sessions s JOIN users u ON u.id = s.user_id "+
+			"SELECT s.id, u.id, u.email, u.display_name, u.direction, COALESCE(u.reminder, false), u.ai_consent_at, u.group_id "+
+				"FROM sessions s JOIN users u ON u.id = s.user_id "+
 				"WHERE s.access_token_hash = $1 AND s.access_expires_at > $2",
-			hashToken(raw), now).Scan(&c.sessionID, &c.userID)
+			hashToken(raw), now).Scan(
+			&c.sessionID, &c.me.Id, &c.me.Email, &c.me.DisplayName,
+			&c.me.Direction, &c.me.Reminder, &c.me.AiConsentAt, &c.me.GroupId,
+		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeJSON(w, http.StatusUnauthorized, Error{Message: "unauthorized"})
 			return
@@ -179,7 +187,8 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 			serverError(w, r, "", err)
 			return
 		}
-		next(w, r.WithContext(withCaller(r.Context(), c)))
+		c.userID = c.me.Id
+		next(w, r.WithContext(withCaller(r.Context(), &c)))
 	}
 }
 

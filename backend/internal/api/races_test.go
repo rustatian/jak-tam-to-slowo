@@ -829,3 +829,28 @@ func TestJoinAndCancelRaceConcurrent(t *testing.T) {
 		t.Errorf("participant count = %d, want %d (joinStatus=%d)", count, wantCount, joinStatus)
 	}
 }
+
+func TestGetCurrentRaceQueryCount(t *testing.T) {
+	pool, _, rodzina, _ := raceFixture(t)
+	tPool, counter := tracedPool(t, pool)
+	srv := &Server{DB: tPool}
+
+	counter.queries.Store(0)
+	resp := callHandler(srv, http.MethodGet, "/v1/groups/"+rodzina+"/races/current", subOla, "")
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("no open race status = %d, want 204", resp.StatusCode)
+	}
+	if got := counter.queries.Load(); got != 2 {
+		t.Errorf("no open race queries = %d, want 2", got)
+	}
+
+	startRaceOK(t, srv, subOla, rodzina, `{"direction":"ru-pl","target":10}`)
+	counter.queries.Store(0)
+	resp = callHandler(srv, http.MethodGet, "/v1/groups/"+rodzina+"/races/current", subAdam, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("open race status = %d, want 200", resp.StatusCode)
+	}
+	if got := counter.queries.Load(); got != 3 {
+		t.Errorf("open race queries = %d, want 3", got)
+	}
+}
