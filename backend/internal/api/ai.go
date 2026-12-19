@@ -29,13 +29,17 @@ func (s *Server) aiLimits() (*rateLimiter, chan struct{}) {
 
 func (s *Server) acquireAISlot(ctx context.Context, userID string) (release func(), status int, retryAfter, message string) {
 	limiter, sem := s.aiLimits()
-	if !limiter.allow(userID) {
+	if limiter.isLimited(userID) {
 		return nil, http.StatusTooManyRequests, "60", "too many AI requests"
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, aiWaitTimeout)
 	defer cancel()
 	select {
 	case sem <- struct{}{}:
+		if !limiter.allow(userID) {
+			<-sem
+			return nil, http.StatusTooManyRequests, "60", "too many AI requests"
+		}
 		return func() { <-sem }, 0, "", ""
 	case <-waitCtx.Done():
 		if ctx.Err() != nil {

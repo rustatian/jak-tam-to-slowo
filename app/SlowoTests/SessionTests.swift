@@ -141,6 +141,8 @@ func twoCallersShareOneRefresh() async throws {
     let first = Task { try await session.validAccessToken() }
     for await _ in entered { break }
     let second = Task { try await session.validAccessToken() }
+    await Task.yield()
+    await Task.yield()
     markRelease.yield()
     markRelease.finish()
 

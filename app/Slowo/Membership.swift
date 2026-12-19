@@ -58,6 +58,7 @@ final class Membership {
 
     func rename(_ name: String) async throws {
         guard let groupId = group?.id else { throw GroupError.unexpected }
+        loadGeneration &+= 1
         let gen = loadGeneration
         let output = try await api.updateGroup(.init(path: .init(groupId: groupId), body: .json(.init(name: name))))
         guard group?.id == groupId, loadGeneration == gen else { return }
@@ -76,6 +77,7 @@ final class Membership {
     /// Removes another member. A member who is gone already is not an error.
     func remove(_ memberID: String) async throws {
         guard let groupId = group?.id else { throw GroupError.unexpected }
+        loadGeneration &+= 1
         let gen = loadGeneration
         let output = try await api.removeGroupMember(.init(path: .init(groupId: groupId, userId: memberID)))
         guard group?.id == groupId, loadGeneration == gen else { return }

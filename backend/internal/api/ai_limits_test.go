@@ -67,4 +67,7 @@ func TestAILimitsRateAndConcurrency(t *testing.T) {
 	if ok || recBusy.Code != http.StatusServiceUnavailable || recBusy.Header().Get("Retry-After") != "1" {
 		t.Fatalf("busy call = (ok=%v, status=%d, Retry-After=%q), want (false, 503, 1)", ok, recBusy.Code, recBusy.Header().Get("Retry-After"))
 	}
+	if n := len(srv.aiLimiter.buckets["user-3"]); n != 0 {
+		t.Fatalf("503 busy call consumed %d rate-limit tokens for user-3, want 0", n)
+	}
 }

@@ -27,7 +27,7 @@ func errorMessage(_ error: Error) -> String {
         return "Hasło musi mieć od 8 do 128 znaków."
     case AuthError.badRequest:
         return "Sprawdź wpisane dane."
-    case AuthError.tooManyRequests:
+    case AuthError.tooManyRequests, StudyError.tooManyRequests, RaceError.tooManyRequests:
         return "Zbyt wiele prób. Spróbuj ponownie później."
     case CardError.rejected:
         return "Sprawdź pola tekstowe."

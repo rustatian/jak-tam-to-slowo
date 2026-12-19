@@ -89,6 +89,24 @@ func newRateLimiterWithConfig(now func() time.Time, limit int, window time.Durat
 	}
 }
 
+func (l *rateLimiter) isLimited(key string) bool {
+	cutoff := l.now().Add(-l.window)
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	count := 0
+	for _, t := range l.buckets[key] {
+		if t.After(cutoff) {
+			count++
+			if count >= l.limit {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (l *rateLimiter) allow(key string) bool {
 	now := l.now()
 	cutoff := now.Add(-l.window)

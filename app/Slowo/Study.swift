@@ -4,6 +4,8 @@ import Observation
 enum StudyError: Error, Equatable {
     /// A review got a 404 or a 409: the card is in the archive, or another device answered it first.
     case changed
+    /// A review got a 429: too many AI requests.
+    case tooManyRequests
     /// A review got a 503: the AI model gave no grade.
     case aiUnavailable
     case unexpected
@@ -115,6 +117,8 @@ final class Study {
             attempt = nil
             try await dropGroup()
             return
+        case .tooManyRequests:
+            throw StudyError.tooManyRequests
         case .serviceUnavailable:
             throw StudyError.aiUnavailable
         default:

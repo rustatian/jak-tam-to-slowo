@@ -13,6 +13,8 @@ enum RaceError: Error, Equatable {
     case notParticipant
     /// A race review got a 404 or a 409: the card is in the archive, or another device answered it first.
     case changed
+    /// A race review got a 429: too many AI requests.
+    case tooManyRequests
     /// A race review got a 503: the AI model gave no grade.
     case aiUnavailable
     case unexpected
@@ -165,6 +167,7 @@ final class Races {
     func start(direction: Components.Schemas.Direction, target: Int) async throws {
         guard let groupId = profile.me?.groupId else { throw RaceError.unexpected }
         self.groupId = groupId
+        stateGeneration &+= 1
         let gen = stateGeneration
         let output = try await api.startRace(.init(path: .init(groupId: groupId), body: .json(.init(direction: direction, target: target))))
         guard self.groupId == groupId, stateGeneration == gen else { return }
@@ -190,6 +193,7 @@ final class Races {
     /// Joins the open race of the current group.
     func join() async throws {
         guard let groupId = profile.me?.groupId, let raceId = current?.id else { throw RaceError.unexpected }
+        stateGeneration &+= 1
         let gen = stateGeneration
         let output = try await api.joinRace(.init(path: .init(groupId: groupId, raceId: raceId)))
         guard self.groupId == groupId, stateGeneration == gen else { return }
@@ -215,6 +219,7 @@ final class Races {
     /// Cancels the open race of the current group.
     func cancel() async throws {
         guard let groupId = profile.me?.groupId, let raceId = current?.id else { throw RaceError.unexpected }
+        stateGeneration &+= 1
         let gen = stateGeneration
         let output = try await api.cancelRace(.init(path: .init(groupId: groupId, raceId: raceId)))
         guard self.groupId == groupId, stateGeneration == gen else { return }
@@ -315,6 +320,8 @@ final class Races {
             attempt = nil
             try await handleForbidden(groupId)
             return
+        case .tooManyRequests:
+            throw RaceError.tooManyRequests
         case .serviceUnavailable:
             throw RaceError.aiUnavailable
         default:

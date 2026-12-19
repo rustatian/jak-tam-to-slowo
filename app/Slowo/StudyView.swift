@@ -57,6 +57,7 @@ struct StudyView: View {
         }
         // Resetting `text` to "" on card change preserves a 404/409 error until the learner types again.
         .onChange(of: study.card) {
+            sendToken &+= 1
             text = ""
             reviewDirection = nil
             cardReward = nil
@@ -256,6 +257,7 @@ struct StudyView: View {
             }
             do {
                 try await study.submitAnswer(answer)
+                guard sendToken == token else { return }
                 if let grade = study.review?.grade {
                     let reward = progress.recordReview(grade: grade)
                     cardReward = reward
@@ -267,6 +269,7 @@ struct StudyView: View {
                     Task { await study.refreshAfterAnswer() }
                 }
             } catch {
+                guard sendToken == token else { return }
                 self.error = errorMessage(error)
             }
         }

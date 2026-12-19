@@ -86,6 +86,7 @@ struct RaceStudyView: View {
             }
         }
         .onChange(of: races.card) {
+            sendToken &+= 1
             text = ""
             cardReward = nil
         }
@@ -248,6 +249,7 @@ struct RaceStudyView: View {
             }
             do {
                 try await races.submitAnswer(answer)
+                guard sendToken == token else { return }
                 if let grade = races.review?.grade {
                     let reward = progress.recordReview(grade: grade)
                     cardReward = reward
@@ -259,6 +261,7 @@ struct RaceStudyView: View {
                     Task { await races.refreshAfterAnswer(raceId: raceId) }
                 }
             } catch {
+                guard sendToken == token else { return }
                 if races.endedRace == nil {
                     self.error = errorMessage(error)
                 }
