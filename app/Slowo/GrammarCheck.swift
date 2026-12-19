@@ -7,6 +7,8 @@ enum GrammarCheckError: Error, Equatable {
     /// The model gave no cards that the server accepts.
     case invalid
     case unavailable
+    /// The server returned 429: too many AI requests.
+    case tooManyRequests
     /// The server refused the text of the request.
     case badText
 }
@@ -67,6 +69,8 @@ final class GrammarCheck {
             if profile.me?.groupId != groupId {
                 cards = []
             }
+        case .tooManyRequests:
+            throw GrammarCheckError.tooManyRequests
         case let .unprocessableContent(unprocessable):
             switch try unprocessable.body.json.error {
             case .refused:
@@ -89,17 +93,37 @@ final class GrammarCheck {
     @discardableResult
     func save() async throws -> Bool {
         let gen = requestGeneration
-        while let first = cards.first {
-            // Without a result the user is not a member of the group any more, so no card can be saved.
-            let saved = try await collection.create(first.create)
-            guard requestGeneration == gen else { return false }
-            guard saved != nil else {
-                cards = []
-                return false
+        var createdAny = false
+        do {
+            while let first = cards.first {
+                // Without a result the user is not a member of the group any more, so no card can be saved.
+                let saved = try await collection.create(first.create, reload: false)
+                guard requestGeneration == gen else {
+                    if createdAny || saved != nil {
+                        await collection.reloadIfLoaded()
+                    }
+                    return false
+                }
+                guard saved != nil else {
+                    cards = []
+                    if createdAny {
+                        await collection.reloadIfLoaded()
+                    }
+                    return false
+                }
+                createdAny = true
+                remove(first.id)
             }
-            remove(first.id)
+            if createdAny {
+                await collection.reloadIfLoaded()
+            }
+            return true
+        } catch {
+            if createdAny {
+                await collection.reloadIfLoaded()
+            }
+            throw error
         }
-        return true
     }
 
     /// Removes the cards and the result of a check with no mistake.

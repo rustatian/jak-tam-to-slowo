@@ -78,11 +78,15 @@ final class Races {
     /// Asks for notification permission on the first open of the Zawody tab when iOS has not asked yet.
     func requestNotificationsIfNeeded() async {
         guard !askedNotifications else { return }
+        let status = await notifications.authorizationStatus()
+        guard !Task.isCancelled else { return }
         askedNotifications = true
-        if await notifications.authorizationStatus() == .notDetermined {
+        if status == .notDetermined {
             _ = try? await notifications.requestAuthorization(options: [.alert, .sound])
+            guard !Task.isCancelled else { return }
             await reminder.refresh()
         }
+        guard !Task.isCancelled else { return }
         await onNotificationsAuthorized?()
     }
 

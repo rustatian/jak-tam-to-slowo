@@ -66,6 +66,7 @@ final class PushRegistration {
         signInGeneration &+= 1
         isSignedIn = true
         registeredToken = nil
+        inFlightToken = nil
         await registerIfAuthorized()
     }
 

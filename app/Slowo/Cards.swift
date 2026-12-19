@@ -66,11 +66,12 @@ final class Cards {
     /// Adds the next page to `cards`.
     func loadMore() async throws {
         guard let after = next, let groupId = last?.groupId else { return }
+        let gen = loadGeneration
         let query = self.query
         let kinds = self.kinds
         let output = try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: query.isEmpty ? nil : query, kind: kinds, limit: Self.pageSize, after: after)))
-        // Another call changed `next`, the search text, or the kind filter while this call ran, so this answer is old.
-        guard next == after, self.query == query, self.kinds == kinds else { return }
+        // Another call changed the generation, group, `next`, search text, or kind filter while this call ran.
+        guard loadGeneration == gen, last?.groupId == groupId, next == after, self.query == query, self.kinds == kinds else { return }
         switch output {
         case let .ok(ok):
             let page = try ok.body.json
@@ -94,6 +95,26 @@ final class Cards {
             return try Array(ok.body.json.cards.filter { $0.kind == kind }.prefix(5))
         case .forbidden:
             try await dropGroup()
+            return []
+        default:
+            throw CardError.unexpected
+        }
+    }
+
+    /// Existing cards of the same kind matching one search term.
+    func synonymMatches(for query: String, kind: Components.Schemas.CardKind) async throws -> [Components.Schemas.Card] {
+        guard let groupId = profile.me?.groupId else { return [] }
+        let query = trimmed(query)
+        guard !query.isEmpty else { return [] }
+        switch try await api.listCards(
+            .init(path: .init(groupId: groupId), query: .init(q: query, kind: [kind], limit: Self.pageSize))
+        ) {
+        case let .ok(ok):
+            return try ok.body.json.cards.filter { $0.kind == kind }
+        case .forbidden:
+            if profile.me?.groupId == groupId {
+                try await dropGroup()
+            }
             return []
         default:
             throw CardError.unexpected
@@ -144,12 +165,6 @@ final class Cards {
         return candidates
     }
 
-    /// Existing cards of the same kind matching a draft by Polish or Russian term (including alternatives) that can absorb it as a synonym.
-    func synonymProposals(for fields: CardFields) async throws -> [SynonymProposal] {
-        let candidates = try await synonymCandidates(pl: fields.pl, ru: fields.ru, kind: fields.kind)
-        return Array(candidates.compactMap { fields.synonymProposal(for: $0) }.prefix(5))
-    }
-
     @discardableResult
     func update(_ id: String, _ change: Components.Schemas.CardUpdate) async throws -> Components.Schemas.Card? {
         guard let groupId = profile.me?.groupId else { throw CardError.unexpected }
@@ -177,13 +192,13 @@ final class Cards {
     }
 
     /// The result is the new card. It is nil when the user is not a member of the group.
-    func create(_ card: Components.Schemas.CardCreate) async throws -> Components.Schemas.Card? {
+    func create(_ card: Components.Schemas.CardCreate, reload: Bool = true) async throws -> Components.Schemas.Card? {
         guard let groupId = profile.me?.groupId else { throw CardError.unexpected }
         switch try await api.createCard(.init(path: .init(groupId: groupId), body: .json(card))) {
         case let .created(created):
             // The card is stored. An error of this load makes the learner save again, and a second save makes a second card.
-            if cards != nil {
-                try? await load(query: query, kinds: kinds)
+            if reload {
+                await reloadIfLoaded()
             }
             return try created.body.json
         case .badRequest:
@@ -193,6 +208,13 @@ final class Cards {
             return nil
         default:
             throw CardError.unexpected
+        }
+    }
+
+    /// Reloads the current list once when the collection tab has already loaded cards.
+    func reloadIfLoaded() async {
+        if cards != nil {
+            try? await load(query: query, kinds: kinds)
         }
     }
 

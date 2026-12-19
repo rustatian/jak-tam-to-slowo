@@ -85,8 +85,9 @@ struct RaceStudyView: View {
                 await races.poll()
             }
         }
-        .onChange(of: races.card) {
+        .onChange(of: races.card?.card.id) {
             sendToken &+= 1
+            working = false
             text = ""
             cardReward = nil
         }

@@ -191,6 +191,8 @@ private struct MemberRow: View {
                 Text("Ty")
                     .font(.caption.bold())
                     .foregroundStyle(Theme.accent)
+                    .lineLimit(1)
+                    .fixedSize()
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(Theme.accent.opacity(0.14), in: Capsule())

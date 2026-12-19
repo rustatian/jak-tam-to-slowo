@@ -107,10 +107,74 @@ struct CardEditView: View {
     }
 }
 
+/// Deduplicates concurrent synonym lookup requests across sibling draft sections for shared homonym terms.
+@MainActor
+private final class SynonymCandidateCache {
+    private struct QueryKey: Hashable {
+        let kind: Components.Schemas.CardKind
+        let term: String
+    }
+
+    private var resolved: [QueryKey: [Components.Schemas.Card]] = [:]
+    private var inFlight: [QueryKey: Task<[Components.Schemas.Card], Error>] = [:]
+
+    func candidates(pl: String, ru: String, kind: Components.Schemas.CardKind, cards: Cards) async throws -> [Components.Schemas.Card] {
+        let queries = [trimmed(pl), trimmed(ru)].reduce(into: [String]()) { list, q in
+            guard !q.isEmpty, !list.contains(where: { searchKey($0) == searchKey(q) }) else { return }
+            list.append(q)
+        }
+        guard !queries.isEmpty else { return [] }
+        let results = try await withThrowingTaskGroup(of: (Int, [Components.Schemas.Card]).self) { group in
+            for (index, q) in queries.enumerated() {
+                group.addTask {
+                    (index, try await self.lookup(q, kind: kind, cards: cards))
+                }
+            }
+            var ordered = Array<[Components.Schemas.Card]?>(repeating: nil, count: queries.count)
+            for try await (index, batch) in group {
+                ordered[index] = batch
+            }
+            return ordered.compactMap { $0 }
+        }
+        var seen = Set<String>()
+        var merged: [Components.Schemas.Card] = []
+        for batch in results {
+            for card in batch where seen.insert(card.id).inserted {
+                merged.append(card)
+            }
+        }
+        return merged
+    }
+
+    private func lookup(_ query: String, kind: Components.Schemas.CardKind, cards: Cards) async throws -> [Components.Schemas.Card] {
+        let key = QueryKey(kind: kind, term: searchKey(query))
+        if let cached = resolved[key] {
+            return cached
+        }
+        if let task = inFlight[key] {
+            return try await task.value
+        }
+        let task = Task { @MainActor in
+            try await cards.synonymMatches(for: query, kind: kind)
+        }
+        inFlight[key] = task
+        do {
+            let found = try await task.value
+            inFlight[key] = nil
+            resolved[key] = found
+            return found
+        } catch {
+            inFlight[key] = nil
+            throw error
+        }
+    }
+}
+
 /// One drafted meaning section with stable structural identity, live synonym proposals, and editable fields.
 private struct DraftCardSection: View {
     @Binding var item: DraftItem
     let cards: Cards
+    let candidateCache: SynonymCandidateCache
     let updatedCards: [String: Components.Schemas.Card]
     let working: Bool
     let canRemove: Bool
@@ -229,7 +293,7 @@ private struct DraftCardSection: View {
                 guard !Task.isCancelled else { return }
             }
             checkedCandidates = true
-            let found = (try? await cards.synonymCandidates(pl: candidateKey.pl, ru: candidateKey.ru, kind: candidateKey.kind)) ?? []
+            let found = (try? await candidateCache.candidates(pl: candidateKey.pl, ru: candidateKey.ru, kind: candidateKey.kind, cards: cards)) ?? []
             guard !Task.isCancelled else { return }
             candidates = found
         }
@@ -242,8 +306,8 @@ struct CardCheckView: View {
     let cards: Cards
     let saved: ([Components.Schemas.Card]) -> Void
 
+    @State private var candidateCache = SynonymCandidateCache()
     @State private var updatedCards: [String: Components.Schemas.Card] = [:]
-    @State private var working = false
     @State private var error = ""
     @State private var failed = false
 
@@ -263,8 +327,9 @@ struct CardCheckView: View {
                 DraftCardSection(
                     item: $item,
                     cards: cards,
+                    candidateCache: candidateCache,
                     updatedCards: updatedCards,
-                    working: working,
+                    working: draft.saving,
                     canRemove: draft.cards.count > 1,
                     onMerge: { cardId, update in
                         Task { await merge(item.id, into: cardId, update) }
@@ -276,20 +341,20 @@ struct CardCheckView: View {
         .alert(error, isPresented: $failed) {}
         .navigationTitle(navigationTitleText)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(draft.saving)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(isSingle ? "Zapisz" : "Zapisz (\(draft.cards.count))") { Task { await save() } }
-                    .disabled(working || draft.cards.isEmpty || !draft.cards.allSatisfy(\.fields.isValid))
+                    .disabled(draft.saving || draft.cards.isEmpty || !draft.cards.allSatisfy(\.fields.isValid))
             }
         }
     }
 
     private func save() async {
-        working = true
-        defer { working = false }
         do {
-            let created = try await draft.saveAll()
-            saved(created)
+            if case let .saved(created) = try await draft.saveAll() {
+                saved(created)
+            }
         } catch {
             self.error = errorMessage(error)
             failed = true
@@ -297,15 +362,17 @@ struct CardCheckView: View {
     }
 
     private func merge(_ draftId: Int, into cardId: String, _ change: Components.Schemas.CardUpdate) async {
-        working = true
-        defer { working = false }
         do {
-            let merged = try await draft.merge(draftId, into: cardId, change: change)
-            if let merged {
+            switch try await draft.merge(draftId, into: cardId, change: change) {
+            case let .merged(merged):
                 updatedCards[merged.id] = merged
-            }
-            if draft.cards.isEmpty {
-                saved(merged.map { [$0] } ?? [])
+                if draft.cards.isEmpty {
+                    saved([merged])
+                }
+            case .lostMembership:
+                saved([])
+            case .superseded:
+                return
             }
         } catch {
             self.error = errorMessage(error)

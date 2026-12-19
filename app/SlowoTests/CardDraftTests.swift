@@ -80,6 +80,15 @@ let draftCases: [DraftCase] = [
         calls: ["getMe", "createDraft"], inputs: ["createDraft g1 лук"], error: .invalid
     ),
     DraftCase(
+        name: "a rate-limited draft",
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createDraft: [.tooManyRequests(.init(body: .json(.init(message: "too many AI requests"))))]
+        ),
+        action: { try await $0.request(text: "лук") },
+        calls: ["getMe", "createDraft"], inputs: ["createDraft g1 лук"], error: .tooManyRequests
+    ),
+    DraftCase(
         name: "an unavailable model",
         answers: .init(
             getMe: [.ok(.init(body: .json(grouped)))],
@@ -189,8 +198,8 @@ let draftBatchCases: [DraftBatchCase] = [
         name: "saveAll creates every card in order",
         drafts: [domDraft, lukDraft], createCard: [createdDom, createdLuk],
         action: {
-            let saved = try await $0.saveAll()
-            #expect(saved.count == 2)
+            let result = try await $0.saveAll()
+            #expect(result == .saved([dom, luk]))
         },
         created: [domDraftSent, lukDraft], left: []
     ),
@@ -206,8 +215,8 @@ let draftBatchCases: [DraftBatchCase] = [
         drafts: [domDraft, lukDraft], createCard: [createdLuk],
         action: { draft in
             draft.remove(0)
-            let saved = try await draft.saveAll()
-            #expect(saved.count == 1)
+            let result = try await draft.saveAll()
+            #expect(result == .saved([luk]))
         },
         created: [lukDraft], left: []
     ),
@@ -216,8 +225,8 @@ let draftBatchCases: [DraftBatchCase] = [
         drafts: [domDraft, lukDraft],
         updateCard: [.ok(.init(body: .json(dom)))],
         action: { draft in
-            let merged = try await draft.merge(0, into: dom.id, change: .init(alternativesPl: ["Chata"]))
-            #expect(merged == dom)
+            let result = try await draft.merge(0, into: dom.id, change: .init(alternativesPl: ["Chata"]))
+            #expect(result == .merged(dom))
         },
         left: [1]
     ),
@@ -225,8 +234,8 @@ let draftBatchCases: [DraftBatchCase] = [
         name: "lost membership clears remaining drafts",
         drafts: [domDraft, lukDraft], getMe: 2, createCard: [forbiddenCard],
         action: {
-            let saved = try await $0.saveAll()
-            #expect(saved.isEmpty)
+            let result = try await $0.saveAll()
+            #expect(result == .saved([]))
         },
         created: [domDraftSent], left: []
     ),
@@ -234,8 +243,8 @@ let draftBatchCases: [DraftBatchCase] = [
         name: "lost membership on second card returns created prefix and clears remaining drafts",
         drafts: [domDraft, lukDraft], getMe: 2, createCard: [createdDom, forbiddenCard],
         action: {
-            let saved = try await $0.saveAll()
-            #expect(saved == [dom])
+            let result = try await $0.saveAll()
+            #expect(result == .saved([dom]))
         },
         created: [domDraftSent, lukDraft], left: []
     ),
@@ -243,8 +252,8 @@ let draftBatchCases: [DraftBatchCase] = [
         name: "merge returning nil clears remaining drafts",
         drafts: [domDraft, lukDraft], getMe: 2, updateCard: [.forbidden(.init(body: .json(.init(message: "not a member of this group"))))],
         action: { draft in
-            let merged = try await draft.merge(0, into: dom.id, change: .init(alternativesPl: ["Chata"]))
-            #expect(merged == nil)
+            let result = try await draft.merge(0, into: dom.id, change: .init(alternativesPl: ["Chata"]))
+            #expect(result == .lostMembership)
         },
         left: []
     ),
@@ -283,9 +292,11 @@ func cardDraftBatch(_ c: DraftBatchCase) async throws {
 }
 
 @MainActor
-@Test func cardDraftStaleRequestDroppedAfterReset() async throws {
+@Test(.timeLimit(.minutes(1)))
+func cardDraftStaleRequestDroppedAfterReset() async throws {
     let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
     let (release, markRelease) = AsyncStream.makeStream(of: Void.self)
+    defer { markRelease.finish() }
     let api = FakeAPI(
         .init(
             getMe: [.ok(.init(body: .json(grouped)))],
@@ -308,14 +319,17 @@ func cardDraftBatch(_ c: DraftBatchCase) async throws {
     markRelease.finish()
     try await task.value
 
+    #expect(api.inputs == ["createDraft g1 лук"])
     #expect(draft.cards.isEmpty)
     #expect(draft.waiting == false)
 }
 
 @MainActor
-@Test func cardDraftStaleForbiddenDoesNotClearNewBatch() async throws {
+@Test(.timeLimit(.minutes(1)))
+func cardDraftStaleForbiddenDoesNotClearNewBatch() async throws {
     let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
     let (release, markRelease) = AsyncStream.makeStream(of: Void.self)
+    defer { markRelease.finish() }
     let api = FakeAPI(
         .init(
             getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(alone)))],
@@ -344,6 +358,7 @@ func cardDraftBatch(_ c: DraftBatchCase) async throws {
     markRelease.finish()
     try await staleTask.value
 
+    #expect(api.inputs == ["createDraft g1 dom", "createDraft g1 лук"])
     #expect(draft.cards == [DraftItem(id: 0, fields: CardFields(domDraft))])
 }
 
@@ -371,4 +386,84 @@ func cardDraftBatch(_ c: DraftBatchCase) async throws {
         "listCards g1 Dom kind=translation limit=50",
         "listCards g1 Дом kind=translation limit=50",
     ]))
+}
+
+@MainActor
+@Test func cardDraftSaveAllReloadsCollectionOnce() async throws {
+    let api = FakeAPI(.init(
+        getMe: [.ok(.init(body: .json(grouped)))],
+        createCard: [createdDom, createdLuk],
+        listCards: [
+            .ok(.init(body: .json(.init(cards: [cebula])))),
+            .ok(.init(body: .json(.init(cards: [cebula, dom, luk])))),
+        ],
+        createDraft: [okDraft([domDraft, lukDraft])]
+    ))
+    let profile = Profile(api: api)
+    try await profile.load()
+    let cards = Cards(api: api, profile: profile)
+    try await cards.load(query: "")
+    let draft = CardDraft(api: api, profile: profile, collection: cards)
+    try await draft.request(text: "лук")
+
+    let result = try await draft.saveAll()
+    #expect(result == .saved([dom, luk]))
+    #expect(api.calls.count { $0 == "listCards" } == 2)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func cardDraftSaveAllGuardsConcurrencyAndReset() async throws {
+    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
+    let (release, markRelease) = AsyncStream.makeStream(of: Void.self)
+    defer { markRelease.finish() }
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createCard: [createdDom, createdLuk],
+            createDraft: [okDraft([domDraft, lukDraft])]
+        ),
+        holdCreateCard: { call in
+            guard call == 1 else { return }
+            markEntered.yield()
+            markEntered.finish()
+            for await _ in release { break }
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let draft = CardDraft(api: api, profile: profile, collection: Cards(api: api, profile: profile))
+    try await draft.request(text: "лук")
+
+    let firstSave = Task { try await draft.saveAll() }
+    for await _ in entered { break }
+    #expect(draft.saving)
+    let duplicateSave = try await draft.saveAll()
+    #expect(duplicateSave == .superseded)
+    draft.reset()
+    markRelease.yield()
+    markRelease.finish()
+
+    let firstResult = try await firstSave.value
+    #expect(firstResult == .superseded)
+    #expect(draft.cards.isEmpty)
+    #expect(!draft.saving)
+}
+
+@MainActor
+@Test func cardDraftSaveAllClearsBatchOnGroupChange() async throws {
+    let api = FakeAPI(.init(
+        getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(inG2)))],
+        createDraft: [okDraft([domDraft, lukDraft])]
+    ))
+    let profile = Profile(api: api)
+    try await profile.load()
+    let draft = CardDraft(api: api, profile: profile, collection: Cards(api: api, profile: profile))
+    try await draft.request(text: "лук")
+
+    try await profile.load()
+    let result = try await draft.saveAll()
+    #expect(result == .superseded)
+    #expect(draft.cards.isEmpty)
+    #expect(api.created.isEmpty)
 }

@@ -7,8 +7,21 @@ enum DraftError: Error, Equatable {
     /// The model gave no valid cards that the server accepts.
     case invalid
     case unavailable
+    /// The server returned 429: too many AI requests.
+    case tooManyRequests
     /// The server refused the text of the request.
     case badText
+}
+
+enum DraftSaveResult: Equatable {
+    case saved([Components.Schemas.Card])
+    case superseded
+}
+
+enum DraftMergeResult: Equatable {
+    case merged(Components.Schemas.Card)
+    case lostMembership
+    case superseded
 }
 
 /// One drafted meaning waiting for review, editing, synonym merge, or batch save.
@@ -22,12 +35,14 @@ struct DraftItem: Identifiable, Hashable {
 @Observable
 final class CardDraft {
     private(set) var waiting = false
+    private(set) var saving = false
     /// The drafted cards that have not been saved, merged, or removed.
     var cards: [DraftItem] = []
 
     private let api: any APIProtocol
     private let profile: Profile
     private let collection: Cards
+    private var batchGroupId: String?
     private var requestGeneration = 0
 
     init(api: any APIProtocol, profile: Profile, collection: Cards) {
@@ -38,7 +53,7 @@ final class CardDraft {
 
     /// Requests AI drafts for all common meanings of `text` and stores them for review.
     func request(text: String, kind: Components.Schemas.DraftKind = .translation) async throws {
-        guard let groupId = profile.me?.groupId else { return }
+        guard !saving, let groupId = profile.me?.groupId else { return }
         requestGeneration &+= 1
         let gen = requestGeneration
         waiting = true
@@ -56,6 +71,7 @@ final class CardDraft {
         case let .ok(ok):
             let draft = try ok.body.json
             guard !draft.cards.isEmpty else { throw DraftError.invalid }
+            batchGroupId = groupId
             cards = draft.cards.enumerated().map { index, card in
                 DraftItem(id: index, fields: CardFields(card))
             }
@@ -66,8 +82,10 @@ final class CardDraft {
             try await profile.load()
             guard requestGeneration == gen else { return }
             if profile.me?.groupId != groupId {
-                cards = []
+                clearBatch()
             }
+        case .tooManyRequests:
+            throw DraftError.tooManyRequests
         case let .unprocessableContent(unprocessable):
             switch try unprocessable.body.json.error {
             case .refused:
@@ -82,46 +100,108 @@ final class CardDraft {
 
     /// Removes one drafted meaning from the batch.
     func remove(_ id: Int) {
+        guard !saving else { return }
         cards.removeAll { $0.id == id }
+        if cards.isEmpty {
+            batchGroupId = nil
+        }
     }
 
     /// Merges one drafted meaning as a synonym into an existing card and removes it from the batch.
-    /// Returns nil when the user is no longer a member of the group.
     @discardableResult
-    func merge(_ id: Int, into cardId: String, change: Components.Schemas.CardUpdate) async throws -> Components.Schemas.Card? {
-        let gen = requestGeneration
-        let updated = try await collection.update(cardId, change)
-        guard requestGeneration == gen else { return updated }
-        guard let updated else {
-            cards = []
-            return nil
+    func merge(_ id: Int, into cardId: String, change: Components.Schemas.CardUpdate) async throws -> DraftMergeResult {
+        guard !saving else { return .superseded }
+        guard let groupId = batchGroupId, profile.me?.groupId == groupId else {
+            clearBatch()
+            return .superseded
         }
-        remove(id)
-        return updated
+        let gen = requestGeneration
+        saving = true
+        defer {
+            if requestGeneration == gen {
+                saving = false
+            }
+        }
+        let updated = try await collection.update(cardId, change)
+        guard requestGeneration == gen else { return .superseded }
+        guard let updated else {
+            clearBatch()
+            return .lostMembership
+        }
+        cards.removeAll { $0.id == id }
+        if cards.isEmpty {
+            batchGroupId = nil
+        }
+        return .merged(updated)
     }
 
-    /// Saves all remaining drafted cards sequentially, removing each card immediately after creation.
+    /// Saves all remaining drafted cards sequentially, removing each card immediately after creation and reloading once.
     /// On error, unsaved cards stay in `cards`. On lost group membership, `cards` is cleared and created cards so far are returned.
     @discardableResult
-    func saveAll() async throws -> [Components.Schemas.Card] {
-        let gen = requestGeneration
-        var created: [Components.Schemas.Card] = []
-        while let first = cards.first {
-            let saved = try await collection.create(first.fields.create)
-            guard requestGeneration == gen else { return created }
-            guard let saved else {
-                cards = []
-                return created
-            }
-            created.append(saved)
-            remove(first.id)
+    func saveAll() async throws -> DraftSaveResult {
+        guard !saving else { return .superseded }
+        guard let groupId = batchGroupId, profile.me?.groupId == groupId else {
+            clearBatch()
+            return .superseded
         }
-        return created
+        let gen = requestGeneration
+        saving = true
+        defer {
+            if requestGeneration == gen {
+                saving = false
+            }
+        }
+        var created: [Components.Schemas.Card] = []
+        do {
+            while let first = cards.first {
+                guard profile.me?.groupId == groupId, requestGeneration == gen else {
+                    if !created.isEmpty {
+                        await collection.reloadIfLoaded()
+                    }
+                    if profile.me?.groupId != groupId, requestGeneration == gen {
+                        clearBatch()
+                    }
+                    return .superseded
+                }
+                let saved = try await collection.create(first.fields.create, reload: false)
+                guard requestGeneration == gen else {
+                    if !created.isEmpty || saved != nil {
+                        await collection.reloadIfLoaded()
+                    }
+                    return .superseded
+                }
+                guard let saved else {
+                    clearBatch()
+                    if !created.isEmpty {
+                        await collection.reloadIfLoaded()
+                    }
+                    return .saved(created)
+                }
+                created.append(saved)
+                cards.removeAll { $0.id == first.id }
+            }
+            if !created.isEmpty {
+                await collection.reloadIfLoaded()
+            }
+            batchGroupId = nil
+            return .saved(created)
+        } catch {
+            if !created.isEmpty {
+                await collection.reloadIfLoaded()
+            }
+            throw error
+        }
     }
 
     func reset() {
         requestGeneration &+= 1
-        cards = []
+        clearBatch()
         waiting = false
+        saving = false
+    }
+
+    private func clearBatch() {
+        cards = []
+        batchGroupId = nil
     }
 }

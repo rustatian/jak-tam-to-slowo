@@ -190,15 +190,32 @@ func raceTabPermissionPromptTriggersRemoteRegistration() async throws {
 @MainActor
 @Test(.timeLimit(.minutes(1)))
 func staleRegistrationAcrossSignOutAndSignInDoesNotMarkNewSessionRegistered() async {
-    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
-    let (release, markRelease) = AsyncStream.makeStream(of: Void.self)
+    let (entered1, markEntered1) = AsyncStream.makeStream(of: Void.self)
+    let (release1, markRelease1) = AsyncStream.makeStream(of: Void.self)
+    let (entered2, markEntered2) = AsyncStream.makeStream(of: Void.self)
+    let (release2, markRelease2) = AsyncStream.makeStream(of: Void.self)
+    defer {
+        markRelease1.finish()
+        markRelease2.finish()
+    }
     let api = FakeAPI(
-        .init(registerDevice: [.noContent(.init()), .noContent(.init())]),
+        .init(registerDevice: [
+            .noContent(.init()),
+            .internalServerError(.init(body: .json(.init(message: "boom")))),
+        ]),
         holdRegisterDevice: { call in
-            guard call == 1 else { return }
-            markEntered.yield()
-            markEntered.finish()
-            for await _ in release { break }
+            switch call {
+            case 1:
+                markEntered1.yield()
+                markEntered1.finish()
+                for await _ in release1 { break }
+            case 2:
+                markEntered2.yield()
+                markEntered2.finish()
+                for await _ in release2 { break }
+            default:
+                return
+            }
         }
     )
     let notifications = FakeNotifications(status: .authorized)
@@ -207,15 +224,23 @@ func staleRegistrationAcrossSignOutAndSignInDoesNotMarkNewSessionRegistered() as
 
     await push.didSignIn()
     let staleUpload = Task { await push.didRegister(deviceToken: sampleTokenData) }
-    for await _ in entered { break }
+    for await _ in entered1 { break }
 
     push.didSignOut()
     let newSignIn = Task { await push.didSignIn() }
-    markRelease.yield()
-    markRelease.finish()
+    for await _ in entered2 { break }
+
+    // Call 1 returns 204 while call 2 is still in flight; signInGeneration must prevent call 1 from marking the token registered.
+    markRelease1.yield()
+    markRelease1.finish()
     await staleUpload.value
+    #expect(push.registeredToken == nil)
+
+    // Call 2 fails with 500, so registeredToken must remain nil for the new session.
+    markRelease2.yield()
+    markRelease2.finish()
     await newSignIn.value
 
     #expect(api.calls == ["registerDevice", "registerDevice"])
-    #expect(push.registeredToken == sampleTokenHex)
+    #expect(push.registeredToken == nil)
 }

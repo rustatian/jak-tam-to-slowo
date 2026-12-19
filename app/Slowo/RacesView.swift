@@ -51,10 +51,11 @@ struct RacesView: View {
                 direction = preferred
                 directionInitialized = true
             }
-            if profile.me?.groupId != nil {
-                Task { await races.requestNotificationsIfNeeded() }
-            }
             await load()
+        }
+        .task(id: profile.me?.groupId) {
+            guard profile.me?.groupId != nil else { return }
+            await races.requestNotificationsIfNeeded()
         }
         .task(id: PollKey(groupId: profile.me?.groupId, active: visible && scenePhase == .active)) {
             guard visible, scenePhase == .active, profile.me?.groupId != nil else { return }

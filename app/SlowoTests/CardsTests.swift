@@ -873,9 +873,11 @@ func synonymProposals(_ c: SynonymProposalsCase) async throws {
     try await profile.load()
     let cards = Cards(api: api, profile: profile)
 
-    let got = try await cards.synonymProposals(for: c.fields)
+    let got = try await cards.synonymCandidates(pl: c.fields.pl, ru: c.fields.ru, kind: c.fields.kind)
+        .compactMap { c.fields.synonymProposal(for: $0) }
+        .prefix(5)
 
-    #expect(got == c.result)
+    #expect(Array(got) == c.result)
     #expect(api.calls.sorted() == c.calls.sorted())
     #expect(Set(api.inputs) == Set(c.inputs))
 }
@@ -899,9 +901,11 @@ func synonymProposalsRunsPolishAndRussianQueriesConcurrently() async throws {
     let cards = Cards(api: api, profile: profile)
     let fields = CardFields(.init(pl: "Chata", ru: "Дом", examplePl: "p", exampleRu: "r", meaningRu: "m"))
 
-    let got = try await cards.synonymProposals(for: fields)
+    let got = try await cards.synonymCandidates(pl: fields.pl, ru: fields.ru, kind: fields.kind)
+        .compactMap { fields.synonymProposal(for: $0) }
+        .prefix(5)
 
-    #expect(got == [
+    #expect(Array(got) == [
         SynonymProposal(card: dom, outcome: .add(pl: ["Chata"], ru: [], update: .init(alternativesPl: ["Domek", "Chata"]))),
     ])
     #expect(Set(api.inputs) == [
@@ -1053,4 +1057,42 @@ func aSearchOfSimilarCardsKeepsTheAnswerOfARunningLoad() async throws {
     #expect(api.inputs == ["listCards g1 ceb limit=50", "listCards g1 dom kind=translation limit=5"])
     #expect(cards.cards == [cebula])
     #expect(cards.query == "ceb")
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func loadMoreDropsStalePageWithSameCursorAfterReload() async throws {
+    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
+    let (release, markRelease) = AsyncStream.makeStream(of: Void.self)
+    defer { markRelease.finish() }
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            listCards: [
+                .ok(.init(body: .json(.init(cards: [cebula], next: "k1")))),
+                .ok(.init(body: .json(.init(cards: [zaba])))),
+                .ok(.init(body: .json(.init(cards: [dom], next: "k1")))),
+            ]
+        ),
+        holdListCards: { call in
+            guard call == 2 else { return }
+            markEntered.yield()
+            markEntered.finish()
+            for await _ in release { break }
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let cards = Cards(api: api, profile: profile)
+
+    try await cards.load(query: "")
+    let staleMore = Task { try await cards.loadMore() }
+    for await _ in entered { break }
+    try await cards.load(query: "")
+    markRelease.yield()
+    markRelease.finish()
+    try await staleMore.value
+
+    #expect(cards.cards == [dom])
+    #expect(cards.next == "k1")
 }

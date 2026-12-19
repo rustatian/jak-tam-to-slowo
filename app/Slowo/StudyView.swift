@@ -56,8 +56,9 @@ struct StudyView: View {
             }
         }
         // Resetting `text` to "" on card change preserves a 404/409 error until the learner types again.
-        .onChange(of: study.card) {
+        .onChange(of: study.card?.card.id) {
             sendToken &+= 1
+            working = false
             text = ""
             reviewDirection = nil
             cardReward = nil

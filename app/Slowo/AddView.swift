@@ -72,7 +72,11 @@ struct AddView: View {
 
     /// The condition of the button and of the Return key. The field shows also without the AI consent.
     private var canRequest: Bool {
-        profile.me?.aiConsentAt != nil && (isIdiom ? fits(text, 200) : fitsWord(text, 200)) && !waiting
+        profile.me?.aiConsentAt != nil
+            && (isIdiom ? fits(text, 200) : fitsWord(text, 200))
+            && !waiting
+            && !draft.saving
+            && draft.cards.isEmpty
     }
 
     /// The grammar text as `GrammarCheck` sends it: line breaks become spaces.
@@ -154,6 +158,14 @@ struct AddView: View {
             error = nil
             savedCards = []
         }
+        .onChange(of: profile.me?.groupId) {
+            draftToken &+= 1
+            checkToken &+= 1
+            draft.reset()
+            check.reset()
+            error = nil
+            savedCards = []
+        }
         .sensoryFeedback(.success, trigger: savedCards.count) { _, new in new > 0 }
         .sensoryFeedback(.success, trigger: grammarSaved) { _, new in new }
     }
@@ -185,7 +197,7 @@ struct AddView: View {
                         )
                     }
                 }
-                .disabled(waiting || check.waiting)
+                .disabled(waiting || draft.saving || check.waiting)
                 .padding(.vertical, 2)
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
@@ -238,7 +250,7 @@ struct AddView: View {
             TextField(isIdiom ? "Idiom lub wyrażenie" : "Słowo", text: $text)
                 // The keyboard applies a pending correction when a card form opens, and that changes the text and its similar cards.
                 .autocorrectionDisabled()
-                .disabled(waiting)
+                .disabled(waiting || draft.saving)
                 .onSubmit { if canRequest { request() } }
         } header: {
             Text(isIdiom ? "Idiom" : "Słowo")
@@ -276,6 +288,7 @@ struct AddView: View {
                         Label("Sprawdź znaczenia (\(draft.cards.count))", systemImage: "rectangle.stack.badge.checkmark")
                     }
                     .buttonStyle(SecondaryButtonStyle(tint: isIdiom ? Theme.idiom : Theme.accent))
+                    .disabled(draft.saving)
                     .padding(.vertical, 4)
                 }
                 if savedCards.count == 1, let saved = savedCards.first {
@@ -360,7 +373,7 @@ struct AddView: View {
                         Text(verbatim: "\(card.pl) / \(card.ru)")
                     }
                     // The draft cannot end under an open card form.
-                    .disabled(waiting)
+                    .disabled(waiting || draft.saving)
                 }
             }
         case .cards:

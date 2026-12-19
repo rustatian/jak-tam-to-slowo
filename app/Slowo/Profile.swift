@@ -31,6 +31,7 @@ final class Profile {
     private let api: any APIProtocol
     private let defaults: UserDefaults?
     private var loadGeneration = 0
+    private var invalidated = false
 
     init(api: any APIProtocol, defaults: UserDefaults? = nil) {
         self.api = api
@@ -42,22 +43,26 @@ final class Profile {
     }
 
     func load() async throws {
+        guard !invalidated else { return }
         loadGeneration &+= 1
         let gen = loadGeneration
         guard case let .ok(ok) = try await api.getMe(.init()) else {
             throw ProfileError.unexpected
         }
         let loaded = try ok.body.json
-        guard loadGeneration == gen else { return }
+        guard !invalidated, loadGeneration == gen else { return }
         me = loaded
         cache(loaded)
     }
 
     func update(_ change: Components.Schemas.MeUpdate) async throws {
+        guard !invalidated else { return }
+        loadGeneration &+= 1
+        let gen = loadGeneration
         switch try await api.updateMe(.init(body: .json(change))) {
         case let .ok(ok):
-            loadGeneration &+= 1
             let updated = try ok.body.json
+            guard !invalidated, loadGeneration == gen else { return }
             me = updated
             cache(updated)
         case let .badRequest(bad):
@@ -86,13 +91,21 @@ final class Profile {
         guard case .noContent = try await api.deleteMe(.init()) else {
             throw ProfileError.deleteFailed
         }
+        invalidate()
+    }
+
+    /// Invalidates any in-flight profile requests and clears the cached profile for sign-out or deletion.
+    func invalidate() {
+        invalidated = true
+        loadGeneration &+= 1
+        me = nil
         if let defaults {
             Self.clearCache(defaults: defaults)
         }
     }
 
     private func cache(_ value: Components.Schemas.Me) {
-        guard let defaults, let data = try? JSONEncoder().encode(value) else { return }
+        guard !invalidated, let defaults, let data = try? JSONEncoder().encode(value) else { return }
         defaults.set(data, forKey: Self.cacheKey)
     }
 }

@@ -106,6 +106,9 @@ struct SlowoApp: App {
             auth: AuthClient(baseURL: stage.apiURL, send: { try await standardSession.data(for: $0) }),
             store: TokenStore()
         )
+        if !session.isSignedIn {
+            Profile.clearCache()
+        }
         let api = Client(
             serverURL: stage.apiURL,
             configuration: .backend,
@@ -163,7 +166,10 @@ struct SignedInView: View {
     @State private var progress = LearningProgress()
     @State private var failed = false
     @State private var offeringConsent = false
+    @State private var profileSynced = false
+    @State private var pushStarted = false
     @State private var tab = AppTab.study
+    @Environment(\.scenePhase) private var scenePhase
 
     private enum AppTab {
         case study, words, add, contests, group
@@ -275,21 +281,38 @@ struct SignedInView: View {
             }
         }
         .task { await load() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, session.isSignedIn, !profileSynced {
+                Task { await load() }
+            }
+        }
+        .onChange(of: session.isSignedIn) { _, signedIn in
+            if !signedIn {
+                profile.invalidate()
+            }
+        }
+        .onDisappear {
+            if !session.isSignedIn {
+                profile.invalidate()
+            }
+        }
     }
 
     private func load() async {
         do {
             try await profile.load()
+            profileSynced = true
             progress.bind(userId: profile.me?.id)
             offeringConsent = session.signedInThisRun && profile.me?.aiConsentAt == nil
-            if session.isSignedIn {
-                Task { await push.didSignIn() }
-            }
         } catch {
             // After a 401 AuthMiddleware has signed out, and the sign-in screen replaces this view.
             if profile.me == nil {
                 failed = true
             }
+        }
+        if session.isSignedIn, profile.me != nil, !pushStarted {
+            pushStarted = true
+            Task { await push.didSignIn() }
         }
     }
 }

@@ -13,6 +13,7 @@ enum AuthError: Error, Equatable {
     case invalidPassword
     case badRequest
     case tooManyRequests
+    case serviceUnavailable
     case badResponse
 }
 
@@ -48,6 +49,8 @@ struct AuthClient: Sendable {
             throw AuthError.unauthorized
         case 429:
             throw AuthError.tooManyRequests
+        case 503:
+            throw AuthError.serviceUnavailable
         default:
             throw AuthError.badResponse
         }
@@ -67,6 +70,8 @@ struct AuthClient: Sendable {
             throw AuthError.unauthorized
         case 429:
             throw AuthError.tooManyRequests
+        case 503:
+            throw AuthError.serviceUnavailable
         default:
             throw AuthError.badResponse
         }
@@ -104,6 +109,8 @@ struct AuthClient: Sendable {
             throw AuthError.wrongCurrentPassword
         case 429:
             throw AuthError.tooManyRequests
+        case 503:
+            throw AuthError.serviceUnavailable
         default:
             throw AuthError.badResponse
         }

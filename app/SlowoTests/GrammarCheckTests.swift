@@ -110,6 +110,17 @@ let checkCases: [CheckCase] = [
         error: .invalid
     ),
     CheckCase(
+        name: "a rate-limited check",
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createGrammarCheck: [.tooManyRequests(.init(body: .json(.init(message: "too many AI requests"))))]
+        ),
+        action: { try await $0.request(text: "dwa piesy") },
+        calls: ["getMe", "createGrammarCheck"],
+        inputs: ["createGrammarCheck g1 dwa piesy"],
+        error: .tooManyRequests
+    ),
+    CheckCase(
         name: "an unavailable model",
         answers: .init(
             getMe: [.ok(.init(body: .json(grouped)))],

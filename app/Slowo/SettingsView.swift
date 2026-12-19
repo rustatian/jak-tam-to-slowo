@@ -120,7 +120,7 @@ struct SettingsView: View {
             pendingDirection = value
             directionToken &+= 1
             let token = directionToken
-            save(then: {
+            save(isCurrent: { directionToken == token }, then: {
                 if directionToken == token {
                     pendingDirection = nil
                 }
@@ -135,7 +135,7 @@ struct SettingsView: View {
             pendingReminder = value
             reminderToken &+= 1
             let token = reminderToken
-            save(then: {
+            save(isCurrent: { reminderToken == token }, then: {
                 if reminderToken == token {
                     pendingReminder = nil
                 }
@@ -165,13 +165,21 @@ struct SettingsView: View {
         }
     }
 
-    private func save(then done: @escaping () -> Void = {}, _ action: @escaping () async throws -> Void) {
+    private func save(
+        isCurrent: @escaping () -> Bool = { true },
+        then done: @escaping () -> Void = {},
+        _ action: @escaping () async throws -> Void
+    ) {
         Task {
             do {
                 try await action()
-                error = nil
+                if isCurrent() {
+                    error = nil
+                }
             } catch {
-                self.error = errorMessage(error)
+                if isCurrent() {
+                    self.error = errorMessage(error)
+                }
             }
             done()
         }

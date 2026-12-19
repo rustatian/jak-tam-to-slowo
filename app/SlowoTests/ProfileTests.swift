@@ -41,6 +41,7 @@ final class FakeAPI: APIProtocol {
 
     private let state: Mutex<(answers: Answers, calls: [String], updates: [Components.Schemas.MeUpdate], inputs: [String], reviews: [Components.Schemas.ReviewCreate], created: [Components.Schemas.CardCreate])>
     private let holdGetMe: (@Sendable (_ call: Int) async -> Void)?
+    private let holdUpdateMe: (@Sendable (_ call: Int) async -> Void)?
     private let holdRegisterDevice: (@Sendable (_ call: Int) async -> Void)?
     private let holdGetGroup: (@Sendable (_ call: Int) async -> Void)?
     private let holdListGroupMembers: (@Sendable (_ call: Int) async -> Void)?
@@ -53,10 +54,12 @@ final class FakeAPI: APIProtocol {
     private let holdGetCurrentRace: (@Sendable (_ call: Int) async -> Void)?
     private let holdListRaces: (@Sendable (_ call: Int) async -> Void)?
     private let holdGetRaceStudyQueue: (@Sendable (_ call: Int) async -> Void)?
+    private let holdCreateCard: (@Sendable (_ call: Int) async -> Void)?
 
     init(
         _ answers: Answers,
         holdGetMe: (@Sendable (_ call: Int) async -> Void)? = nil,
+        holdUpdateMe: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdRegisterDevice: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdGetGroup: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdListGroupMembers: (@Sendable (_ call: Int) async -> Void)? = nil,
@@ -67,10 +70,12 @@ final class FakeAPI: APIProtocol {
         holdCreateGrammarCheck: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdGetCurrentRace: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdListRaces: (@Sendable (_ call: Int) async -> Void)? = nil,
-        holdGetRaceStudyQueue: (@Sendable (_ call: Int) async -> Void)? = nil
+        holdGetRaceStudyQueue: (@Sendable (_ call: Int) async -> Void)? = nil,
+        holdCreateCard: (@Sendable (_ call: Int) async -> Void)? = nil
     ) {
         state = Mutex((answers, [], [], [], [], []))
         self.holdGetMe = holdGetMe
+        self.holdUpdateMe = holdUpdateMe
         self.holdRegisterDevice = holdRegisterDevice
         self.holdGetGroup = holdGetGroup
         self.holdListGroupMembers = holdListGroupMembers
@@ -82,6 +87,7 @@ final class FakeAPI: APIProtocol {
         self.holdGetCurrentRace = holdGetCurrentRace
         self.holdListRaces = holdListRaces
         self.holdGetRaceStudyQueue = holdGetRaceStudyQueue
+        self.holdCreateCard = holdCreateCard
     }
 
     var calls: [String] { state.withLock { $0.calls } }
@@ -105,13 +111,15 @@ final class FakeAPI: APIProtocol {
     }
 
     func updateMe(_ input: Operations.UpdateMe.Input) async throws -> Operations.UpdateMe.Output {
-        try state.withLock { s in
+        let (call, answer) = try state.withLock { s in
             s.calls.append("updateMe")
             if case let .json(change) = input.body {
                 s.updates.append(change)
             }
-            return try Self.next(&s.answers.updateMe)
+            return (s.calls.count { $0 == "updateMe" }, try Self.next(&s.answers.updateMe))
         }
+        await holdUpdateMe?(call)
+        return answer
     }
 
     func deleteMe(_ input: Operations.DeleteMe.Input) async throws -> Operations.DeleteMe.Output {
@@ -206,14 +214,16 @@ final class FakeAPI: APIProtocol {
     }
 
     func createCard(_ input: Operations.CreateCard.Input) async throws -> Operations.CreateCard.Output {
-        try state.withLock { s in
+        let (call, answer) = try state.withLock { s in
             s.calls.append("createCard")
             if case let .json(card) = input.body {
                 s.inputs.append("createCard \(input.path.groupId) \(card.pl)")
                 s.created.append(card)
             }
-            return try Self.next(&s.answers.createCard)
+            return (s.calls.count { $0 == "createCard" }, try Self.next(&s.answers.createCard))
         }
+        await holdCreateCard?(call)
+        return answer
     }
 
     func listCards(_ input: Operations.ListCards.Input) async throws -> Operations.ListCards.Output {
@@ -439,7 +449,7 @@ struct ProfileCase: Sendable, CustomTestStringConvertible {
     let action: @Sendable @MainActor (Profile) async throws -> Void
     let calls: [String]
     let error: ProfileError?
-    let me: Components.Schemas.Me
+    let me: Components.Schemas.Me?
 
     var testDescription: String { name }
 }
@@ -485,7 +495,7 @@ let profileCases: [ProfileCase] = [
         name: "deleting the account calls DELETE /v1/me",
         answers: .init(getMe: [.ok(.init(body: .json(oldMe)))], deleteMe: [.noContent(.init())]),
         action: { try await $0.deleteAccount() },
-        calls: ["getMe", "deleteMe"], error: nil, me: oldMe
+        calls: ["getMe", "deleteMe"], error: nil, me: nil
     ),
     ProfileCase(
         name: "a failed account delete throws deleteFailed",
@@ -558,18 +568,22 @@ struct ErrorMessageCase: Sendable, CustomTestStringConvertible {
     ErrorMessageCase(name: "invalid password error", error: AuthError.invalidPassword, message: "Hasło musi mieć od 8 do 128 znaków."),
     ErrorMessageCase(name: "bad auth request error", error: AuthError.badRequest, message: "Sprawdź wpisane dane."),
     ErrorMessageCase(name: "rate limited auth error", error: AuthError.tooManyRequests, message: "Zbyt wiele prób. Spróbuj ponownie później."),
+    ErrorMessageCase(name: "service unavailable auth error", error: AuthError.serviceUnavailable, message: "Serwer jest teraz przeciążony. Spróbuj ponownie za chwilę."),
     ErrorMessageCase(name: "unexpected auth response error", error: AuthError.badResponse, message: "Coś poszło nie tak. Spróbuj ponownie."),
     ErrorMessageCase(name: "a refused card", error: CardError.rejected, message: "Sprawdź pola tekstowe."),
     ErrorMessageCase(name: "an archived card", error: CardError.gone, message: "Ta fiszka jest już w archiwum."),
     ErrorMessageCase(name: "a draft that the model refused", error: DraftError.refused, message: "Model AI odmówił odpowiedzi. Zmień zapytanie."),
     ErrorMessageCase(name: "an invalid draft", error: DraftError.invalid, message: "Model AI zwrócił nieprawidłową fiszkę. Spróbuj ponownie."),
     ErrorMessageCase(name: "an unavailable model", error: DraftError.unavailable, message: "Model AI jest teraz niedostępny. Spróbuj ponownie."),
+    ErrorMessageCase(name: "a rate limited draft", error: DraftError.tooManyRequests, message: "Zbyt wiele prób. Spróbuj ponownie później."),
     ErrorMessageCase(name: "a draft text that the server refuses", error: DraftError.badText, message: "Sprawdź wpisany tekst."),
     ErrorMessageCase(name: "a grammar check that the model refused", error: GrammarCheckError.refused, message: "Model AI odmówił odpowiedzi. Zmień tekst."),
     ErrorMessageCase(name: "an invalid grammar check", error: GrammarCheckError.invalid, message: "Model AI zwrócił nieprawidłowe fiszki. Spróbuj ponownie."),
     ErrorMessageCase(name: "an unavailable model for a grammar check", error: GrammarCheckError.unavailable, message: "Model AI jest teraz niedostępny. Spróbuj ponownie albo wpisz krótszy tekst."),
+    ErrorMessageCase(name: "a rate limited grammar check", error: GrammarCheckError.tooManyRequests, message: "Zbyt wiele prób. Spróbuj ponownie później."),
     ErrorMessageCase(name: "a grammar check text that the server refuses", error: GrammarCheckError.badText, message: "Sprawdź wpisany tekst."),
     ErrorMessageCase(name: "a card that changed on another device", error: StudyError.changed, message: "Fiszka lub wynik się zmieniły."),
+    ErrorMessageCase(name: "a rate limited study review", error: StudyError.tooManyRequests, message: "Zbyt wiele prób. Spróbuj ponownie później."),
     ErrorMessageCase(name: "an unavailable model for a grade", error: StudyError.aiUnavailable, message: "Model AI jest teraz niedostępny. Spróbuj ponownie."),
     ErrorMessageCase(name: "a refused notification permission", error: ReminderError.denied, message: "Włącz powiadomienia aplikacji „Jak tam?” w Ustawieniach na iPhonie."),
     ErrorMessageCase(
@@ -625,8 +639,74 @@ func profileCacheAndStaleLoadGuard() async throws {
     try await staleLoad.value
     #expect(profile.me == updated)
 
-    // deleteAccount clears the cache.
+    // deleteAccount invalidates the profile and clears the cache.
     try await profile.deleteAccount()
+    #expect(profile.me == nil)
     let afterDelete = Profile(api: api, defaults: defaults)
     #expect(afterDelete.me == nil)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func profileInvalidateBlocksStaleLoad() async throws {
+    let suite = "test.profile.invalidate.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
+    let (release, markRelease) = AsyncStream.makeStream(of: Void.self)
+    defer { markRelease.finish() }
+    let api = FakeAPI(
+        .init(getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(grouped)))]),
+        holdGetMe: { call in
+            guard call == 2 else { return }
+            markEntered.yield()
+            markEntered.finish()
+            for await _ in release { break }
+        }
+    )
+
+    let profile = Profile(api: api, defaults: defaults)
+    try await profile.load()
+    let staleLoad = Task { try await profile.load() }
+    for await _ in entered { break }
+    profile.invalidate()
+    markRelease.yield()
+    markRelease.finish()
+    try await staleLoad.value
+
+    #expect(profile.me == nil)
+    #expect(defaults.data(forKey: Profile.cacheKey) == nil)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func profileStaleUpdateDoesNotOverwriteNewerLoad() async throws {
+    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
+    let (release, markRelease) = AsyncStream.makeStream(of: Void.self)
+    defer { markRelease.finish() }
+    var staleUpdated = grouped
+    staleUpdated.displayName = "Stale"
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(consentMe)))],
+            updateMe: [.ok(.init(body: .json(staleUpdated)))]
+        ),
+        holdUpdateMe: { _ in
+            markEntered.yield()
+            markEntered.finish()
+            for await _ in release { break }
+        }
+    )
+
+    let profile = Profile(api: api)
+    try await profile.load()
+    let staleUpdate = Task { try await profile.update(.init(displayName: "Stale")) }
+    for await _ in entered { break }
+    try await profile.load()
+    markRelease.yield()
+    markRelease.finish()
+    try await staleUpdate.value
+
+    #expect(profile.me == consentMe)
 }

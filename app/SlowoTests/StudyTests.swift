@@ -342,6 +342,20 @@ let studyCases: [StudyCase] = [
         error: .changed, queue: [cebula0], due: 1, nextDueAt: later, card: cebula0, review: nil
     ),
     StudyCase(
+        name: "a rate-limited AI review keeps the card",
+        answers: .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            getStudyQueue: [q([dom3, luk0])],
+            createReview: [.tooManyRequests(.init(body: .json(.init(message: "too many AI requests"))))]
+        ),
+        action: { study, _ in
+            try await study.load()
+            try await study.answer("dom")
+        },
+        calls: ["getStudyQueue", "createReview"], inputs: ["getStudyQueue g1", "createReview g1 c2 3 ru-pl dom"],
+        error: .tooManyRequests, queue: [dom3, luk0], due: 2, nextDueAt: nil, card: dom3, review: nil
+    ),
+    StudyCase(
         name: "an unavailable AI model keeps the card",
         answers: .init(
             getMe: [.ok(.init(body: .json(grouped)))],

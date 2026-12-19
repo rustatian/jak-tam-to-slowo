@@ -388,7 +388,7 @@ struct ProgressSummaryCard: View {
 struct BadgesShelfView: View {
     let progress: LearningProgress
     var compact: Bool = false
-    @ScaledMetric(relativeTo: .caption) private var tileMinWidth: CGFloat = 112
+    @ScaledMetric(relativeTo: .caption) private var tileWidth: CGFloat = 112
 
     var body: some View {
         let content = VStack(alignment: .leading, spacing: 10) {
@@ -445,7 +445,7 @@ struct BadgesShelfView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 10)
-        .frame(minWidth: tileMinWidth)
+        .frame(width: tileWidth)
         .background(badge.unlocked ? Theme.ground.opacity(0.55) : Theme.ground.opacity(0.28), in: shape)
         .overlay {
             shape.strokeBorder(badge.unlocked ? Theme.line : Theme.line.opacity(0.55), lineWidth: 1)
