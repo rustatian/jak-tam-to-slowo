@@ -38,12 +38,21 @@ const (
 // argonSem caps concurrent Argon2id calls to limit peak memory use on small Cloud Run instances (64 MiB each).
 var argonSem = make(chan struct{}, 2)
 
-func acquireArgon(ctx context.Context) (func(), error) {
+type argonSlot struct{}
+
+func (argonSlot) release() {
+	<-argonSem
+}
+
+func acquireArgon(ctx context.Context) (argonSlot, error) {
+	if err := ctx.Err(); err != nil {
+		return argonSlot{}, err
+	}
 	select {
 	case argonSem <- struct{}{}:
-		return func() { <-argonSem }, nil
+		return argonSlot{}, nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return argonSlot{}, ctx.Err()
 	}
 }
 
@@ -73,11 +82,11 @@ func HashPasswordContext(ctx context.Context, password string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("read salt: %w", err)
 	}
-	release, err := acquireArgon(ctx)
+	slot, err := acquireArgon(ctx)
 	if err != nil {
 		return "", err
 	}
-	defer release()
+	defer slot.release()
 	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
 	return fmt.Sprintf(
 		"$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
@@ -101,21 +110,17 @@ func VerifyPasswordContext(ctx context.Context, password, encoded string) (bool,
 	if err != nil {
 		return false, err
 	}
-	release, err := acquireArgon(ctx)
+	slot, err := acquireArgon(ctx)
 	if err != nil {
 		return false, err
 	}
-	defer release()
+	defer slot.release()
 	got := argon2.IDKey([]byte(password), p.salt, p.time, p.memory, p.threads, uint32(len(p.key)))
 	return subtle.ConstantTimeCompare(got, p.key) == 1, nil
 }
 
-// DummyVerify runs an Argon2id computation matching the production cost to limit user enumeration by timing.
-func DummyVerify(password string) {
-	_ = DummyVerifyContext(context.Background(), password)
-}
-
-// DummyVerifyContext runs DummyVerify while respecting ctx cancellation while waiting for an Argon2id slot.
+// DummyVerifyContext runs an Argon2id computation matching the production cost to limit user enumeration by timing,
+// while respecting ctx cancellation while waiting for an Argon2id slot.
 func DummyVerifyContext(ctx context.Context, password string) error {
 	_, err := VerifyPasswordContext(ctx, password, dummyPHCHash)
 	return err

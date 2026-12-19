@@ -852,7 +852,7 @@ components:
           schema:
             $ref: "#/components/schemas/AIFailure"
     ServiceUnavailable:
-      description: The AI service did not produce an answer.
+      description: The service is temporarily unavailable or busy.
       content:
         application/json:
           schema:

@@ -115,21 +115,26 @@ func TestCreateDraftOutcomesAndRetries(t *testing.T) {
 	}
 
 	tests := []struct {
-		name       string
-		body       string
-		answer     AIResponse
-		callErr    error
-		replies    []aiReply
-		wantCalls  int
-		wantStatus int
-		wantBody   string
-		wantCards  int
+		name         string
+		body         string
+		answer       AIResponse
+		callErr      error
+		replies      []aiReply
+		wantCalls    int
+		wantStatus   int
+		wantBody     string
+		wantPl       []string
+		wantMeanings []string
 	}{
 		{name: "single card succeeds", answer: draftReply(draftCard), wantCalls: 1, wantStatus: 200, wantBody: cardResult},
 		{name: "multiple meanings return all cards in order", body: `{"text":"лук"}`, answer: draftReply(draftCard, secondDraftCard),
-			wantCalls: 1, wantStatus: 200, wantCards: 2},
+			wantCalls: 1, wantStatus: 200,
+			wantPl:       []string{"Słowo", "Łuk"},
+			wantMeanings: []string{"Единица речи", "оружие для стрельбы"}},
 		{name: "6 cards pass", body: `{"text":"zamek"}`, answer: draftReply(sixCards...),
-			wantCalls: 1, wantStatus: 200, wantCards: 6},
+			wantCalls: 1, wantStatus: 200,
+			wantPl:       []string{"Słowo", "Słowo", "Słowo", "Słowo", "Słowo", "Słowo"},
+			wantMeanings: []string{"значение 1", "значение 2", "значение 3", "значение 4", "значение 5", "значение 6"}},
 		{name: "card without Polish alternatives passes", answer: draftReply(cardWith(`["Wyraz"]`, `[]`)), wantCalls: 1, wantStatus: 200,
 			wantBody: `{"cards":[{"examplePl":"Nie znam tego słowa.","exampleRu":"Я не знаю этого слова.","meaningRu":"Единица речи","pl":"Słowo","ru":"Слово"}]}`},
 		{name: "retries once after invalid draft and succeeds", replies: []aiReply{{resp: draftReply(cardWith(`"pl":"Słowo"`, `"pl":" "`))}, {resp: draftReply(draftCard)}},
@@ -199,8 +204,14 @@ func TestCreateDraftOutcomesAndRetries(t *testing.T) {
 			if err := json.Unmarshal([]byte(resp.Body), &got); err != nil {
 				t.Fatalf("body %s: %v", resp.Body, err)
 			}
-			if len(got.Cards) != tt.wantCards {
-				t.Errorf("cards = %d, want %d (%s)", len(got.Cards), tt.wantCards, resp.Body)
+			gotPl := make([]string, len(got.Cards))
+			gotMeanings := make([]string, len(got.Cards))
+			for i, card := range got.Cards {
+				gotPl[i] = card.Pl
+				gotMeanings[i] = card.MeaningRu
+			}
+			if !slices.Equal(gotPl, tt.wantPl) || !slices.Equal(gotMeanings, tt.wantMeanings) {
+				t.Errorf("cards = (pl=%v, meaningRu=%v), want (pl=%v, meaningRu=%v)", gotPl, gotMeanings, tt.wantPl, tt.wantMeanings)
 			}
 		})
 	}
@@ -251,7 +262,8 @@ func TestDraftOutcomeCause(t *testing.T) {
 }
 
 func TestDraftAIRequest(t *testing.T) {
-	const wantSchema = `{"additionalProperties":false,"properties":{"cards":` + draftCardsSchema + `},"propertyOrdering":["cards"],"required":["cards"],"type":"object"}`
+	const wantCardsSchema = `{"type":"array","items":{"type":"object","properties":{"pl":{"type":"string"},"ru":{"type":"string"},"examplePl":{"type":"string"},"exampleRu":{"type":"string"},"meaningRu":{"type":"string"},"alternativesPl":{"type":"array","items":{"type":"string"},"maxItems":8},"alternativesRu":{"type":"array","items":{"type":"string"},"maxItems":8}},"propertyOrdering":["pl","ru","examplePl","exampleRu","meaningRu","alternativesPl","alternativesRu"],"required":["pl","ru","examplePl","exampleRu","meaningRu","alternativesPl","alternativesRu"],"additionalProperties":false},"minItems":1,"maxItems":6}`
+	const wantSchema = `{"additionalProperties":false,"properties":{"cards":` + wantCardsSchema + `},"propertyOrdering":["cards"],"required":["cards"],"type":"object"}`
 	tests := []struct {
 		name       string
 		body       string

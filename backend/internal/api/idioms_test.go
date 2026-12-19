@@ -157,8 +157,14 @@ func TestIdiomCardsCRUDFilterStudyAndRaces(t *testing.T) {
 	if err := json.Unmarshal([]byte(draftOK.Body), &draft); err != nil {
 		t.Fatal(err)
 	}
-	if len(draft.Cards) != 2 || draft.Cards[0].Kind == nil || *draft.Cards[0].Kind != CardKindIdiom || draft.Cards[0].Pl != "Prosto z mostu" || draft.Cards[1].Kind == nil || *draft.Cards[1].Kind != CardKindIdiom {
-		t.Fatalf("draft = %+v, want 2 idiom cards for Prosto z mostu", draft)
+	if len(draft.Cards) != 2 ||
+		draft.Cards[0].Kind == nil || *draft.Cards[0].Kind != CardKindIdiom ||
+		draft.Cards[0].Pl != "Prosto z mostu" || draft.Cards[0].Ru != "Прямо, без обиняков" ||
+		draft.Cards[0].MeaningRu != "говорить откровенно, прямо" ||
+		draft.Cards[1].Kind == nil || *draft.Cards[1].Kind != CardKindIdiom ||
+		draft.Cards[1].Pl != "Prosto z mostu" || draft.Cards[1].Ru != "Сразу, без предисловий" ||
+		draft.Cards[1].MeaningRu != "без долгого вступления, сразу к делу" {
+		t.Fatalf("draft = %+v, want 2 ordered idiom cards for Prosto z mostu", draft)
 	}
 
 	draftBadKind := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/drafts", subOla, `{"text":"słowo","kind":"grammar"}`)

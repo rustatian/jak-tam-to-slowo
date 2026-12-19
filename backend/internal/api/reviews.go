@@ -27,6 +27,7 @@ var (
 	errRaceCardKind       = errors.New("only translation cards count in a race")
 	errRaceDirection      = errors.New("direction must match the race direction")
 	errNotRaceParticipant = errors.New("not a participant of this race")
+	errAIGradeUnavailable = errors.New("AI grading unavailable")
 )
 
 // createReview grades an answer of the signed-in learner to a card of the group in the path, and counts it in the
@@ -291,21 +292,11 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 	}
 	err := pgx.BeginFunc(ctx, s.DB, count)
 	if errors.Is(err, errAskModel) {
-		g, limitStatus, retryAfter, ok := s.gradeWithAI(ctx, me.Id, asked, body.Direction, body.Answer)
-		if limitStatus < 0 {
-			return
-		}
-		if limitStatus != 0 {
-			w.Header().Set("Retry-After", retryAfter)
-			msg := "AI service is busy, retry shortly"
-			if limitStatus == http.StatusTooManyRequests {
-				msg = "too many AI requests"
+		g, aiErr := s.gradeWithAI(ctx, me.Id, asked, body.Direction, body.Answer)
+		if aiErr != nil {
+			if !writeAILimitError(w, ctx, aiErr) {
+				writeJSON(w, http.StatusServiceUnavailable, Error{Message: "AI grading is not available"})
 			}
-			writeJSON(w, limitStatus, Error{Message: msg})
-			return
-		}
-		if !ok {
-			writeJSON(w, http.StatusServiceUnavailable, Error{Message: "AI grading is not available"})
 			return
 		}
 		model = &g
@@ -420,16 +411,16 @@ func gradeOutcome(resp AIResponse, callErr error) (g aiGrade, cause string) {
 
 // gradeWithAI asks the AI model for a grade of the answer to the card for the direction, and writes one log line. A
 // grammar card gets the grammar prompt, the grammar schema and an input without the direction, because it always asks
-// for the Polish text of the gap. ok is false when the call failed or the answer broke a rule of gradeOutcome.
-func (s *Server) gradeWithAI(ctx context.Context, sub string, card Card, direction Direction, answer string) (g aiGrade, limitStatus int, retryAfter string, ok bool) {
+// for the Polish text of the gap. It returns an error when AI is unavailable, rate-limited, or breaks gradeOutcome.
+func (s *Server) gradeWithAI(ctx context.Context, sub string, card Card, direction Direction, answer string) (aiGrade, error) {
 	if s.AI == nil {
-		return aiGrade{}, 0, "", false
+		return aiGrade{}, errAIGradeUnavailable
 	}
-	release, status, retry, _ := s.acquireAISlot(ctx, sub)
-	if status != 0 {
-		return aiGrade{}, status, retry, false
+	slot, err := s.acquireAISlot(ctx, sub)
+	if err != nil {
+		return aiGrade{}, err
 	}
-	defer release()
+	defer slot.release()
 	system, input := gradePrompt, any(nil)
 	if card.Kind == CardKindGrammar {
 		// The input has no slots and no topic, because they name the form of pl, and the grade must accept each
@@ -485,5 +476,8 @@ func (s *Server) gradeWithAI(ctx context.Context, sub string, card Card, directi
 	cancel()
 	g, cause := gradeOutcome(resp, callErr)
 	logAICall(ctx, "review grade", sub, "", cause, resp, duration, callErr)
-	return g, 0, "", cause == ""
+	if cause != "" {
+		return aiGrade{}, errAIGradeUnavailable
+	}
+	return g, nil
 }

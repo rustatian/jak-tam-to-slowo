@@ -79,6 +79,7 @@ func TestBaselineIndexes(t *testing.T) {
 		{name: "cards_group_active_kind_idx", table: "cards", columns: "group_id,kind,id", unique: false, partial: true},
 		{name: "users_group_id_idx", table: "users", columns: "group_id", unique: false, partial: true},
 		{name: "card_progress_user_id_idx", table: "card_progress", columns: "user_id", unique: false, partial: false},
+		{name: "reviews_card_id_idx", table: "reviews", columns: "card_id", unique: false, partial: false},
 	}
 	ctx := t.Context()
 	pool := baseline(t)
@@ -121,6 +122,7 @@ func TestBaselineRules(t *testing.T) {
 		u3    = "00000000-0000-4000-8000-000000000013"
 		c1    = "00000000-0000-4000-8000-000000000021"
 		c2    = "00000000-0000-4000-8000-000000000022"
+		c3    = "00000000-0000-4000-8000-000000000023"
 		r1    = "00000000-0000-4000-8000-000000000031"
 		r2    = "00000000-0000-4000-8000-000000000032"
 		r3    = "00000000-0000-4000-8000-000000000033"
@@ -129,15 +131,16 @@ func TestBaselineRules(t *testing.T) {
 		s3    = "00000000-0000-4000-8000-000000000043"
 		att1  = "00000000-0000-4000-8000-000000000051"
 		att2  = "00000000-0000-4000-8000-000000000052"
+		att3  = "00000000-0000-4000-8000-000000000053"
 		miss  = "ffffffff-ffff-4fff-8fff-ffffffffffff"
 		tok64 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	)
 	for _, sql := range []string{
 		"INSERT INTO groups (id, name) VALUES ('" + g1 + "', 'Rodzina'), ('" + g2 + "', 'Praca')",
 		"INSERT INTO users (id, email, password_hash, group_id) VALUES ('" + u1 + "', 'ola@example.com', 'hash', '" + g1 + "')",
-		"INSERT INTO cards (group_id, id, pl, ru, example_pl, example_ru, meaning_ru) VALUES ('" + g1 + "', '" + c1 + "', 'dom', 'дом', 'To jest dom.', 'Это дом.', 'здание')",
+		"INSERT INTO cards (group_id, id, pl, ru, example_pl, example_ru, meaning_ru) VALUES ('" + g1 + "', '" + c1 + "', 'dom', 'дом', 'To jest dom.', 'Это дом.', 'здание'), ('" + g1 + "', '" + c3 + "', 'kot', 'кот', 'To jest kot.', 'Это кот.', 'животное')",
 		"INSERT INTO card_progress (user_id, card_id, correct, incorrect, version) VALUES ('" + u1 + "', '" + c1 + "', 1, 0, 1)",
-		"INSERT INTO reviews (user_id, attempt_id, card_id, grade) VALUES ('" + u1 + "', '" + att1 + "', '" + c1 + "', 'correct')",
+		"INSERT INTO reviews (user_id, attempt_id, card_id, grade) VALUES ('" + u1 + "', '" + att1 + "', '" + c1 + "', 'correct'), ('" + u1 + "', '" + att3 + "', '" + c3 + "', 'correct')",
 		"INSERT INTO races (group_id, id, direction, target, status) VALUES ('" + g1 + "', '" + r1 + "', 'ru-pl', 5, 'open')",
 		"INSERT INTO sessions (id, user_id, access_token_hash, refresh_token_hash, access_expires_at, refresh_expires_at) VALUES ('" + s1 + "', '" + u1 + "', 'ah1', 'rh1', '" + ts + "', '" + ts + "')",
 	} {
@@ -171,9 +174,6 @@ func TestBaselineRules(t *testing.T) {
 		{name: "rejects grammar card without grammar json", sql: "INSERT INTO cards (group_id, kind, pl, ru, example_pl, example_ru, meaning_ru) VALUES ('" + g1 + "', 'grammar', 'domem', '', 'Idę do ___.', '', '')", wantCode: "23514"},
 		{name: "rejects translation card with grammar json", sql: "INSERT INTO cards (group_id, kind, pl, ru, example_pl, example_ru, meaning_ru, grammar) VALUES ('" + g1 + "', 'translation', 'dom', 'дом', 'To dom.', 'Это дом.', 'здание', '{}')", wantCode: "23514"},
 		{name: "rejects review for nonexistent card", sql: "INSERT INTO reviews (user_id, attempt_id, card_id, grade) VALUES ('" + u1 + "', '" + att2 + "', '" + miss + "', 'correct')", wantCode: "23503"},
-		{name: "cascades card deletion to reviews", sql: "DELETE FROM cards WHERE id = '" + c1 + "'"},
-		{name: "cascades user deletion to progress, reviews, sessions, devices", sql: "DELETE FROM users WHERE id = '" + u1 + "'"},
-		{name: "cascades group deletion to cards and races", sql: "DELETE FROM groups WHERE id = '" + g1 + "'"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -183,6 +183,83 @@ func TestBaselineRules(t *testing.T) {
 			}
 		})
 	}
+
+	countRows := func(t *testing.T, sql string) int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, sql).Scan(&n); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		return n
+	}
+
+	t.Run("cascades card deletion to reviews", func(t *testing.T) {
+		if got := countRows(t, "SELECT count(*) FROM reviews WHERE card_id = '"+c3+"'"); got != 1 {
+			t.Fatalf("reviews for c3 before delete = %d, want 1", got)
+		}
+		if _, err := pool.Exec(ctx, "DELETE FROM cards WHERE id = '"+c3+"'"); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name string
+			sql  string
+			want int
+		}{
+			{name: "reviews for c3", sql: "SELECT count(*) FROM reviews WHERE card_id = '" + c3 + "'", want: 0},
+			{name: "reviews for c1", sql: "SELECT count(*) FROM reviews WHERE card_id = '" + c1 + "'", want: 1},
+			{name: "card_progress for u1", sql: "SELECT count(*) FROM card_progress WHERE user_id = '" + u1 + "'", want: 1},
+			{name: "sessions for u1", sql: "SELECT count(*) FROM sessions WHERE user_id = '" + u1 + "'", want: 1},
+			{name: "devices for u1", sql: "SELECT count(*) FROM devices WHERE user_id = '" + u1 + "'", want: 1},
+		} {
+			if got := countRows(t, tc.sql); got != tc.want {
+				t.Errorf("%s = %d, want %d", tc.name, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("cascades user deletion to progress, reviews, sessions, devices", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, "DELETE FROM users WHERE id = '"+u1+"'"); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name string
+			sql  string
+			want int
+		}{
+			{name: "card_progress for u1", sql: "SELECT count(*) FROM card_progress WHERE user_id = '" + u1 + "'", want: 0},
+			{name: "reviews for u1", sql: "SELECT count(*) FROM reviews WHERE user_id = '" + u1 + "'", want: 0},
+			{name: "sessions for u1", sql: "SELECT count(*) FROM sessions WHERE user_id = '" + u1 + "'", want: 0},
+			{name: "devices for u1", sql: "SELECT count(*) FROM devices WHERE user_id = '" + u1 + "'", want: 0},
+		} {
+			if got := countRows(t, tc.sql); got != tc.want {
+				t.Errorf("%s = %d, want %d", tc.name, got, tc.want)
+			}
+		}
+		if got := countRows(t, "SELECT count(*) FROM cards WHERE group_id = '"+g1+"'"); got < 2 {
+			t.Errorf("cards for g1 = %d, want >= 2", got)
+		}
+		if got := countRows(t, "SELECT count(*) FROM races WHERE group_id = '"+g1+"'"); got < 2 {
+			t.Errorf("races for g1 = %d, want >= 2", got)
+		}
+	})
+
+	t.Run("cascades group deletion to cards and races", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, "DELETE FROM groups WHERE id = '"+g1+"'"); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name string
+			sql  string
+			want int
+		}{
+			{name: "cards for g1", sql: "SELECT count(*) FROM cards WHERE group_id = '" + g1 + "'", want: 0},
+			{name: "races for g1", sql: "SELECT count(*) FROM races WHERE group_id = '" + g1 + "'", want: 0},
+		} {
+			if got := countRows(t, tc.sql); got != tc.want {
+				t.Errorf("%s = %d, want %d", tc.name, got, tc.want)
+			}
+		}
+	})
 
 	t.Run("all constraints are validated", func(t *testing.T) {
 		var unvalidated int

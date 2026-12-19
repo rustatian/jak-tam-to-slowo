@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -90,11 +89,10 @@ func newRateLimiterWithConfig(now func() time.Time, limit int, window time.Durat
 }
 
 func (l *rateLimiter) isLimited(key string) bool {
-	cutoff := l.now().Add(-l.window)
-
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	cutoff := l.now().Add(-l.window)
 	count := 0
 	for _, t := range l.buckets[key] {
 		if t.After(cutoff) {
@@ -108,38 +106,32 @@ func (l *rateLimiter) isLimited(key string) bool {
 }
 
 func (l *rateLimiter) allow(key string) bool {
-	now := l.now()
-	cutoff := now.Add(-l.window)
-
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	now := l.now()
+	cutoff := now.Add(-l.window)
+
 	if _, exists := l.buckets[key]; !exists && len(l.buckets) >= maxLimiterBuckets {
-		maps.DeleteFunc(l.buckets, func(_ string, times []time.Time) bool {
-			return len(times) == 0 || !times[len(times)-1].After(cutoff)
-		})
-		if len(l.buckets) >= maxLimiterBuckets {
-			var (
-				oldestKey  string
-				oldestTime time.Time
-				haveOldest bool
-			)
-			for k, times := range l.buckets {
-				if len(times) == 0 {
-					oldestKey = k
-					haveOldest = true
-					break
-				}
-				last := times[len(times)-1]
-				if !haveOldest || last.Before(oldestTime) {
-					oldestKey = k
-					oldestTime = last
-					haveOldest = true
-				}
+		var (
+			oldestKey  string
+			oldestTime time.Time
+			haveOldest bool
+		)
+		for k, times := range l.buckets {
+			if len(times) == 0 || !times[len(times)-1].After(cutoff) {
+				delete(l.buckets, k)
+				continue
 			}
-			if haveOldest {
-				delete(l.buckets, oldestKey)
+			last := times[len(times)-1]
+			if !haveOldest || last.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = last
+				haveOldest = true
 			}
+		}
+		if len(l.buckets) >= maxLimiterBuckets && haveOldest {
+			delete(l.buckets, oldestKey)
 		}
 	}
 

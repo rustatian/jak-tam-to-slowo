@@ -16,3 +16,5 @@ CREATE INDEX cards_group_active_kind_idx ON cards (group_id, kind, id) WHERE NOT
 CREATE INDEX users_group_id_idx ON users (group_id) WHERE group_id IS NOT NULL;
 
 CREATE INDEX card_progress_user_id_idx ON card_progress (user_id);
+
+CREATE INDEX reviews_card_id_idx ON reviews (card_id);

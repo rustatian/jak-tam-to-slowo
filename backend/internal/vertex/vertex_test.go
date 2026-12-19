@@ -108,7 +108,7 @@ func TestCaller(t *testing.T) {
 				Text:         `{"a":1}`,
 				Model:        "gemini-helium-001",
 				RequestID:    "resp_1",
-				Location:     "eu",
+				Location:     "global",
 				Usage:        api.AIUsage{Input: 10, Cached: 20, Output: 30, Thoughts: 40},
 			},
 		},
@@ -122,7 +122,7 @@ func TestCaller(t *testing.T) {
 				Text:         `{"a":1}`,
 				Model:        "gemini-helium",
 				RequestID:    "resp_2",
-				Location:     "eu",
+				Location:     "global",
 			},
 		},
 		{
@@ -133,7 +133,7 @@ func TestCaller(t *testing.T) {
 				BlockedReason: "PROHIBITED_CONTENT",
 				Model:         "gemini-helium",
 				RequestID:     "resp_3",
-				Location:      "eu",
+				Location:      "global",
 			},
 		},
 		{
@@ -144,7 +144,7 @@ func TestCaller(t *testing.T) {
 				FinishReason: "SAFETY",
 				Model:        "gemini-helium",
 				RequestID:    "resp_4",
-				Location:     "eu",
+				Location:     "global",
 			},
 		},
 		{
@@ -156,7 +156,7 @@ func TestCaller(t *testing.T) {
 				Text:         `{"a":`,
 				Model:        "gemini-helium",
 				RequestID:    "resp_5",
-				Location:     "eu",
+				Location:     "global",
 			},
 		},
 		{
@@ -168,7 +168,7 @@ func TestCaller(t *testing.T) {
 				Text:         `{"a":`,
 				Model:        "gemini-helium",
 				RequestID:    "resp_6",
-				Location:     "eu",
+				Location:     "global",
 			},
 		},
 		{
@@ -218,7 +218,7 @@ func TestCaller(t *testing.T) {
 			client, err := genai.NewClient(t.Context(), &genai.ClientConfig{
 				Backend:     genai.BackendVertexAI,
 				Project:     "test-project",
-				Location:    "eu",
+				Location:    "global",
 				HTTPClient:  srv.Client(),
 				HTTPOptions: genai.HTTPOptions{BaseURL: srv.URL},
 			})
@@ -232,7 +232,7 @@ func TestCaller(t *testing.T) {
 				ctx, cancel = context.WithTimeout(ctx, 50*time.Millisecond)
 				defer cancel()
 			}
-			got, err := Caller(client, "eu")(ctx, req)
+			got, err := Caller(client, "global")(ctx, req)
 
 			apiErr, isAPIErr := errors.AsType[*api.AIError](err)
 			if tt.hang {
@@ -255,7 +255,7 @@ func TestCaller(t *testing.T) {
 				t.Fatalf("request count = %d, want 1", len(requests))
 			}
 			r := <-requests
-			const wantPath = "/v1beta1/projects/test-project/locations/eu/publishers/google/models/gemini-helium:generateContent"
+			const wantPath = "/v1beta1/projects/test-project/locations/global/publishers/google/models/gemini-helium:generateContent"
 			if r.method != http.MethodPost || r.path != wantPath {
 				t.Errorf("request = %s %s, want POST %s", r.method, r.path, wantPath)
 			}
@@ -273,44 +273,98 @@ func TestCaller(t *testing.T) {
 	}
 }
 
-func TestDefaultRetryOptionsRetriesTransient503(t *testing.T) {
-	opts := defaultRetryOptions()
+func TestNewClientConfigAttachesRetryOptions(t *testing.T) {
+	cfg := newClientConfig("test-project", "global")
+	if cfg.Backend != genai.BackendVertexAI || cfg.Project != "test-project" || cfg.Location != "global" {
+		t.Fatalf("config = (%v, %q, %q), want (BackendVertexAI, test-project, global)", cfg.Backend, cfg.Project, cfg.Location)
+	}
+	opts := cfg.HTTPOptions.RetryOptions
 	if opts == nil || opts.Attempts == nil || *opts.Attempts != 3 {
-		t.Fatalf("Attempts = %v, want 3", opts)
+		t.Fatalf("RetryOptions.Attempts = %+v, want 3", opts)
 	}
-	// Use a short initial delay so the retry path executes quickly in unit tests.
-	opts.InitialDelay = genai.Ptr(0.01)
-	opts.MaxDelay = genai.Ptr(0.05)
+	wantCodes := []int32{429, 500, 502, 503, 504}
+	if !reflect.DeepEqual(opts.HTTPStatusCodes, wantCodes) {
+		t.Errorf("RetryOptions.HTTPStatusCodes = %v, want %v", opts.HTTPStatusCodes, wantCodes)
+	}
+}
 
-	var calls int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls++
-		w.Header().Set("Content-Type", "application/json")
-		if calls == 1 {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = io.WriteString(w, `{"error":{"code":503,"message":"Overloaded","status":"UNAVAILABLE"}}`)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, `{"responseId":"resp_retry","modelVersion":"gemini-helium","candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":"{\"ok\":true}"}]}}]}`)
-	}))
-	t.Cleanup(srv.Close)
+func TestDefaultRetryOptionsBehavior(t *testing.T) {
+	const okBody = `{"responseId":"resp_retry","modelVersion":"gemini-helium","candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":"{\"ok\":true}"}]}}]}`
+	const err503Body = `{"error":{"code":503,"message":"Overloaded","status":"UNAVAILABLE"}}`
+	const err400Body = `{"error":{"code":400,"message":"Bad request","status":"INVALID_ARGUMENT"}}`
 
-	client, err := genai.NewClient(t.Context(), &genai.ClientConfig{
-		Backend:     genai.BackendVertexAI,
-		Project:     "test-project",
-		Location:    "global",
-		HTTPClient:  srv.Client(),
-		HTTPOptions: genai.HTTPOptions{BaseURL: srv.URL, RetryOptions: opts},
-	})
-	if err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name      string
+		statuses  []int
+		bodies    []string
+		wantCalls int
+		wantText  string
+		wantErr   *api.AIError
+	}{
+		{
+			name:      "transient 503 recovers on attempt 2",
+			statuses:  []int{http.StatusServiceUnavailable, http.StatusOK},
+			bodies:    []string{err503Body, okBody},
+			wantCalls: 2,
+			wantText:  `{"ok":true}`,
+		},
+		{
+			name:      "persistent 503 exhausts all 3 attempts",
+			statuses:  []int{http.StatusServiceUnavailable, http.StatusServiceUnavailable, http.StatusServiceUnavailable},
+			bodies:    []string{err503Body, err503Body, err503Body},
+			wantCalls: 3,
+			wantErr:   &api.AIError{Status: 503, Type: "UNAVAILABLE"},
+		},
+		{
+			name:      "non-retryable 400 fails on attempt 1",
+			statuses:  []int{http.StatusBadRequest},
+			bodies:    []string{err400Body},
+			wantCalls: 1,
+			wantErr:   &api.AIError{Status: 400, Type: "INVALID_ARGUMENT"},
+		},
 	}
-	resp, err := Caller(client, "global")(t.Context(), api.AIRequest{Model: "gemini-helium", Effort: "MEDIUM", MaxTokens: 100, System: "S", Input: "I"})
-	if err != nil {
-		t.Fatalf("Caller() error = %v, want nil", err)
-	}
-	if calls != 2 || resp.Text != `{"ok":true}` || resp.Location != "global" {
-		t.Errorf("calls=%d resp=%+v, want calls=2 ok=true global", calls, resp)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := defaultRetryOptions()
+			// Use short delays so retry exhaustion executes quickly in unit tests.
+			opts.InitialDelay = new(0.01)
+			opts.MaxDelay = new(0.05)
+
+			var calls int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				idx := min(calls, len(tt.statuses)-1)
+				calls++
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.statuses[idx])
+				_, _ = io.WriteString(w, tt.bodies[idx])
+			}))
+			t.Cleanup(srv.Close)
+
+			client, err := genai.NewClient(t.Context(), &genai.ClientConfig{
+				Backend:     genai.BackendVertexAI,
+				Project:     "test-project",
+				Location:    "global",
+				HTTPClient:  srv.Client(),
+				HTTPOptions: genai.HTTPOptions{BaseURL: srv.URL, RetryOptions: opts},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := Caller(client, "global")(t.Context(), api.AIRequest{Model: "gemini-helium", Effort: "MEDIUM", MaxTokens: 100, System: "S", Input: "I"})
+			apiErr, isAPIErr := errors.AsType[*api.AIError](err)
+			switch {
+			case tt.wantErr == nil && err != nil:
+				t.Fatalf("Caller() error = %v, want nil", err)
+			case tt.wantErr != nil && (!isAPIErr || *apiErr != *tt.wantErr):
+				t.Fatalf("Caller() error = %v, want %v", err, tt.wantErr)
+			}
+			if calls != tt.wantCalls {
+				t.Errorf("calls = %d, want %d", calls, tt.wantCalls)
+			}
+			if tt.wantErr == nil && (resp.Text != tt.wantText || resp.Location != "global") {
+				t.Errorf("resp = %+v, want text=%q location=global", resp, tt.wantText)
+			}
+		})
 	}
 }

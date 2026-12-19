@@ -132,10 +132,10 @@ func TestGradeRequest(t *testing.T) {
 			}}
 
 			before := time.Now()
-			got, limitStatus, _, ok := srv.gradeWithAI(t.Context(), subOla, tt.card, tt.direction, " Chata ")
+			got, err := srv.gradeWithAI(t.Context(), subOla, tt.card, tt.direction, " Chata ")
 			after := time.Now()
-			if want := (aiGrade{grade: Correct, explanation: "Dobrze."}); got != want || limitStatus != 0 || !ok {
-				t.Errorf("gradeWithAI = %+v, status=%d, %t, want %+v, 0, true", got, limitStatus, ok, want)
+			if want := (aiGrade{grade: Correct, explanation: "Dobrze."}); got != want || err != nil {
+				t.Errorf("gradeWithAI = %+v, err=%v, want %+v, nil", got, err, want)
 			}
 			if len(calls) != 1 {
 				t.Fatalf("calls = %d, want 1", len(calls))
@@ -510,7 +510,8 @@ func TestCreateReview(t *testing.T) {
 
 // TestCreateReviewAtTheSameInstant sends two answers of Ola to K1 with one progressVersion, and makes both of them
 // read the progress version before the other one writes the row. For a new card, the held transaction locks the card
-// row: the insert of the progress row checks its foreign key to the card row, so it waits for that lock.
+// row: INSERT INTO reviews acquires FOR KEY SHARE on cards via reviews_card_id_fkey, so both requests wake together
+// on rollback and either request can commit first with 201.
 func TestCreateReviewAtTheSameInstant(t *testing.T) {
 	tests := []struct {
 		name                        string
@@ -519,34 +520,71 @@ func TestCreateReviewAtTheSameInstant(t *testing.T) {
 		progressVersion             int
 		firstAnswer                 string
 		secondAttempt, secondAnswer string
-		wantFirst, wantSecond       int
-		wantSecondReview            Review // the body of a second status 200
-		wantRow                     wantProgress
+		wantLoserStatus             int    // 409 for conflicting attempts, 200 for replay of the same attempt
+		wantReplayReview            Review // the body of a losing status 200
+		wantFirstWinsRow            wantProgress
+		wantSecondWinsRow           wantProgress
 		wantReviews                 int // the reviews rows of Ola after the two requests
 		wantCalls                   int // the calls of the model
 	}{
 		{name: "a card with a progress row",
 			setup: "INSERT INTO card_progress (user_id, card_id, correct, incorrect, last_correct_at, last_incorrect_at, version) " +
 				"VALUES ('" + subOla + "', '00000000-0000-0000-0000-000000000001', 1, 0, now() - interval '2 days', NULL, 1)",
-			lock:            "SELECT version FROM card_progress WHERE card_id = '00000000-0000-0000-0000-000000000001' AND user_id = '" + subOla + "' FOR UPDATE",
-			progressVersion: 1, firstAnswer: "dom", secondAttempt: attemptA2, secondAnswer: "kot", wantFirst: 201, wantSecond: 409, wantRow: wantProgress{2, 0, "new", "", 2}, wantReviews: 1},
+			lock:              "SELECT version FROM card_progress WHERE card_id = '00000000-0000-0000-0000-000000000001' AND user_id = '" + subOla + "' FOR UPDATE",
+			progressVersion:   1,
+			firstAnswer:       "dom",
+			secondAttempt:     attemptA2,
+			secondAnswer:      "kot",
+			wantLoserStatus:   http.StatusConflict,
+			wantFirstWinsRow:  wantProgress{2, 0, "new", "", 2},
+			wantSecondWinsRow: wantProgress{1, 1, "kept", "new", 2},
+			wantReviews:       1},
 		{name: "a new card",
-			lock:            "SELECT id FROM cards WHERE id = '00000000-0000-0000-0000-000000000001' FOR UPDATE",
-			progressVersion: 0, firstAnswer: "dom", secondAttempt: attemptA2, secondAnswer: "kot", wantFirst: 201, wantSecond: 409, wantRow: wantProgress{1, 0, "new", "", 1}, wantReviews: 1},
+			lock:              "SELECT id FROM cards WHERE id = '00000000-0000-0000-0000-000000000001' FOR UPDATE",
+			progressVersion:   0,
+			firstAnswer:       "dom",
+			secondAttempt:     attemptA2,
+			secondAnswer:      "kot",
+			wantLoserStatus:   http.StatusConflict,
+			wantFirstWinsRow:  wantProgress{1, 0, "new", "", 1},
+			wantSecondWinsRow: wantProgress{0, 1, "", "new", 1},
+			wantReviews:       1},
 		{name: "one attempt sent two times, a card with a progress row",
 			setup: "INSERT INTO card_progress (user_id, card_id, correct, incorrect, last_correct_at, last_incorrect_at, version) " +
 				"VALUES ('" + subOla + "', '00000000-0000-0000-0000-000000000001', 1, 0, now() - interval '2 days', NULL, 1)",
-			lock:            "SELECT version FROM card_progress WHERE card_id = '00000000-0000-0000-0000-000000000001' AND user_id = '" + subOla + "' FOR UPDATE",
-			progressVersion: 1, firstAnswer: "dom", secondAttempt: attemptA1, secondAnswer: "dom", wantFirst: 201, wantSecond: 200,
-			wantSecondReview: Review{Grade: Correct, Correction: "dom"}, wantRow: wantProgress{2, 0, "new", "", 2}, wantReviews: 1},
+			lock:              "SELECT version FROM card_progress WHERE card_id = '00000000-0000-0000-0000-000000000001' AND user_id = '" + subOla + "' FOR UPDATE",
+			progressVersion:   1,
+			firstAnswer:       "dom",
+			secondAttempt:     attemptA1,
+			secondAnswer:      "dom",
+			wantLoserStatus:   http.StatusOK,
+			wantReplayReview:  Review{Grade: Correct, Correction: "dom"},
+			wantFirstWinsRow:  wantProgress{2, 0, "new", "", 2},
+			wantSecondWinsRow: wantProgress{2, 0, "new", "", 2},
+			wantReviews:       1},
 		{name: "one attempt sent two times, a new card",
-			lock:            "SELECT id FROM cards WHERE id = '00000000-0000-0000-0000-000000000001' FOR UPDATE",
-			progressVersion: 0, firstAnswer: "dom", secondAttempt: attemptA1, secondAnswer: "dom", wantFirst: 201, wantSecond: 200,
-			wantSecondReview: Review{Grade: Correct, Correction: "dom"}, wantRow: wantProgress{1, 0, "new", "", 1}, wantReviews: 1},
+			lock:              "SELECT id FROM cards WHERE id = '00000000-0000-0000-0000-000000000001' FOR UPDATE",
+			progressVersion:   0,
+			firstAnswer:       "dom",
+			secondAttempt:     attemptA1,
+			secondAnswer:      "dom",
+			wantLoserStatus:   http.StatusOK,
+			wantReplayReview:  Review{Grade: Correct, Correction: "dom"},
+			wantFirstWinsRow:  wantProgress{1, 0, "new", "", 1},
+			wantSecondWinsRow: wantProgress{1, 0, "new", "", 1},
+			wantReviews:       1},
 		{name: "one attempt sent two times, the model grades both", setup: giveConsent,
-			lock:            "SELECT id FROM cards WHERE id = '00000000-0000-0000-0000-000000000001' FOR UPDATE",
-			progressVersion: 0, firstAnswer: "chata", secondAttempt: attemptA1, secondAnswer: "chata", wantFirst: 201, wantSecond: 200,
-			wantSecondReview: Review{Grade: Almost, Correction: "dom"}, wantRow: wantProgress{0, 1, "", "new", 1}, wantReviews: 1, wantCalls: 2},
+			lock:              "SELECT id FROM cards WHERE id = '00000000-0000-0000-0000-000000000001' FOR UPDATE",
+			progressVersion:   0,
+			firstAnswer:       "chata",
+			secondAttempt:     attemptA1,
+			secondAnswer:      "chata",
+			wantLoserStatus:   http.StatusOK,
+			wantReplayReview:  Review{Grade: Almost, Correction: "dom"},
+			wantFirstWinsRow:  wantProgress{0, 1, "", "new", 1},
+			wantSecondWinsRow: wantProgress{0, 1, "", "new", 1},
+			wantReviews:       1,
+			wantCalls:         2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -572,8 +610,7 @@ func TestCreateReviewAtTheSameInstant(t *testing.T) {
 				return out
 			}
 
-			// The held lock stops the write of the first request, and the write of the second request waits for the
-			// first request. So each request reads the version before a write. The rollback frees the first request.
+			// The held lock blocks both requests after they read progressVersion, so both race when rollback releases it.
 			held, err := pool.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -591,27 +628,36 @@ func TestCreateReviewAtTheSameInstant(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if got := (<-first).StatusCode; got != tt.wantFirst {
-				t.Errorf("status of the first request = %d, want %d", got, tt.wantFirst)
+			resp1 := <-first
+			resp2 := <-second
+			var (
+				loser   testResponse
+				wantRow wantProgress
+			)
+			switch {
+			case resp1.StatusCode == http.StatusCreated && resp2.StatusCode == tt.wantLoserStatus:
+				loser = resp2
+				wantRow = tt.wantFirstWinsRow
+			case resp2.StatusCode == http.StatusCreated && resp1.StatusCode == tt.wantLoserStatus:
+				loser = resp1
+				wantRow = tt.wantSecondWinsRow
+			default:
+				t.Fatalf("statuses = (%d, %d), want {201, %d}", resp1.StatusCode, resp2.StatusCode, tt.wantLoserStatus)
 			}
-			resp := <-second
-			if resp.StatusCode != tt.wantSecond {
-				t.Errorf("status of the second request = %d, want %d", resp.StatusCode, tt.wantSecond)
-			}
-			if tt.wantSecond == http.StatusOK {
+			if tt.wantLoserStatus == http.StatusOK {
 				var review Review
-				if err := json.Unmarshal([]byte(resp.Body), &review); err != nil {
-					t.Fatalf("body %s: %v", resp.Body, err)
+				if err := json.Unmarshal([]byte(loser.Body), &review); err != nil {
+					t.Fatalf("body %s: %v", loser.Body, err)
 				}
-				if !reflect.DeepEqual(review, tt.wantSecondReview) {
-					t.Errorf("review of the second request = %s, want %+v", resp.Body, tt.wantSecondReview)
+				if !reflect.DeepEqual(review, tt.wantReplayReview) {
+					t.Errorf("replay review = %s, want %+v", loser.Body, tt.wantReplayReview)
 				}
 			}
 			if got := int(calls.Load()); got != tt.wantCalls {
 				t.Errorf("calls of the model = %d, want %d", got, tt.wantCalls)
 			}
 			end := time.Now()
-			checkProgress(t, progressRows(t, pool)[key], before[key], tt.wantRow, start, end)
+			checkProgress(t, progressRows(t, pool)[key], before[key], wantRow, start, end)
 			var reviews int
 			if err := pool.QueryRow(ctx, "SELECT count(*) FROM reviews WHERE user_id = '"+subOla+"'").Scan(&reviews); err != nil {
 				t.Fatal(err)

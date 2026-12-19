@@ -25,7 +25,7 @@ const (
 	defaultDatabase  = "slowo"
 	defaultAPNSTopic = "me.rustatian.slowo"
 	startupTimeout   = 15 * time.Second
-	pingTimeout      = 2 * time.Second
+	pingTimeout      = 5 * time.Second
 	shutdownTimeout  = 10 * time.Second
 )
 

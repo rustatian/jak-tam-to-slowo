@@ -91,7 +91,9 @@ func TestDummyVerify(t *testing.T) {
 	if ok {
 		t.Fatal("dummyPHCHash unexpectedly matched")
 	}
-	DummyVerify("another-password")
+	if err := DummyVerifyContext(t.Context(), "another-password"); err != nil {
+		t.Errorf("DummyVerifyContext err = %v, want nil", err)
+	}
 }
 
 func TestArgonSemaphoreTimeout(t *testing.T) {
@@ -104,16 +106,46 @@ func TestArgonSemaphoreTimeout(t *testing.T) {
 		}
 	})
 
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
-	defer cancel()
+	tests := []struct {
+		name string
+		call func(context.Context) error
+	}{
+		{
+			name: "HashPasswordContext",
+			call: func(ctx context.Context) error {
+				_, err := HashPasswordContext(ctx, "valid-password-1")
+				return err
+			},
+		},
+		{
+			name: "VerifyPasswordContext",
+			call: func(ctx context.Context) error {
+				_, err := VerifyPasswordContext(ctx, "valid-password-1", dummyPHCHash)
+				return err
+			},
+		},
+		{
+			name: "DummyVerifyContext",
+			call: func(ctx context.Context) error {
+				return DummyVerifyContext(ctx, "valid-password-1")
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+			defer cancel()
+			if err := tt.call(ctx); !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("%s err = %v, want DeadlineExceeded", tt.name, err)
+			}
+		})
+	}
+}
 
-	if _, err := HashPasswordContext(ctx, "valid-password-1"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("HashPasswordContext err = %v, want DeadlineExceeded", err)
-	}
-	if _, err := VerifyPasswordContext(ctx, "valid-password-1", dummyPHCHash); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("VerifyPasswordContext err = %v, want DeadlineExceeded", err)
-	}
-	if err := DummyVerifyContext(ctx, "valid-password-1"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("DummyVerifyContext err = %v, want DeadlineExceeded", err)
+func TestAcquireArgonCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := acquireArgon(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("acquireArgon(canceled) err = %v, want context.Canceled", err)
 	}
 }

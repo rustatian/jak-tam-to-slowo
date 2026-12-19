@@ -3,6 +3,7 @@ package api
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -27,25 +28,72 @@ func (s *Server) aiLimits() (*rateLimiter, chan struct{}) {
 	return s.aiLimiter, s.aiSem
 }
 
-func (s *Server) acquireAISlot(ctx context.Context, userID string) (release func(), status int, retryAfter, message string) {
+type aiSlot struct {
+	sem chan struct{}
+}
+
+func (s aiSlot) release() {
+	<-s.sem
+}
+
+type aiLimitError struct {
+	status     int
+	retryAfter string
+	message    string
+}
+
+func (e *aiLimitError) Error() string {
+	return e.message
+}
+
+// writeAILimitError writes a 429/503 AI limit response and reports true when the request should stop (limit written or context canceled).
+func writeAILimitError(w http.ResponseWriter, ctx context.Context, err error) bool {
+	if limitErr, ok := errors.AsType[*aiLimitError](err); ok {
+		w.Header().Set("Retry-After", limitErr.retryAfter)
+		writeJSON(w, limitErr.status, Error{Message: limitErr.message})
+		return true
+	}
+	return ctx.Err() != nil
+}
+
+func (s *Server) acquireAISlot(ctx context.Context, userID string) (aiSlot, error) {
+	if err := ctx.Err(); err != nil {
+		return aiSlot{}, err
+	}
 	limiter, sem := s.aiLimits()
 	if limiter.isLimited(userID) {
-		return nil, http.StatusTooManyRequests, "60", "too many AI requests"
+		return aiSlot{}, &aiLimitError{
+			status:     http.StatusTooManyRequests,
+			retryAfter: "60",
+			message:    "too many AI requests",
+		}
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, aiWaitTimeout)
 	defer cancel()
 	select {
 	case sem <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-sem
+			return aiSlot{}, err
+		}
 		if !limiter.allow(userID) {
 			<-sem
-			return nil, http.StatusTooManyRequests, "60", "too many AI requests"
+			return aiSlot{}, &aiLimitError{
+				status:     http.StatusTooManyRequests,
+				retryAfter: "60",
+				message:    "too many AI requests",
+			}
 		}
-		return func() { <-sem }, 0, "", ""
+		return aiSlot{sem: sem}, nil
 	case <-waitCtx.Done():
-		if ctx.Err() != nil {
-			return nil, -1, "", ""
+		if err := ctx.Err(); err != nil {
+			return aiSlot{}, err
 		}
-		return nil, http.StatusServiceUnavailable, "1", "AI service is busy, retry shortly"
+		return aiSlot{}, &aiLimitError{
+			status:     http.StatusServiceUnavailable,
+			retryAfter: "1",
+			message:    "AI service is busy, retry shortly",
+		}
 	}
 }
 
@@ -126,16 +174,12 @@ func (s *Server) callSyncAI(w http.ResponseWriter, r *http.Request, msg, sub str
 	}
 
 	ctx := r.Context()
-	release, limitStatus, retryAfter, limitMsg := s.acquireAISlot(ctx, sub)
-	if limitStatus < 0 {
+	slot, err := s.acquireAISlot(ctx, sub)
+	if err != nil {
+		writeAILimitError(w, ctx, err)
 		return false
 	}
-	if limitStatus != 0 {
-		w.Header().Set("Retry-After", retryAfter)
-		writeJSON(w, limitStatus, Error{Message: limitMsg})
-		return false
-	}
-	defer release()
+	defer slot.release()
 	var (
 		fail        AIFailureError
 		unavailable bool
