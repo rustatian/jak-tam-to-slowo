@@ -1,5 +1,21 @@
 import SwiftUI
 
+/// Single-line text field that normalizes pasted line breaks into spaces.
+private struct SingleLineExampleField: View {
+    let title: LocalizedStringKey
+    @Binding var text: String
+
+    var body: some View {
+        TextField(title, text: $text, axis: .vertical)
+            .onChange(of: text) { _, newValue in
+                let normalized = singleLine(newValue)
+                if normalized != newValue {
+                    text = normalized
+                }
+            }
+    }
+}
+
 /// The sections of the seven fields of a translation card and the hint of the lists, for use inside a `Form`.
 struct CardFieldsForm: View {
     @Binding var fields: CardFields
@@ -9,22 +25,10 @@ struct CardFieldsForm: View {
         Section("Po rosyjsku") { TextField("Po rosyjsku", text: $fields.ru) }
         Section("Znaczenie (po rosyjsku)") { TextField("Znaczenie (po rosyjsku)", text: $fields.meaningRu) }
         Section("Przykład po polsku") {
-            TextField("Przykład po polsku", text: $fields.examplePl, axis: .vertical)
-                .onChange(of: fields.examplePl) { _, newValue in
-                    let normalized = singleLine(newValue)
-                    if normalized != newValue {
-                        fields.examplePl = normalized
-                    }
-                }
+            SingleLineExampleField(title: "Przykład po polsku", text: $fields.examplePl)
         }
         Section("Przykład po rosyjsku") {
-            TextField("Przykład po rosyjsku", text: $fields.exampleRu, axis: .vertical)
-                .onChange(of: fields.exampleRu) { _, newValue in
-                    let normalized = singleLine(newValue)
-                    if normalized != newValue {
-                        fields.exampleRu = normalized
-                    }
-                }
+            SingleLineExampleField(title: "Przykład po rosyjsku", text: $fields.exampleRu)
         }
         Section("Inne odpowiedzi po polsku") { TextField("Inne odpowiedzi po polsku", text: $fields.alternativesPl, axis: .vertical) }
         Section {
@@ -60,6 +64,7 @@ struct CardEditView: View {
     var body: some View {
         ThemedForm {
             CardFieldsForm(fields: $fields)
+                .disabled(working)
             Section {
                 Button("Do archiwum", role: .destructive) { confirmArchive = true }
                     .disabled(working)
@@ -102,102 +107,206 @@ struct CardEditView: View {
     }
 }
 
-/// The form of an AI draft: proposes adding a synonym to an existing matching card, or saves a new card.
-struct CardCheckView: View {
+/// One drafted meaning section with stable structural identity, live synonym proposals, and editable fields.
+private struct DraftCardSection: View {
+    @Binding var item: DraftItem
     let cards: Cards
-    let saved: (Components.Schemas.Card?) -> Void
+    let updatedCards: [String: Components.Schemas.Card]
+    let working: Bool
+    let canRemove: Bool
+    let onMerge: (String, Components.Schemas.CardUpdate) -> Void
+    let onRemove: () -> Void
 
-    @State private var fields: CardFields
-    @State private var proposals: [SynonymProposal] = []
-    @State private var checkedProposals = false
+    @State private var candidates: [Components.Schemas.Card] = []
+    @State private var checkedCandidates = false
+
+    private struct CandidateKey: Equatable {
+        let pl: String
+        let ru: String
+        let kind: Components.Schemas.CardKind
+    }
+
+    private var candidateKey: CandidateKey {
+        CandidateKey(pl: trimmed(item.fields.pl), ru: trimmed(item.fields.ru), kind: item.fields.kind)
+    }
+
+    private var proposals: [SynonymProposal] {
+        let effective = candidates.map { updatedCards[$0.id] ?? $0 }
+        return Array(effective.compactMap { item.fields.synonymProposal(for: $0) }.prefix(5))
+    }
+
+    private var headerText: String {
+        let pl = trimmed(item.fields.pl)
+        let meaning = trimmed(item.fields.meaningRu)
+        if !pl.isEmpty && !meaning.isEmpty {
+            return "\(pl) · \(meaning)"
+        }
+        return pl.isEmpty ? "Znaczenie" : pl
+    }
+
+    var body: some View {
+        Section {
+            if !proposals.isEmpty {
+                Text("Podobne w kolekcji")
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
+                ForEach(proposals) { proposal in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(proposal.card.pl) / \(proposal.card.ru)")
+                            .font(.subheadline.bold())
+                        Text(proposal.card.meaningRu)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        switch proposal.outcome {
+                        case let .add(pl, ru, update):
+                            Button("Dodaj jako synonim (\((pl + ru).joined(separator: ", ")))") {
+                                onMerge(proposal.card.id, update)
+                            }
+                            .disabled(working)
+                        case .alreadyPresent:
+                            Text(item.fields.kind == .idiom ? "Ten idiom jest już na tej fiszce." : "To słowo jest już na tej fiszce.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        case .full:
+                            Text("Ta fiszka ma już 8 innych odpowiedzi.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Po polsku").font(.caption).foregroundStyle(.secondary)
+                TextField("Po polsku", text: $item.fields.pl)
+                    .disabled(working)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Po rosyjsku").font(.caption).foregroundStyle(.secondary)
+                TextField("Po rosyjsku", text: $item.fields.ru)
+                    .disabled(working)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Znaczenie (po rosyjsku)").font(.caption).foregroundStyle(.secondary)
+                TextField("Znaczenie (po rosyjsku)", text: $item.fields.meaningRu)
+                    .disabled(working)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Przykład po polsku").font(.caption).foregroundStyle(.secondary)
+                SingleLineExampleField(title: "Przykład po polsku", text: $item.fields.examplePl)
+                    .disabled(working)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Przykład po rosyjsku").font(.caption).foregroundStyle(.secondary)
+                SingleLineExampleField(title: "Przykład po rosyjsku", text: $item.fields.exampleRu)
+                    .disabled(working)
+            }
+            DisclosureGroup("Inne odpowiedzi") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Inne odpowiedzi po polsku").font(.caption).foregroundStyle(.secondary)
+                    TextField("Inne odpowiedzi po polsku", text: $item.fields.alternativesPl, axis: .vertical)
+                        .disabled(working)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Inne odpowiedzi po rosyjsku").font(.caption).foregroundStyle(.secondary)
+                    TextField("Inne odpowiedzi po rosyjsku", text: $item.fields.alternativesRu, axis: .vertical)
+                        .disabled(working)
+                }
+                Text("Do ośmiu dla każdego języka, jedna w wierszu.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            if canRemove {
+                Button("Usuń znaczenie", role: .destructive, action: onRemove)
+                    .disabled(working)
+            }
+        } header: {
+            Text(verbatim: headerText)
+        }
+        .task(id: candidateKey) {
+            if checkedCandidates {
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+            }
+            checkedCandidates = true
+            let found = (try? await cards.synonymCandidates(pl: candidateKey.pl, ru: candidateKey.ru, kind: candidateKey.kind)) ?? []
+            guard !Task.isCancelled else { return }
+            candidates = found
+        }
+    }
+}
+
+/// Review screen for one or multiple AI-drafted meanings: edit fields, merge duplicates as synonyms, remove meanings, or save in batch.
+struct CardCheckView: View {
+    @Bindable var draft: CardDraft
+    let cards: Cards
+    let saved: ([Components.Schemas.Card]) -> Void
+
+    @State private var updatedCards: [String: Components.Schemas.Card] = [:]
     @State private var working = false
     @State private var error = ""
     @State private var failed = false
 
-    init(fields: CardFields, cards: Cards, saved: @escaping (Components.Schemas.Card?) -> Void) {
-        self.cards = cards
-        self.saved = saved
-        _fields = State(initialValue: fields)
-    }
+    private var isSingle: Bool { draft.cards.count == 1 }
 
-    private var proposalKey: String { "\(trimmed(fields.pl))\0\(trimmed(fields.ru))\0\(fields.alternativesPl)\0\(fields.alternativesRu)" }
+    private var navigationTitleText: LocalizedStringKey {
+        guard let first = draft.cards.first else { return "Sprawdź fiszkę" }
+        if isSingle {
+            return first.fields.kind == .idiom ? "Sprawdź idiom" : "Sprawdź fiszkę"
+        }
+        return "Sprawdź znaczenia"
+    }
 
     var body: some View {
         ThemedForm {
-            if !proposals.isEmpty {
-                Section {
-                    ForEach(proposals) { proposal in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("\(proposal.card.pl) / \(proposal.card.ru)")
-                            Text(proposal.card.meaningRu)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                            switch proposal.outcome {
-                            case let .add(pl, ru, update):
-                                Button("Dodaj jako synonim (\((pl + ru).joined(separator: ", ")))") {
-                                    Task { await merge(proposal.card.id, update) }
-                                }
-                                .disabled(working)
-                            case .alreadyPresent:
-                                Text(fields.kind == .idiom ? "Ten idiom jest już na tej fiszce." : "To słowo jest już na tej fiszce.")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            case .full:
-                                Text("Ta fiszka ma już 8 innych odpowiedzi.")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                } header: {
-                    Text("Już w kolekcji")
-                } footer: {
-                    Text(
-                        fields.kind == .idiom
-                            ? "Możesz dodać idiom jako synonim do istniejącej fiszki albo zapisać nową fiszkę przyciskiem „Zapisz”."
-                            : "Możesz dodać słowo jako synonim do istniejącej fiszki albo zapisać nową fiszkę przyciskiem „Zapisz”."
-                    )
-                }
+            ForEach($draft.cards) { $item in
+                DraftCardSection(
+                    item: $item,
+                    cards: cards,
+                    updatedCards: updatedCards,
+                    working: working,
+                    canRemove: draft.cards.count > 1,
+                    onMerge: { cardId, update in
+                        Task { await merge(item.id, into: cardId, update) }
+                    },
+                    onRemove: { draft.remove(item.id) }
+                )
             }
-            CardFieldsForm(fields: $fields)
-        }
-        .task(id: proposalKey) {
-            if checkedProposals {
-                try? await Task.sleep(for: .milliseconds(300))
-                guard !Task.isCancelled else { return }
-            }
-            checkedProposals = true
-            proposals = (try? await cards.synonymProposals(for: fields)) ?? []
         }
         .alert(error, isPresented: $failed) {}
-        .navigationTitle(fields.kind == .idiom ? "Sprawdź idiom" : "Sprawdź fiszkę")
+        .navigationTitle(navigationTitleText)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Zapisz") { Task { await save() } }
-                    .disabled(working || !fields.isValid)
+                Button(isSingle ? "Zapisz" : "Zapisz (\(draft.cards.count))") { Task { await save() } }
+                    .disabled(working || draft.cards.isEmpty || !draft.cards.allSatisfy(\.fields.isValid))
             }
         }
     }
 
-    /// `saved` closes the form. A save also ends with no error when the user is not a member of the group any more.
     private func save() async {
         working = true
         defer { working = false }
         do {
-            saved(try await cards.create(fields.create))
+            let created = try await draft.saveAll()
+            saved(created)
         } catch {
             self.error = errorMessage(error)
             failed = true
         }
     }
 
-    private func merge(_ id: String, _ change: Components.Schemas.CardUpdate) async {
+    private func merge(_ draftId: Int, into cardId: String, _ change: Components.Schemas.CardUpdate) async {
         working = true
         defer { working = false }
         do {
-            saved(try await cards.update(id, change))
+            let merged = try await draft.merge(draftId, into: cardId, change: change)
+            if let merged {
+                updatedCards[merged.id] = merged
+            }
+            if draft.cards.isEmpty {
+                saved(merged.map { [$0] } ?? [])
+            }
         } catch {
             self.error = errorMessage(error)
             failed = true

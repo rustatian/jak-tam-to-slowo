@@ -40,30 +40,36 @@ final class FakeAPI: APIProtocol {
     struct Empty: Error {}
 
     private let state: Mutex<(answers: Answers, calls: [String], updates: [Components.Schemas.MeUpdate], inputs: [String], reviews: [Components.Schemas.ReviewCreate], created: [Components.Schemas.CardCreate])>
+    private let holdGetMe: (@Sendable (_ call: Int) async -> Void)?
     private let holdGetGroup: (@Sendable (_ call: Int) async -> Void)?
     private let holdListGroupMembers: (@Sendable (_ call: Int) async -> Void)?
     /// Runs in `listCards` after the answer is taken, with the number of the `listCards` call, from 1.
     private let holdListCards: (@Sendable (_ call: Int) async -> Void)?
     private let holdGetStudyQueue: (@Sendable (_ call: Int) async -> Void)?
+    private let holdCreateDraft: (@Sendable (_ call: Int) async -> Void)?
     private let holdGetCurrentRace: (@Sendable (_ call: Int) async -> Void)?
     private let holdListRaces: (@Sendable (_ call: Int) async -> Void)?
     private let holdGetRaceStudyQueue: (@Sendable (_ call: Int) async -> Void)?
 
     init(
         _ answers: Answers,
+        holdGetMe: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdGetGroup: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdListGroupMembers: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdListCards: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdGetStudyQueue: (@Sendable (_ call: Int) async -> Void)? = nil,
+        holdCreateDraft: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdGetCurrentRace: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdListRaces: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdGetRaceStudyQueue: (@Sendable (_ call: Int) async -> Void)? = nil
     ) {
         state = Mutex((answers, [], [], [], [], []))
+        self.holdGetMe = holdGetMe
         self.holdGetGroup = holdGetGroup
         self.holdListGroupMembers = holdListGroupMembers
         self.holdListCards = holdListCards
         self.holdGetStudyQueue = holdGetStudyQueue
+        self.holdCreateDraft = holdCreateDraft
         self.holdGetCurrentRace = holdGetCurrentRace
         self.holdListRaces = holdListRaces
         self.holdGetRaceStudyQueue = holdGetRaceStudyQueue
@@ -81,10 +87,12 @@ final class FakeAPI: APIProtocol {
     }
 
     func getMe(_ input: Operations.GetMe.Input) async throws -> Operations.GetMe.Output {
-        try state.withLock { s in
+        let (call, answer) = try state.withLock { s in
             s.calls.append("getMe")
-            return try Self.next(&s.answers.getMe)
+            return (s.calls.count { $0 == "getMe" }, try Self.next(&s.answers.getMe))
         }
+        await holdGetMe?(call)
+        return answer
     }
 
     func updateMe(_ input: Operations.UpdateMe.Input) async throws -> Operations.UpdateMe.Output {
@@ -263,17 +271,19 @@ final class FakeAPI: APIProtocol {
     }
 
     func createDraft(_ input: Operations.CreateDraft.Input) async throws -> Operations.CreateDraft.Output {
-        try state.withLock { s in
+        let (call, answer) = try state.withLock { s in
             s.calls.append("createDraft")
             if case let .json(draft) = input.body {
-                var record = "createDraft \(input.path.groupId) \(draft.text) \(draft.meaningRu ?? "-")"
+                var record = "createDraft \(input.path.groupId) \(draft.text)"
                 if let kind = draft.kind {
                     record += " kind=\(kind.rawValue)"
                 }
                 s.inputs.append(record)
             }
-            return try Self.next(&s.answers.createDraft)
+            return (s.calls.count { $0 == "createDraft" }, try Self.next(&s.answers.createDraft))
         }
+        await holdCreateDraft?(call)
+        return answer
     }
 
     func createGrammarCheck(_ input: Operations.CreateGrammarCheck.Input) async throws -> Operations.CreateGrammarCheck.Output {

@@ -97,16 +97,15 @@ final class Cards {
         }
     }
 
-    /// Existing cards of the same kind matching a draft by Polish or Russian term (including alternatives) that can absorb it as a synonym.
-    func synonymProposals(for fields: CardFields) async throws -> [SynonymProposal] {
+    /// Existing cards of the same kind matching Polish or Russian terms (including alternatives).
+    func synonymCandidates(pl: String, ru: String, kind: Components.Schemas.CardKind) async throws -> [Components.Schemas.Card] {
         guard let groupId = profile.me?.groupId else { return [] }
-        let queries = [trimmed(fields.pl), trimmed(fields.ru)].reduce(into: [String]()) { list, q in
+        let queries = [trimmed(pl), trimmed(ru)].reduce(into: [String]()) { list, q in
             guard !q.isEmpty, !list.contains(where: { searchKey($0) == searchKey(q) }) else { return }
             list.append(q)
         }
         guard !queries.isEmpty else { return [] }
         let api = self.api
-        let kind = fields.kind
         let outputs = try await withThrowingTaskGroup(of: (Int, Operations.ListCards.Output).self) { group in
             for (index, q) in queries.enumerated() {
                 group.addTask {
@@ -123,14 +122,12 @@ final class Cards {
             return ordered.compactMap { $0 }
         }
         var seen = Set<String>()
-        var proposals: [SynonymProposal] = []
+        var candidates: [Components.Schemas.Card] = []
         for output in outputs {
             switch output {
             case let .ok(ok):
-                for card in try ok.body.json.cards where seen.insert(card.id).inserted {
-                    if let proposal = fields.synonymProposal(for: card) {
-                        proposals.append(proposal)
-                    }
+                for card in try ok.body.json.cards where card.kind == kind && seen.insert(card.id).inserted {
+                    candidates.append(card)
                 }
             case .forbidden:
                 try await dropGroup()
@@ -139,7 +136,13 @@ final class Cards {
                 throw CardError.unexpected
             }
         }
-        return Array(proposals.prefix(5))
+        return candidates
+    }
+
+    /// Existing cards of the same kind matching a draft by Polish or Russian term (including alternatives) that can absorb it as a synonym.
+    func synonymProposals(for fields: CardFields) async throws -> [SynonymProposal] {
+        let candidates = try await synonymCandidates(pl: fields.pl, ru: fields.ru, kind: fields.kind)
+        return Array(candidates.compactMap { fields.synonymProposal(for: $0) }.prefix(5))
     }
 
     @discardableResult

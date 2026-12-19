@@ -139,7 +139,7 @@ struct SignedInView: View {
         let reminder = Reminder(center: UNUserNotificationCenter.current(), profile: profile)
         _reminder = State(initialValue: reminder)
         _study = State(initialValue: Study(api: api, profile: profile, reminder: reminder))
-        _draft = State(initialValue: CardDraft(api: api, profile: profile))
+        _draft = State(initialValue: CardDraft(api: api, profile: profile, collection: cards))
         _check = State(initialValue: GrammarCheck(api: api, profile: profile, collection: cards))
         _races = State(initialValue: Races(
             api: api,

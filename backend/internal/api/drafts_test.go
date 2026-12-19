@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
-	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -17,7 +16,13 @@ const needsConsent = `{"message":"AI consent is required"}`
 
 const draftCard = `{"pl":"Słowo","ru":"Слово","examplePl":"Nie znam tego słowa.","exampleRu":"Я не знаю этого слова.","meaningRu":"Единица речи","alternativesPl":["Wyraz"],"alternativesRu":[]}`
 
-const cardResult = `{"card":{"alternativesPl":["Wyraz"],"examplePl":"Nie znam tego słowa.","exampleRu":"Я не знаю этого слова.","meaningRu":"Единица речи","pl":"Słowo","ru":"Слово"}}`
+const secondDraftCard = `{"pl":"Łuk","ru":"Лук","examplePl":"Strzelam z łuku.","exampleRu":"Я стреляю из лука.","meaningRu":"оружие для стрельбы","alternativesPl":[],"alternativesRu":[]}`
+
+const cardResult = `{"cards":[{"alternativesPl":["Wyraz"],"examplePl":"Nie znam tego słowa.","exampleRu":"Я не знаю этого слова.","meaningRu":"Единица речи","pl":"Słowo","ru":"Слово"}]}`
+
+func draftReply(cards ...string) AIResponse {
+	return AIResponse{FinishReason: "STOP", Text: `{"cards":[` + strings.Join(cards, ",") + `]}`}
+}
 
 func TestCreateDraftValidationAndGates(t *testing.T) {
 	const textRule = `{"message":"text must have 1 to 200 characters"}`
@@ -35,10 +40,7 @@ func TestCreateDraftValidationAndGates(t *testing.T) {
 		{name: "valid trimmed input", sub: subOla, body: `{"text":"  słowo  "}`, wantStatus: 200, wantBody: cardResult, wantCalls: 1, wantInput: `{"text":"słowo"}`},
 		{name: "two-word reflexive verb passes", sub: subOla, body: `{"text":"  angażować się  "}`, wantStatus: 200, wantBody: cardResult, wantCalls: 1, wantInput: `{"text":"angażować się"}`},
 		{name: "two-word compound term passes", sub: subOla, body: `{"text":"kwas foliowy"}`, wantStatus: 200, wantBody: cardResult, wantCalls: 1, wantInput: `{"text":"kwas foliowy"}`},
-		{name: "picked meaning is trimmed and placed first", sub: subOla, body: `{"text":"лук","meaningRu":"  овощ  "}`, wantStatus: 200, wantBody: cardResult, wantCalls: 1, wantInput: `{"meaningRu":"овощ","text":"лук"}`},
-		{name: "null meaningRu omits meaningRu", sub: subOla, body: `{"text":"лук","meaningRu":null}`, wantStatus: 200, wantBody: cardResult, wantCalls: 1, wantInput: `{"text":"лук"}`},
 		{name: "200 letters in text pass", sub: subOla, body: `{"text":"` + strings.Repeat("ż", 200) + `"}`, wantStatus: 200, wantBody: cardResult, wantCalls: 1, wantInput: `{"text":"` + strings.Repeat("ż", 200) + `"}`},
-		{name: "200 letters in meaningRu pass", sub: subOla, body: `{"text":"лук","meaningRu":"` + strings.Repeat("я", 200) + `"}`, wantStatus: 200, wantBody: cardResult, wantCalls: 1, wantInput: `{"meaningRu":"` + strings.Repeat("я", 200) + `","text":"лук"}`},
 		{name: "unknown field is ignored", sub: subOla, body: `{"text":"dom","extra":"ignored"}`, wantStatus: 200, wantBody: cardResult, wantCalls: 1, wantInput: `{"text":"dom"}`},
 		{name: "idiom draft accepts multi-word text", sub: subOla, body: `{"text":"  gdzie diabeł mówi dobranoc  ","kind":"idiom"}`, wantStatus: 200, wantCalls: 1, wantInput: `{"text":"gdzie diabeł mówi dobranoc"}`},
 		{name: "unknown draft kind is rejected", sub: subOla, body: `{"text":"dom","kind":"grammar"}`, wantStatus: 400, wantBody: `{"message":"kind must be translation or idiom"}`},
@@ -47,9 +49,6 @@ func TestCreateDraftValidationAndGates(t *testing.T) {
 		{name: "blank text is rejected", sub: subOla, body: `{"text":"   "}`, wantStatus: 400, wantBody: textRule},
 		{name: "text with line break is rejected", sub: subOla, body: `{"text":"dom\nkot"}`, wantStatus: 400, wantBody: textRule},
 		{name: "three words in text are rejected", sub: subOla, body: `{"text":"nie podejmuję się"}`, wantStatus: 400, wantBody: textWordRule},
-		{name: "201 letters in meaningRu are rejected", sub: subOla, body: `{"text":"лук","meaningRu":"` + strings.Repeat("я", 201) + `"}`, wantStatus: 400, wantBody: meaningRuRule},
-		{name: "empty meaningRu is rejected", sub: subOla, body: `{"text":"лук","meaningRu":""}`, wantStatus: 400, wantBody: meaningRuRule},
-		{name: "first broken rule decides message", sub: subOla, body: `{"text":"","meaningRu":""}`, wantStatus: 400, wantBody: textRule},
 		{name: "invalid JSON body is rejected", sub: subOla, body: `{"text":`, wantStatus: 400, wantBody: notJSON},
 		{name: "unauthenticated returns 401", sub: "", body: `{"text":"słowo"}`, wantStatus: 401, wantBody: `{"message":"unauthorized"}`},
 		{name: "user without AI consent is refused", sub: subAdam, body: `{"text":"słowo"}`, wantStatus: 403, wantBody: needsConsent},
@@ -70,10 +69,7 @@ func TestCreateDraftValidationAndGates(t *testing.T) {
 			if !tt.nilAI {
 				srv.AI = func(_ context.Context, req AIRequest) (AIResponse, error) {
 					gotInputs = append(gotInputs, req.Input)
-					return AIResponse{
-						FinishReason: "STOP",
-						Text:         `{"result":{"kind":"draft","card":` + draftCard + `}}`,
-					}, nil
+					return draftReply(draftCard), nil
 				}
 			}
 
@@ -95,11 +91,6 @@ func TestCreateDraftValidationAndGates(t *testing.T) {
 }
 
 func TestCreateDraftOutcomesAndRetries(t *testing.T) {
-	reply := func(result string) AIResponse {
-		return AIResponse{FinishReason: "STOP", Text: `{"result":` + result + `}`}
-	}
-	draft := func(card string) AIResponse { return reply(`{"kind":"draft","card":` + card + `}`) }
-	choices := func(list string) AIResponse { return reply(`{"kind":"choices","choices":` + list + `}`) }
 	cardWith := func(oldNew ...string) string { return strings.NewReplacer(oldNew...).Replace(draftCard) }
 	lineBreak, err := json.Marshal("Nie znam\ntego słowa.")
 	if err != nil {
@@ -114,6 +105,15 @@ func TestCreateDraftOutcomesAndRetries(t *testing.T) {
 	const invalidBody = `{"error":"invalid","message":"the AI model gave an invalid answer"}`
 	const unavailBody = `{"message":"AI service is unavailable"}`
 
+	sixCards := []string{
+		cardWith(`"meaningRu":"Единица речи"`, `"meaningRu":"значение 1"`),
+		cardWith(`"meaningRu":"Единица речи"`, `"meaningRu":"значение 2"`),
+		cardWith(`"meaningRu":"Единица речи"`, `"meaningRu":"значение 3"`),
+		cardWith(`"meaningRu":"Единица речи"`, `"meaningRu":"значение 4"`),
+		cardWith(`"meaningRu":"Единица речи"`, `"meaningRu":"значение 5"`),
+		cardWith(`"meaningRu":"Единица речи"`, `"meaningRu":"значение 6"`),
+	}
+
 	tests := []struct {
 		name       string
 		body       string
@@ -123,38 +123,35 @@ func TestCreateDraftOutcomesAndRetries(t *testing.T) {
 		wantCalls  int
 		wantStatus int
 		wantBody   string
+		wantCards  int
 	}{
-		{name: "draft gives card", answer: draft(draftCard), wantCalls: 1, wantStatus: 200, wantBody: cardResult},
-		{name: "card without Polish alternatives passes", answer: draft(cardWith(`["Wyraz"]`, `[]`)), wantCalls: 1, wantStatus: 200,
-			wantBody: `{"card":{"examplePl":"Nie znam tego słowa.","exampleRu":"Я не знаю этого слова.","meaningRu":"Единица речи","pl":"Słowo","ru":"Слово"}}`},
-		{name: "retries once after invalid draft and succeeds", replies: []aiReply{{resp: draft(cardWith(`"pl":"Słowo"`, `"pl":" "`))}, {resp: draft(draftCard)}},
+		{name: "single card succeeds", answer: draftReply(draftCard), wantCalls: 1, wantStatus: 200, wantBody: cardResult},
+		{name: "multiple meanings return all cards in order", body: `{"text":"лук"}`, answer: draftReply(draftCard, secondDraftCard),
+			wantCalls: 1, wantStatus: 200, wantCards: 2},
+		{name: "6 cards pass", body: `{"text":"zamek"}`, answer: draftReply(sixCards...),
+			wantCalls: 1, wantStatus: 200, wantCards: 6},
+		{name: "card without Polish alternatives passes", answer: draftReply(cardWith(`["Wyraz"]`, `[]`)), wantCalls: 1, wantStatus: 200,
+			wantBody: `{"cards":[{"examplePl":"Nie znam tego słowa.","exampleRu":"Я не знаю этого слова.","meaningRu":"Единица речи","pl":"Słowo","ru":"Слово"}]}`},
+		{name: "retries once after invalid draft and succeeds", replies: []aiReply{{resp: draftReply(cardWith(`"pl":"Słowo"`, `"pl":" "`))}, {resp: draftReply(draftCard)}},
 			wantCalls: 2, wantStatus: 200, wantBody: cardResult},
-		{name: "card texts are trimmed", answer: draft(cardWith(`"pl":"Słowo"`, `"pl":"  Słowo  "`, `["Wyraz"]`, `[" Wyraz "]`)),
+		{name: "card texts are trimmed", answer: draftReply(cardWith(`"pl":"Słowo"`, `"pl":"  Słowo  "`, `["Wyraz"]`, `[" Wyraz "]`)),
 			wantCalls: 1, wantStatus: 200, wantBody: cardResult},
-		{name: "two meanings give choices", body: `{"text":"лук"}`, answer: choices(`["Овощ"," Оружие "]`),
-			wantCalls: 1, wantStatus: 200, wantBody: `{"choices":["Овощ","Оружие"]}`},
-		{name: "kind is case-insensitive", answer: reply(`{"kind":"Draft","card":` + draftCard + `}`), wantCalls: 1, wantStatus: 200, wantBody: cardResult},
-		{name: "8 meanings pass", body: `{"text":"лук"}`, answer: choices(`["м1","м2","м3","м4","м5","м6","м7","м8"]`),
-			wantCalls: 1, wantStatus: 200, wantBody: `{"choices":["м1","м2","м3","м4","м5","м6","м7","м8"]}`},
-		{name: "unknown kind fails invalid after retry", answer: reply(`{"kind":"other","card":` + draftCard + `}`), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
-		{name: "card with choices fails invalid after retry", answer: reply(`{"kind":"draft","card":` + draftCard + `,"choices":["Овощ","Оружие"]}`), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
-		{name: "blank term fails invalid after retry", answer: draft(cardWith(`"pl":"Słowo"`, `"pl":" "`)), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
-		{name: "201-char term fails invalid after retry", answer: draft(cardWith(`"pl":"Słowo"`, `"pl":"`+strings.Repeat("ż", 201)+`"`)), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
-		{name: "line break in example fails invalid after retry", answer: draft(cardWith(`"Nie znam tego słowa."`, string(lineBreak))), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
-		{name: "9 alternatives fails invalid after retry", answer: draft(cardWith(`["Wyraz"]`, `["w1","w2","w3","w4","w5","w6","w7","w8","w9"]`)), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
-		{name: "missing card field fails invalid after retry", answer: draft(cardWith(`,"alternativesRu":[]`, "")), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
-		{name: "unknown member fails invalid after retry", answer: draft(cardWith(`"alternativesRu":[]`, `"alternativesRu":[],"note":"x"`)), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
-		{name: "no choices fails invalid after retry", body: `{"text":"лук"}`, answer: choices(`[]`), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
-		{name: "one choice fails invalid after retry", body: `{"text":"лук"}`, answer: choices(`["Овощ"]`), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
-		{name: "9 choices fails invalid after retry", body: `{"text":"лук"}`, answer: choices(`["м1","м2","м3","м4","м5","м6","м7","м8","м9"]`), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
-		{name: "blank choice fails invalid after retry", body: `{"text":"лук"}`, answer: choices(`["Овощ"," "]`), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
-		{name: "equal choices fail invalid after retry", body: `{"text":"лук"}`, answer: choices(`["Овощ"," Овощ "]`), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
-		{name: "201-char choice fails invalid after retry", body: `{"text":"лук"}`, answer: choices(`["Овощ","` + strings.Repeat("я", 201) + `"]`), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
-		{name: "non-string choice fails invalid after retry", body: `{"text":"лук"}`, answer: choices(`["Овощ",1]`), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
-		{name: "choices when meaningRu given fail invalid after retry", body: `{"text":"лук","meaningRu":"Овощ"}`, answer: choices(`["Овощ","Оружие"]`), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
+		{name: "0 cards fails invalid after retry", answer: draftReply(), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
+		{name: "7 cards fails invalid after retry", answer: draftReply(append(slices.Clone(sixCards), secondDraftCard)...), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
+		{name: "duplicate cards fail invalid after retry", answer: draftReply(draftCard, cardWith(`"pl":"Słowo"`, `"pl":"  słowo  "`, `"meaningRu":"Единица речи"`, `"meaningRu":"единица речи"`)),
+			wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
+		{name: "blank term fails invalid after retry", answer: draftReply(cardWith(`"pl":"Słowo"`, `"pl":" "`)), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
+		{name: "201-char term fails invalid after retry", answer: draftReply(cardWith(`"pl":"Słowo"`, `"pl":"`+strings.Repeat("ż", 201)+`"`)), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
+		{name: "line break in example fails invalid after retry", answer: draftReply(cardWith(`"Nie znam tego słowa."`, string(lineBreak))), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
+		{name: "9 alternatives fails invalid after retry", answer: draftReply(cardWith(`["Wyraz"]`, `["w1","w2","w3","w4","w5","w6","w7","w8","w9"]`)), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
+		{name: "missing card field in second card fails invalid after retry", answer: draftReply(draftCard, cardWith(`"pl":"Słowo"`, `"pl":"Inne"`, `,"alternativesRu":[]`, "")),
+			wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
+		{name: "three-word pl in second card fails invalid after retry", answer: draftReply(draftCard, cardWith(`"pl":"Słowo"`, `"pl":"Nie podejmuję się"`)),
+			wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
+		{name: "unknown member fails invalid after retry", answer: draftReply(cardWith(`"alternativesRu":[]`, `"alternativesRu":[],"note":"x"`)), wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
 		{name: "non-JSON text fails invalid after retry", answer: AIResponse{FinishReason: "STOP", Text: "Słowo"}, wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
-		{name: "MAX_TOKENS fails invalid after retry", answer: AIResponse{FinishReason: "MAX_TOKENS", Text: draft(draftCard).Text}, wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
-		{name: "CONTINUATION fails invalid after retry", answer: AIResponse{FinishReason: "CONTINUATION", Text: draft(draftCard).Text}, wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
+		{name: "MAX_TOKENS fails invalid after retry", answer: AIResponse{FinishReason: "MAX_TOKENS", Text: draftReply(draftCard).Text}, wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
+		{name: "CONTINUATION fails invalid after retry", answer: AIResponse{FinishReason: "CONTINUATION", Text: draftReply(draftCard).Text}, wantCalls: 2, wantStatus: 422, wantBody: invalidBody},
 		{name: "safety refusal returns 422 without retry", answer: AIResponse{FinishReason: "SAFETY"}, wantCalls: 1, wantStatus: 422, wantBody: refusedBody},
 		{name: "blocked prompt returns 422 without retry", answer: AIResponse{BlockedReason: "PROHIBITED_CONTENT"}, wantCalls: 1, wantStatus: 422, wantBody: refusedBody},
 		{name: "status 503 returns 503 without retry", callErr: &AIError{Status: 503}, wantCalls: 1, wantStatus: 503, wantBody: unavailBody},
@@ -192,18 +189,18 @@ func TestCreateDraftOutcomesAndRetries(t *testing.T) {
 			if len(calls) != tt.wantCalls {
 				t.Errorf("calls = %d, want %d", len(calls), tt.wantCalls)
 			}
-			if resp.Body != tt.wantBody {
-				t.Errorf("body = %s, want %s", resp.Body, tt.wantBody)
+			if tt.wantBody != "" {
+				if resp.Body != tt.wantBody {
+					t.Errorf("body = %s, want %s", resp.Body, tt.wantBody)
+				}
+				return
 			}
-			if resp.StatusCode == http.StatusOK {
-				var members map[string]any
-				if err := json.Unmarshal([]byte(resp.Body), &members); err != nil {
-					t.Fatal(err)
-				}
-				keys := slices.Sorted(maps.Keys(members))
-				if len(keys) != 1 || (keys[0] != "card" && keys[0] != "choices") {
-					t.Errorf("unexpected top-level keys %v in %s", keys, resp.Body)
-				}
+			var got Draft
+			if err := json.Unmarshal([]byte(resp.Body), &got); err != nil {
+				t.Fatalf("body %s: %v", resp.Body, err)
+			}
+			if len(got.Cards) != tt.wantCards {
+				t.Errorf("cards = %d, want %d (%s)", len(got.Cards), tt.wantCards, resp.Body)
 			}
 		})
 	}
@@ -211,13 +208,7 @@ func TestCreateDraftOutcomesAndRetries(t *testing.T) {
 
 // TestDraftOutcomeCause checks the failure, availability, and cause values produced by draftOutcome.
 func TestDraftOutcomeCause(t *testing.T) {
-	answer := func(result string) AIResponse {
-		return AIResponse{FinishReason: "STOP", Text: `{"result":` + result + `}`}
-	}
-	draft := func(oldNew ...string) AIResponse {
-		return answer(`{"kind":"draft","card":` + strings.NewReplacer(oldNew...).Replace(draftCard) + `}`)
-	}
-	choices := func(list string) AIResponse { return answer(`{"kind":"choices","choices":` + list + `}`) }
+	cardWith := func(oldNew ...string) string { return strings.NewReplacer(oldNew...).Replace(draftCard) }
 	tests := []struct {
 		name            string
 		input           DraftCreate
@@ -227,31 +218,27 @@ func TestDraftOutcomeCause(t *testing.T) {
 		wantUnavailable bool
 		wantCause       string
 	}{
-		{name: "card has no cause", answer: draft(), wantFail: "", wantCause: ""},
+		{name: "single card has no cause", answer: draftReply(draftCard), wantFail: "", wantCause: ""},
+		{name: "two distinct cards have no cause", answer: draftReply(draftCard, secondDraftCard), wantFail: "", wantCause: ""},
 		{name: "call error is unavailable with no cause", callErr: errors.New("down"), wantUnavailable: true, wantCause: ""},
 		{name: "safety refusal has no cause", answer: AIResponse{FinishReason: "SAFETY"}, wantFail: Refused, wantCause: ""},
 		{name: "blocked prompt has no cause", answer: AIResponse{BlockedReason: "SAFETY"}, wantFail: Refused, wantCause: ""},
-		{name: "output limit", answer: AIResponse{FinishReason: "MAX_TOKENS", Text: draft().Text}, wantFail: Invalid, wantCause: "finish reason"},
+		{name: "output limit", answer: AIResponse{FinishReason: "MAX_TOKENS", Text: draftReply(draftCard).Text}, wantFail: Invalid, wantCause: "finish reason"},
 		{name: "non-JSON text", answer: AIResponse{FinishReason: "STOP", Text: "Słowo"}, wantFail: Invalid, wantCause: "not the JSON of the schema"},
-		{name: "missing card field", answer: draft(`,"alternativesRu":[]`, ""), wantFail: Invalid, wantCause: "a card field is missing"},
-		{name: "201-char meaning", answer: draft(`"meaningRu":"Единица речи"`, `"meaningRu":"`+strings.Repeat("я", 201)+`"`), wantFail: Invalid,
-			wantCause: "meaningRu must have 1 to 200 characters"},
-		{name: "three-word pl", answer: draft(`"pl":"Słowo"`, `"pl":"Nie podejmuję się"`), wantFail: Invalid,
-			wantCause: "pl must have at most 2 words"},
-		{name: "9 alternatives", answer: draft(`["Wyraz"]`, `["w1","w2","w3","w4","w5","w6","w7","w8","w9"]`), wantFail: Invalid,
-			wantCause: "alternativesPl must have at most 8 terms of 1 to 200 characters"},
-		{name: "9 choices", answer: choices(`["м1","м2","м3","м4","м5","м6","м7","м8","м9"]`), wantFail: Invalid,
-			wantCause: "9 choices, 9 distinct, 0 invalid, card false, meaning false"},
-		{name: "201-char choice", answer: choices(`["Овощ","` + strings.Repeat("я", 201) + `"]`), wantFail: Invalid,
-			wantCause: "2 choices, 2 distinct, 1 invalid, card false, meaning false"},
-		{name: "empty choice", answer: choices(`["Овощ",""]`), wantFail: Invalid,
-			wantCause: "2 choices, 2 distinct, 1 invalid, card false, meaning false"},
-		{name: "choice with line break", answer: choices(`["Овощ","Ору\nжие"]`), wantFail: Invalid,
-			wantCause: "2 choices, 2 distinct, 1 invalid, card false, meaning false"},
-		{name: "equal choices", answer: choices(`["Овощ"," Овощ "]`), wantFail: Invalid,
-			wantCause: "2 choices, 1 distinct, 0 invalid, card false, meaning false"},
-		{name: "choices when meaning given", input: DraftCreate{Text: "лук", MeaningRu: new("Овощ")}, answer: choices(`["Овощ","Оружие"]`), wantFail: Invalid,
-			wantCause: "2 choices, 2 distinct, 0 invalid, card false, meaning true"},
+		{name: "0 cards", answer: draftReply(), wantFail: Invalid, wantCause: "0 cards"},
+		{name: "7 cards", answer: draftReply(draftCard, draftCard, draftCard, draftCard, draftCard, draftCard, draftCard), wantFail: Invalid, wantCause: "7 cards"},
+		{name: "missing card field", answer: draftReply(cardWith(`,"alternativesRu":[]`, "")), wantFail: Invalid, wantCause: "card 1: a card field is missing"},
+		{name: "missing field in card 2", answer: draftReply(draftCard, cardWith(`,"alternativesRu":[]`, "")), wantFail: Invalid, wantCause: "card 2: a card field is missing"},
+		{name: "201-char meaning", answer: draftReply(cardWith(`"meaningRu":"Единица речи"`, `"meaningRu":"`+strings.Repeat("я", 201)+`"`)), wantFail: Invalid,
+			wantCause: "card 1: meaningRu must have 1 to 200 characters"},
+		{name: "three-word pl", answer: draftReply(cardWith(`"pl":"Słowo"`, `"pl":"Nie podejmuję się"`)), wantFail: Invalid,
+			wantCause: "card 1: pl must have at most 2 words"},
+		{name: "three-word pl allowed for idiom", input: DraftCreate{Text: "prosto z mostu", Kind: new(DraftKindIdiom)},
+			answer: draftReply(cardWith(`"pl":"Słowo"`, `"pl":"Prosto z mostu"`)), wantFail: "", wantCause: ""},
+		{name: "9 alternatives", answer: draftReply(cardWith(`["Wyraz"]`, `["w1","w2","w3","w4","w5","w6","w7","w8","w9"]`)), wantFail: Invalid,
+			wantCause: "card 1: alternativesPl must have at most 8 terms of 1 to 200 characters"},
+		{name: "duplicate meaning", answer: draftReply(draftCard, cardWith(`"pl":"Słowo"`, `"pl":"slowo"`, `"meaningRu":"Единица речи"`, `"meaningRu":"единица речи"`)),
+			wantFail: Invalid, wantCause: "card 2: duplicate meaning"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -264,22 +251,15 @@ func TestDraftOutcomeCause(t *testing.T) {
 }
 
 func TestDraftAIRequest(t *testing.T) {
-	answerSchema := func(result string) string {
-		return `{"additionalProperties":false,"properties":{"result":` + result + `},"propertyOrdering":["result"],"required":["result"],"type":"object"}`
-	}
+	const wantSchema = `{"additionalProperties":false,"properties":{"cards":` + draftCardsSchema + `},"propertyOrdering":["cards"],"required":["cards"],"type":"object"}`
 	tests := []struct {
 		name       string
 		body       string
 		wantSystem string
 		wantInput  string
-		wantSchema string
 	}{
-		{name: "translation text", body: `{"text":"słowo"}`, wantSystem: draftPrompt, wantInput: `{"text":"słowo"}`,
-			wantSchema: answerSchema(`{"anyOf":[` + choicesForm + `,` + draftForm + `]}`)},
-		{name: "translation text with meaning", body: `{"text":"лук","meaningRu":"овощ"}`, wantSystem: draftPrompt, wantInput: `{"meaningRu":"овощ","text":"лук"}`,
-			wantSchema: answerSchema(draftForm)},
-		{name: "idiom text", body: `{"text":"prosto z mostu","kind":"idiom"}`, wantSystem: idiomDraftPrompt, wantInput: `{"text":"prosto z mostu"}`,
-			wantSchema: answerSchema(`{"anyOf":[` + choicesForm + `,` + draftForm + `]}`)},
+		{name: "translation text", body: `{"text":"słowo"}`, wantSystem: draftPrompt, wantInput: `{"text":"słowo"}`},
+		{name: "idiom text", body: `{"text":"prosto z mostu","kind":"idiom"}`, wantSystem: idiomDraftPrompt, wantInput: `{"text":"prosto z mostu"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -294,7 +274,7 @@ func TestDraftAIRequest(t *testing.T) {
 			srv.AI = func(ctx context.Context, req AIRequest) (AIResponse, error) {
 				calls = append(calls, req)
 				deadline, hasDeadline = ctx.Deadline()
-				return AIResponse{FinishReason: "STOP", Text: `{"result":{"kind":"draft","card":` + draftCard + `}}`}, nil
+				return draftReply(draftCard), nil
 			}
 
 			before := time.Now()
@@ -311,8 +291,8 @@ func TestDraftAIRequest(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(gotSchema) != tt.wantSchema {
-				t.Errorf("schema = %s, want %s", gotSchema, tt.wantSchema)
+			if string(gotSchema) != wantSchema {
+				t.Errorf("schema = %s, want %s", gotSchema, wantSchema)
 			}
 			got.Schema = nil
 			if want := (AIRequest{Model: "gemini-helium", Effort: "HIGH", MaxTokens: 64000, System: tt.wantSystem, Input: tt.wantInput}); !reflect.DeepEqual(got, want) {

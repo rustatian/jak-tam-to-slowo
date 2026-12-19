@@ -3,16 +3,17 @@ import Testing
 
 @testable import Slowo
 
-let doneCard = Components.Schemas.Draft(card: domDraft)
+let lukDraft = Components.Schemas.CardCreate(
+    pl: "Łuk", ru: "Лук", examplePl: "Strzelam z łuku.", exampleRu: "Я стреляю из лука.",
+    meaningRu: "оружие", alternativesPl: [], alternativesRu: []
+)
 let idiomDraft = Components.Schemas.CardCreate(
     pl: "Prosto z mostu", ru: "Прямо, без обиняков", examplePl: "Powiedział mi prosto z mostu.", exampleRu: "Он сказал мне прямо.",
     meaningRu: "откровенно", alternativesPl: ["Bez ogródek"], alternativesRu: ["Откровенно"], kind: .idiom
 )
-let doneIdiom = Components.Schemas.Draft(card: idiomDraft)
-let doneChoices = Components.Schemas.Draft(choices: ["овощ", "оружие"])
 
-func okDraft(_ draft: Components.Schemas.Draft) -> Operations.CreateDraft.Output {
-    .ok(.init(body: .json(draft)))
+func okDraft(_ cards: [Components.Schemas.CardCreate]) -> Operations.CreateDraft.Output {
+    .ok(.init(body: .json(.init(cards: cards))))
 }
 
 struct DraftCase: Sendable, CustomTestStringConvertible {
@@ -21,71 +22,44 @@ struct DraftCase: Sendable, CustomTestStringConvertible {
     let action: @Sendable @MainActor (CardDraft) async throws -> Void
     let calls: [String]
     let inputs: [String]
-    let error: DraftError?
-    let step: CardDraft.Step
+    var error: DraftError?
+    var cards: [Components.Schemas.CardCreate] = []
 
     var testDescription: String { name }
 }
 
 let draftCases: [DraftCase] = [
     DraftCase(
-        name: "a draft with one meaning becomes a card",
-        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], createDraft: [okDraft(doneCard)]),
+        name: "a draft with one meaning returns one card",
+        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], createDraft: [okDraft([domDraft])]),
+        action: { try await $0.request(text: "dom") },
+        calls: ["getMe", "createDraft"],
+        inputs: ["createDraft g1 dom"],
+        cards: [domDraft]
+    ),
+    DraftCase(
+        name: "a word with multiple meanings returns all cards in order",
+        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], createDraft: [okDraft([domDraft, lukDraft])]),
         action: { try await $0.request(text: "лук") },
         calls: ["getMe", "createDraft"],
-        inputs: ["createDraft g1 лук -"],
-        error: nil, step: .card(CardFields(domDraft))
+        inputs: ["createDraft g1 лук"],
+        cards: [domDraft, lukDraft]
     ),
     DraftCase(
         name: "an idiom draft sends kind idiom and keeps the idiom kind",
-        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], createDraft: [okDraft(doneIdiom)]),
+        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], createDraft: [okDraft([idiomDraft])]),
         action: { try await $0.request(text: "prosto z mostu", kind: .idiom) },
         calls: ["getMe", "createDraft"],
-        inputs: ["createDraft g1 prosto z mostu - kind=idiom"],
-        error: nil, step: .card(CardFields(idiomDraft))
+        inputs: ["createDraft g1 prosto z mostu kind=idiom"],
+        cards: [idiomDraft]
     ),
     DraftCase(
         name: "the text of a request is trimmed",
-        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], createDraft: [okDraft(doneCard)]),
+        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], createDraft: [okDraft([domDraft])]),
         action: { try await $0.request(text: " лук \n") },
         calls: ["getMe", "createDraft"],
-        inputs: ["createDraft g1 лук -"],
-        error: nil, step: .card(CardFields(domDraft))
-    ),
-    DraftCase(
-        name: "a word with more meanings gives the meanings",
-        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], createDraft: [okDraft(doneChoices)]),
-        action: { try await $0.request(text: "лук") },
-        calls: ["getMe", "createDraft"],
-        inputs: ["createDraft g1 лук -"],
-        error: nil, step: .choices(["овощ", "оружие"])
-    ),
-    DraftCase(
-        name: "a request with a meaning sends the text and the meaning",
-        answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))], createDraft: [okDraft(doneChoices), okDraft(doneCard)]
-        ),
-        action: { draft in
-            try await draft.request(text: " лук ")
-            try await draft.request(text: " лук ", meaning: "оружие")
-        },
-        calls: ["getMe", "createDraft", "createDraft"],
-        inputs: ["createDraft g1 лук -", "createDraft g1 лук оружие"],
-        error: nil, step: .card(CardFields(domDraft))
-    ),
-    DraftCase(
-        name: "a failed request with a meaning keeps the meanings",
-        answers: .init(
-            getMe: [.ok(.init(body: .json(grouped)))],
-            createDraft: [okDraft(doneChoices), .serviceUnavailable(.init(body: .json(.init(message: "ai unavailable"))))]
-        ),
-        action: { draft in
-            try await draft.request(text: "лук")
-            try await draft.request(text: "лук", meaning: "оружие")
-        },
-        calls: ["getMe", "createDraft", "createDraft"],
-        inputs: ["createDraft g1 лук -", "createDraft g1 лук оружие"],
-        error: .unavailable, step: .choices(["овощ", "оружие"])
+        inputs: ["createDraft g1 лук"],
+        cards: [domDraft]
     ),
     DraftCase(
         name: "a refused draft",
@@ -94,7 +68,7 @@ let draftCases: [DraftCase] = [
             createDraft: [.unprocessableContent(.init(body: .json(.init(error: .refused, message: "refused"))))]
         ),
         action: { try await $0.request(text: "лук") },
-        calls: ["getMe", "createDraft"], inputs: ["createDraft g1 лук -"], error: .refused, step: .idle
+        calls: ["getMe", "createDraft"], inputs: ["createDraft g1 лук"], error: .refused
     ),
     DraftCase(
         name: "an invalid draft",
@@ -103,7 +77,7 @@ let draftCases: [DraftCase] = [
             createDraft: [.unprocessableContent(.init(body: .json(.init(error: .invalid, message: "invalid"))))]
         ),
         action: { try await $0.request(text: "лук") },
-        calls: ["getMe", "createDraft"], inputs: ["createDraft g1 лук -"], error: .invalid, step: .idle
+        calls: ["getMe", "createDraft"], inputs: ["createDraft g1 лук"], error: .invalid
     ),
     DraftCase(
         name: "an unavailable model",
@@ -112,13 +86,13 @@ let draftCases: [DraftCase] = [
             createDraft: [.serviceUnavailable(.init(body: .json(.init(message: "ai unavailable"))))]
         ),
         action: { try await $0.request(text: "лук") },
-        calls: ["getMe", "createDraft"], inputs: ["createDraft g1 лук -"], error: .unavailable, step: .idle
+        calls: ["getMe", "createDraft"], inputs: ["createDraft g1 лук"], error: .unavailable
     ),
     DraftCase(
-        name: "a 200 draft with no card and no meanings",
-        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], createDraft: [okDraft(.init())]),
+        name: "a 200 draft with no cards is invalid",
+        answers: .init(getMe: [.ok(.init(body: .json(grouped)))], createDraft: [okDraft([])]),
         action: { try await $0.request(text: "лук") },
-        calls: ["getMe", "createDraft"], inputs: ["createDraft g1 лук -"], error: .invalid, step: .idle
+        calls: ["getMe", "createDraft"], inputs: ["createDraft g1 лук"], error: .invalid
     ),
     DraftCase(
         name: "a text that the server refuses",
@@ -127,7 +101,7 @@ let draftCases: [DraftCase] = [
             createDraft: [.badRequest(.init(body: .json(.init(message: "text must have 1 to 200 characters"))))]
         ),
         action: { try await $0.request(text: "лук") },
-        calls: ["getMe", "createDraft"], inputs: ["createDraft g1 лук -"], error: .badText, step: .idle
+        calls: ["getMe", "createDraft"], inputs: ["createDraft g1 лук"], error: .badText
     ),
     DraftCase(
         name: "a refused request loads the profile",
@@ -136,7 +110,7 @@ let draftCases: [DraftCase] = [
             createDraft: [.forbidden(.init(body: .json(.init(message: "AI consent is required"))))]
         ),
         action: { try await $0.request(text: "лук") },
-        calls: ["getMe", "createDraft", "getMe"], inputs: ["createDraft g1 лук -"], error: nil, step: .idle
+        calls: ["getMe", "createDraft", "getMe"], inputs: ["createDraft g1 лук"]
     ),
     DraftCase(
         name: "a server error of the request",
@@ -145,7 +119,13 @@ let draftCases: [DraftCase] = [
             createDraft: [.internalServerError(.init(body: .json(.init(message: "internal error"))))]
         ),
         action: { try await $0.request(text: "лук") },
-        calls: ["getMe", "createDraft"], inputs: ["createDraft g1 лук -"], error: .unavailable, step: .idle
+        calls: ["getMe", "createDraft"], inputs: ["createDraft g1 лук"], error: .unavailable
+    ),
+    DraftCase(
+        name: "without a group nothing is sent",
+        answers: .init(getMe: [.ok(.init(body: .json(alone)))]),
+        action: { try await $0.request(text: "лук") },
+        calls: ["getMe"], inputs: []
     ),
 ]
 
@@ -155,7 +135,7 @@ func cardDraft(_ c: DraftCase) async throws {
     let api = FakeAPI(c.answers)
     let profile = Profile(api: api)
     try await profile.load()
-    let draft = CardDraft(api: api, profile: profile)
+    let draft = CardDraft(api: api, profile: profile, collection: Cards(api: api, profile: profile))
 
     var thrown: DraftError?
     do {
@@ -167,7 +147,8 @@ func cardDraft(_ c: DraftCase) async throws {
     #expect(thrown == c.error)
     #expect(api.calls == c.calls)
     #expect(api.inputs == c.inputs)
-    #expect(draft.step == c.step)
+    #expect(draft.cards == c.cards.enumerated().map { DraftItem(id: $0.offset, fields: CardFields($0.element)) })
+    #expect(draft.waiting == false)
 }
 
 @MainActor
@@ -175,10 +156,218 @@ func cardDraft(_ c: DraftCase) async throws {
     let api = FakeAPI(.init(getMe: [.ok(.init(body: .json(grouped)))]))
     let profile = Profile(api: api)
     try await profile.load()
-    let draft = CardDraft(api: api, profile: profile)
+    let draft = CardDraft(api: api, profile: profile, collection: Cards(api: api, profile: profile))
 
     await #expect(throws: FakeAPI.Empty.self) {
         try await draft.request(text: "лук")
     }
-    #expect(draft.step == .idle)
+    #expect(draft.waiting == false)
+}
+
+struct DraftBatchCase: Sendable, CustomTestStringConvertible {
+    let name: String
+    let drafts: [Components.Schemas.CardCreate]
+    var getMe = 1
+    var createCard: [Operations.CreateCard.Output] = []
+    var updateCard: [Operations.UpdateCard.Output] = []
+    let action: @Sendable @MainActor (CardDraft) async throws -> Void
+    var error: CardError?
+    var created: [Components.Schemas.CardCreate] = []
+    var left: [Int] = []
+
+    var testDescription: String { name }
+}
+
+let createdDom: Operations.CreateCard.Output = .created(.init(body: .json(dom)))
+let createdLuk: Operations.CreateCard.Output = .created(.init(body: .json(luk)))
+let rejectedCard: Operations.CreateCard.Output = .badRequest(.init(body: .json(.init(message: "pl must have 1 to 200 characters"))))
+let forbiddenCard: Operations.CreateCard.Output = .forbidden(.init(body: .json(.init(message: "not a member of this group"))))
+
+let draftBatchCases: [DraftBatchCase] = [
+    DraftBatchCase(
+        name: "saveAll creates every card in order",
+        drafts: [domDraft, lukDraft], createCard: [createdDom, createdLuk],
+        action: {
+            let saved = try await $0.saveAll()
+            #expect(saved.count == 2)
+        },
+        created: [domDraft, lukDraft], left: []
+    ),
+    DraftBatchCase(
+        name: "saveAll failure keeps unsaved meanings",
+        drafts: [domDraft, lukDraft], createCard: [createdDom, rejectedCard],
+        action: { try await $0.saveAll() },
+        error: .rejected,
+        created: [domDraft, lukDraft], left: [1]
+    ),
+    DraftBatchCase(
+        name: "remove drops one meaning before saveAll",
+        drafts: [domDraft, lukDraft], createCard: [createdLuk],
+        action: { draft in
+            draft.remove(0)
+            let saved = try await draft.saveAll()
+            #expect(saved.count == 1)
+        },
+        created: [lukDraft], left: []
+    ),
+    DraftBatchCase(
+        name: "merge updates existing card and removes merged item",
+        drafts: [domDraft, lukDraft],
+        updateCard: [.ok(.init(body: .json(dom)))],
+        action: { draft in
+            let merged = try await draft.merge(0, into: dom.id, change: .init(alternativesPl: ["Chata"]))
+            #expect(merged == dom)
+        },
+        left: [1]
+    ),
+    DraftBatchCase(
+        name: "lost membership clears remaining drafts",
+        drafts: [domDraft, lukDraft], getMe: 2, createCard: [forbiddenCard],
+        action: {
+            let saved = try await $0.saveAll()
+            #expect(saved.isEmpty)
+        },
+        created: [domDraft], left: []
+    ),
+    DraftBatchCase(
+        name: "lost membership on second card returns created prefix and clears remaining drafts",
+        drafts: [domDraft, lukDraft], getMe: 2, createCard: [createdDom, forbiddenCard],
+        action: {
+            let saved = try await $0.saveAll()
+            #expect(saved == [dom])
+        },
+        created: [domDraft, lukDraft], left: []
+    ),
+    DraftBatchCase(
+        name: "merge returning nil clears remaining drafts",
+        drafts: [domDraft, lukDraft], getMe: 2, updateCard: [.forbidden(.init(body: .json(.init(message: "not a member of this group"))))],
+        action: { draft in
+            let merged = try await draft.merge(0, into: dom.id, change: .init(alternativesPl: ["Chata"]))
+            #expect(merged == nil)
+        },
+        left: []
+    ),
+    DraftBatchCase(
+        name: "reset clears all drafts",
+        drafts: [domDraft, lukDraft],
+        action: { $0.reset() },
+        left: []
+    ),
+]
+
+@MainActor
+@Test(arguments: draftBatchCases)
+func cardDraftBatch(_ c: DraftBatchCase) async throws {
+    let api = FakeAPI(.init(
+        getMe: Array(repeating: .ok(.init(body: .json(grouped))), count: c.getMe),
+        createCard: c.createCard,
+        updateCard: c.updateCard,
+        createDraft: [okDraft(c.drafts)]
+    ))
+    let profile = Profile(api: api)
+    try await profile.load()
+    let draft = CardDraft(api: api, profile: profile, collection: Cards(api: api, profile: profile))
+    try await draft.request(text: "лук")
+
+    var thrown: CardError?
+    do {
+        try await c.action(draft)
+    } catch let error as CardError {
+        thrown = error
+    }
+
+    #expect(thrown == c.error)
+    #expect(api.created == c.created)
+    #expect(draft.cards.map(\.id) == c.left)
+}
+
+@MainActor
+@Test func cardDraftStaleRequestDroppedAfterReset() async throws {
+    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
+    let (release, markRelease) = AsyncStream.makeStream(of: Void.self)
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            createDraft: [okDraft([domDraft, lukDraft])]
+        ),
+        holdCreateDraft: { _ in
+            markEntered.yield()
+            markEntered.finish()
+            for await _ in release { break }
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let draft = CardDraft(api: api, profile: profile, collection: Cards(api: api, profile: profile))
+
+    let task = Task { try await draft.request(text: "лук") }
+    for await _ in entered { break }
+    draft.reset()
+    markRelease.yield()
+    markRelease.finish()
+    try await task.value
+
+    #expect(draft.cards.isEmpty)
+    #expect(draft.waiting == false)
+}
+
+@MainActor
+@Test func cardDraftStaleForbiddenDoesNotClearNewBatch() async throws {
+    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
+    let (release, markRelease) = AsyncStream.makeStream(of: Void.self)
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(alone)))],
+            createDraft: [
+                .forbidden(.init(body: .json(.init(message: "not a member of this group")))),
+                okDraft([domDraft]),
+            ]
+        ),
+        holdGetMe: { call in
+            guard call == 2 else { return }
+            markEntered.yield()
+            markEntered.finish()
+            for await _ in release { break }
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let draft = CardDraft(api: api, profile: profile, collection: Cards(api: api, profile: profile))
+
+    let staleTask = Task { try await draft.request(text: "dom") }
+    for await _ in entered { break }
+    try await draft.request(text: "лук")
+    #expect(draft.cards == [DraftItem(id: 0, fields: CardFields(domDraft))])
+
+    markRelease.yield()
+    markRelease.finish()
+    try await staleTask.value
+
+    #expect(draft.cards == [DraftItem(id: 0, fields: CardFields(domDraft))])
+}
+
+@MainActor
+@Test func synonymCandidatesDeduplicatesByCardId() async throws {
+    let otherKind = Components.Schemas.Card(
+        id: "c-idiom", kind: .idiom, pl: "Dom wariatów", ru: "Сумасшедший дом",
+        examplePl: "To dom wariatów.", exampleRu: "Это сумасшедший дом.",
+        meaningRu: "суета", alternativesPl: [], alternativesRu: []
+    )
+    let api = FakeAPI(.init(
+        getMe: [.ok(.init(body: .json(grouped)))],
+        listCardsByQuery: [
+            "Dom": [.ok(.init(body: .json(.init(cards: [dom, luk, otherKind]))))],
+            "Дом": [.ok(.init(body: .json(.init(cards: [dom]))))],
+        ]
+    ))
+    let profile = Profile(api: api)
+    try await profile.load()
+    let cards = Cards(api: api, profile: profile)
+
+    let found = try await cards.synonymCandidates(pl: "Dom", ru: "Дом", kind: .translation)
+    #expect(found.map(\.id) == [dom.id, luk.id])
+    #expect(Set(api.inputs) == Set([
+        "listCards g1 Dom kind=translation limit=50",
+        "listCards g1 Дом kind=translation limit=50",
+    ]))
 }
