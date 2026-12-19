@@ -34,7 +34,7 @@ func TestBaselineTables(t *testing.T) {
 		{name: "race_events", columns: "race_id,version,user_id,attempt_id,card_id,grade,delta,score_after,created_at"},
 		{name: "race_participants", columns: "race_id,id,user_id,score,joined_at"},
 		{name: "races", columns: "group_id,id,direction,target,status,created_by,winner_id,created_at,started_at,finished_at,version"},
-		{name: "review_grade_cache", columns: "card_id,direction,answer_key,grade,explanation,created_at"},
+		{name: "review_grade_cache", columns: "card_id,direction,answer_key,grade,explanation,created_by,created_at"},
 		{name: "reviews", columns: "user_id,attempt_id,card_id,grade"},
 		{name: "sessions", columns: "id,user_id,access_token_hash,refresh_token_hash,access_expires_at,refresh_expires_at,created_at"},
 		{name: "users", columns: "id,email,password_hash,display_name,direction,ai_consent_at,reminder,group_id,created_at"},
@@ -81,6 +81,7 @@ func TestBaselineIndexes(t *testing.T) {
 		{name: "users_group_id_idx", table: "users", columns: "group_id", unique: false, partial: true},
 		{name: "card_progress_user_id_idx", table: "card_progress", columns: "user_id", unique: false, partial: false},
 		{name: "reviews_card_id_idx", table: "reviews", columns: "card_id", unique: false, partial: false},
+		{name: "review_grade_cache_created_by_idx", table: "review_grade_cache", columns: "created_by", unique: false, partial: false},
 	}
 	ctx := t.Context()
 	pool := baseline(t)
@@ -142,7 +143,7 @@ func TestBaselineRules(t *testing.T) {
 		"INSERT INTO cards (group_id, id, pl, ru, example_pl, example_ru, meaning_ru) VALUES ('" + g1 + "', '" + c1 + "', 'dom', 'дом', 'To jest dom.', 'Это дом.', 'здание'), ('" + g1 + "', '" + c3 + "', 'kot', 'кот', 'To jest kot.', 'Это кот.', 'животное')",
 		"INSERT INTO card_progress (user_id, card_id, correct, incorrect, version) VALUES ('" + u1 + "', '" + c1 + "', 1, 0, 1)",
 		"INSERT INTO reviews (user_id, attempt_id, card_id, grade) VALUES ('" + u1 + "', '" + att1 + "', '" + c1 + "', 'correct'), ('" + u1 + "', '" + att3 + "', '" + c3 + "', 'correct')",
-		"INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation) VALUES ('" + c1 + "', 'ru-pl', 'chata', 'correct', 'To też znaczy dom.'), ('" + c3 + "', 'ru-pl', 'pies', 'again', 'To inne słowo.')",
+		"INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation, created_by) VALUES ('" + c1 + "', 'ru-pl', 'chata', 'correct', 'To też znaczy dom.', '" + u1 + "'), ('" + c3 + "', 'ru-pl', 'pies', 'again', 'To inne słowo.', '" + u1 + "')",
 		"INSERT INTO races (group_id, id, direction, target, status) VALUES ('" + g1 + "', '" + r1 + "', 'ru-pl', 5, 'open')",
 		"INSERT INTO sessions (id, user_id, access_token_hash, refresh_token_hash, access_expires_at, refresh_expires_at) VALUES ('" + s1 + "', '" + u1 + "', 'ah1', 'rh1', '" + ts + "', '" + ts + "')",
 	} {
@@ -176,13 +177,14 @@ func TestBaselineRules(t *testing.T) {
 		{name: "rejects grammar card without grammar json", sql: "INSERT INTO cards (group_id, kind, pl, ru, example_pl, example_ru, meaning_ru) VALUES ('" + g1 + "', 'grammar', 'domem', '', 'Idę do ___.', '', '')", wantCode: "23514"},
 		{name: "rejects translation card with grammar json", sql: "INSERT INTO cards (group_id, kind, pl, ru, example_pl, example_ru, meaning_ru, grammar) VALUES ('" + g1 + "', 'translation', 'dom', 'дом', 'To dom.', 'Это дом.', 'здание', '{}')", wantCode: "23514"},
 		{name: "rejects review for nonexistent card", sql: "INSERT INTO reviews (user_id, attempt_id, card_id, grade) VALUES ('" + u1 + "', '" + att2 + "', '" + miss + "', 'correct')", wantCode: "23503"},
-		{name: "rejects duplicate review grade cache key", sql: "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation) VALUES ('" + c1 + "', 'ru-pl', 'chata', 'again', 'Inna odpowiedź.')", wantCode: "23505"},
-		{name: "rejects invalid review grade cache direction", sql: "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation) VALUES ('" + c1 + "', 'xx', 'chata', 'correct', 'Dobrze.')", wantCode: "23514"},
-		{name: "rejects empty review grade cache answer_key", sql: "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation) VALUES ('" + c1 + "', 'ru-pl', '', 'correct', 'Dobrze.')", wantCode: "23514"},
-		{name: "rejects invalid review grade cache grade", sql: "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation) VALUES ('" + c1 + "', 'ru-pl', 'domek', 'x', 'Dobrze.')", wantCode: "23514"},
-		{name: "rejects empty review grade cache explanation", sql: "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation) VALUES ('" + c1 + "', 'ru-pl', 'domek', 'correct', '')", wantCode: "23514"},
-		{name: "rejects 501-char review grade cache explanation", sql: "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation) VALUES ('" + c1 + "', 'ru-pl', 'domek', 'correct', '" + strings.Repeat("a", 501) + "')", wantCode: "23514"},
-		{name: "rejects review grade cache for nonexistent card", sql: "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation) VALUES ('" + miss + "', 'ru-pl', 'chata', 'correct', 'Dobrze.')", wantCode: "23503"},
+		{name: "rejects duplicate review grade cache key", sql: "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation, created_by) VALUES ('" + c1 + "', 'ru-pl', 'chata', 'again', 'Inna odpowiedź.', '" + u1 + "')", wantCode: "23505"},
+		{name: "rejects invalid review grade cache direction", sql: "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation, created_by) VALUES ('" + c1 + "', 'xx', 'chata', 'correct', 'Dobrze.', '" + u1 + "')", wantCode: "23514"},
+		{name: "rejects empty review grade cache answer_key", sql: "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation, created_by) VALUES ('" + c1 + "', 'ru-pl', '', 'correct', 'Dobrze.', '" + u1 + "')", wantCode: "23514"},
+		{name: "rejects invalid review grade cache grade", sql: "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation, created_by) VALUES ('" + c1 + "', 'ru-pl', 'domek', 'x', 'Dobrze.', '" + u1 + "')", wantCode: "23514"},
+		{name: "rejects empty review grade cache explanation", sql: "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation, created_by) VALUES ('" + c1 + "', 'ru-pl', 'domek', 'correct', '', '" + u1 + "')", wantCode: "23514"},
+		{name: "rejects 501-char review grade cache explanation", sql: "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation, created_by) VALUES ('" + c1 + "', 'ru-pl', 'domek', 'correct', '" + strings.Repeat("a", 501) + "', '" + u1 + "')", wantCode: "23514"},
+		{name: "rejects review grade cache for nonexistent card", sql: "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation, created_by) VALUES ('" + miss + "', 'ru-pl', 'chata', 'correct', 'Dobrze.', '" + u1 + "')", wantCode: "23503"},
+		{name: "rejects review grade cache for nonexistent creator", sql: "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation, created_by) VALUES ('" + c1 + "', 'ru-pl', 'domek', 'correct', 'Dobrze.', '" + miss + "')", wantCode: "23503"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -239,6 +241,7 @@ func TestBaselineRules(t *testing.T) {
 		}{
 			{name: "card_progress for u1", sql: "SELECT count(*) FROM card_progress WHERE user_id = '" + u1 + "'", want: 0},
 			{name: "reviews for u1", sql: "SELECT count(*) FROM reviews WHERE user_id = '" + u1 + "'", want: 0},
+			{name: "review_grade_cache for u1", sql: "SELECT count(*) FROM review_grade_cache WHERE created_by = '" + u1 + "'", want: 0},
 			{name: "sessions for u1", sql: "SELECT count(*) FROM sessions WHERE user_id = '" + u1 + "'", want: 0},
 			{name: "devices for u1", sql: "SELECT count(*) FROM devices WHERE user_id = '" + u1 + "'", want: 0},
 		} {

@@ -337,6 +337,8 @@ func TestCreateReview(t *testing.T) {
 		{name: "a body without a direction", sub: subOla, body: `{"attemptId":"00000000-0000-0000-0000-0000000000a1","cardId":"00000000-0000-0000-0000-000000000001","progressVersion":0,"answer":"dom"}`,
 			wantStatus: 400, wantBody: directionRule},
 		{name: "an answer of 501 characters", sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, strings.Repeat("a", 501)), wantStatus: 400, wantBody: answerRule},
+		{name: "an answer with a null character is rejected", setup: giveConsent, sub: subOla, body: reviewBody(attemptA1, cardK1.Id, 0, RuPl, "chata\x00"),
+			wantStatus: 400, wantBody: `{"message":"answer must not contain null characters"}`},
 		{name: "the first broken rule gives the text", sub: subOla, body: reviewBody(attemptA1, cardK1.Id, -1, "en-pl", "dom"), wantStatus: 400, wantBody: versionRule},
 		{name: "a body without an attempt ID", sub: subOla, body: `{"cardId":"00000000-0000-0000-0000-000000000001","progressVersion":0,"direction":"ru-pl","answer":"dom"}`,
 			wantStatus: 400, wantBody: attemptRule},
@@ -739,215 +741,283 @@ func gradeCacheRows(t *testing.T, pool *pgxpool.Pool) map[gradeCacheKey]aiGrade 
 	return m
 }
 
+func TestCreateReviewGradeCacheReuse(t *testing.T) {
+	const giveBothConsent = "UPDATE users SET ai_consent_at = now() WHERE id IN ('" + subOla + "', '" + subAdam + "');"
+	tests := []struct {
+		name         string
+		setup        string
+		card         string
+		firstDir     Direction
+		firstAnswer  string
+		secondDir    Direction
+		secondAnswer string
+		model        AIResponse
+		wantReview   Review
+		wantRow      wantProgress
+		wantCache    map[gradeCacheKey]aiGrade
+	}{
+		{
+			name:         "caches correct grade and reuses across learner and case/whitespace",
+			setup:        giveBothConsent,
+			firstDir:     RuPl,
+			firstAnswer:  "chata",
+			secondDir:    RuPl,
+			secondAnswer: "  CHATA  ",
+			model:        modelAnswer("correct", "To też znaczy dom."),
+			wantReview:   Review{Grade: Correct, Correction: "dom", Explanation: new("To też znaczy dom.")},
+			wantRow:      wantProgress{1, 0, "new", "", 1},
+			wantCache: map[gradeCacheKey]aiGrade{
+				{cardK1.Id, RuPl, "chata"}: {grade: Correct, explanation: "To też znaczy dom."},
+			},
+		},
+		{
+			name:         "caches almost grade and reuses decomposed Unicode answer",
+			setup:        giveBothConsent,
+			firstDir:     RuPl,
+			firstAnswer:  "żabka",
+			secondDir:    RuPl,
+			secondAnswer: "z\u0307abka",
+			model:        modelAnswer("almost", "Sprawdź pisownię."),
+			wantReview:   Review{Grade: Almost, Correction: "dom", Explanation: new("Sprawdź pisownię.")},
+			wantRow:      wantProgress{0, 1, "", "new", 1},
+			wantCache: map[gradeCacheKey]aiGrade{
+				{cardK1.Id, RuPl, "żabka"}: {grade: Almost, explanation: "Sprawdź pisownię."},
+			},
+		},
+		{
+			name:         "caches again grade and reuses ё/е variant",
+			setup:        giveBothConsent,
+			firstDir:     PlRu,
+			firstAnswer:  "ёлка",
+			secondDir:    PlRu,
+			secondAnswer: "елка",
+			model:        modelAnswer("again", "To inne słowo."),
+			wantReview:   Review{Grade: Again, Correction: "дом", Explanation: new("To inne słowo.")},
+			wantRow:      wantProgress{0, 1, "", "new", 1},
+			wantCache: map[gradeCacheKey]aiGrade{
+				{cardK1.Id, PlRu, "елка"}: {grade: Again, explanation: "To inne słowo."},
+			},
+		},
+		{
+			name:         "normalizes grammar card cache direction to ru-pl",
+			setup:        giveBothConsent + grammarFixture + ";",
+			card:         cardG1().Id,
+			firstDir:     RuPl,
+			firstAnswer:  "piesy",
+			secondDir:    PlRu,
+			secondAnswer: "PIESY",
+			model:        modelAnswer("again", "W liczbie mnogiej „pies” traci „e”: psy."),
+			wantReview:   Review{Grade: Again, Correction: "psy", Explanation: new("W liczbie mnogiej „pies” traci „e”: psy.")},
+			wantRow:      wantProgress{0, 1, "", "new", 1},
+			wantCache: map[gradeCacheKey]aiGrade{
+				{cardG1().Id, RuPl, "piesy"}: {grade: Again, explanation: "W liczbie mnogiej „pies” traci „e”: psy."},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			pool, srv, rodzina, _ := groupFixture(t)
+			if _, err := pool.Exec(ctx, cardFixture+";"+tt.setup); err != nil {
+				t.Fatal(err)
+			}
+			var calls atomic.Int64
+			srv.AI = func(context.Context, AIRequest) (AIResponse, error) {
+				calls.Add(1)
+				return tt.model, nil
+			}
+			cardID := cmp.Or(tt.card, cardK1.Id)
+
+			start1 := time.Now()
+			resp1 := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, reviewBody(attemptA1, cardID, 0, tt.firstDir, tt.firstAnswer))
+			end1 := time.Now()
+			if resp1.StatusCode != http.StatusCreated {
+				t.Fatalf("first status = %d, want 201 (body %s)", resp1.StatusCode, resp1.Body)
+			}
+			var got1 Review
+			if err := json.Unmarshal([]byte(resp1.Body), &got1); err != nil {
+				t.Fatalf("first body %s: %v", resp1.Body, err)
+			}
+			if !reflect.DeepEqual(got1, tt.wantReview) {
+				t.Errorf("first review = %+v, want %+v", got1, tt.wantReview)
+			}
+			checkProgress(t, progressRows(t, pool)[progressKey{subOla, cardID}], progress{}, tt.wantRow, start1, end1)
+
+			start2 := time.Now()
+			resp2 := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subAdam, reviewBody(attemptA2, cardID, 0, tt.secondDir, tt.secondAnswer))
+			end2 := time.Now()
+			if resp2.StatusCode != http.StatusCreated {
+				t.Fatalf("second status = %d, want 201 (body %s)", resp2.StatusCode, resp2.Body)
+			}
+			var got2 Review
+			if err := json.Unmarshal([]byte(resp2.Body), &got2); err != nil {
+				t.Fatalf("second body %s: %v", resp2.Body, err)
+			}
+			if !reflect.DeepEqual(got2, tt.wantReview) {
+				t.Errorf("second review = %+v, want %+v", got2, tt.wantReview)
+			}
+			checkProgress(t, progressRows(t, pool)[progressKey{subAdam, cardID}], progress{}, tt.wantRow, start2, end2)
+
+			if gotCalls := int(calls.Load()); gotCalls != 1 {
+				t.Errorf("AI calls = %d, want 1", gotCalls)
+			}
+			if gotCache := gradeCacheRows(t, pool); !maps.Equal(gotCache, tt.wantCache) {
+				t.Errorf("review_grade_cache = %+v, want %+v", gotCache, tt.wantCache)
+			}
+		})
+	}
+}
+
 func TestCreateReviewGradeCache(t *testing.T) {
 	const (
-		giveBothConsent = "UPDATE users SET ai_consent_at = now() WHERE id IN ('" + subOla + "', '" + subAdam + "');"
-		addProgress     = "INSERT INTO card_progress (user_id, card_id, correct, incorrect, last_correct_at, last_incorrect_at, version) VALUES "
-		addReview       = "INSERT INTO reviews (user_id, attempt_id, card_id, grade) VALUES "
-		addCache        = "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation) VALUES "
+		addProgress = "INSERT INTO card_progress (user_id, card_id, correct, incorrect, last_correct_at, last_incorrect_at, version) VALUES "
+		addReview   = "INSERT INTO reviews (user_id, attempt_id, card_id, grade) VALUES "
+		addCache    = "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation, created_by) VALUES "
 	)
-	type callSpec struct {
-		sub        string
+	tests := []struct {
+		name       string
+		setup      string
+		withRace   bool
+		raceScore  int
+		nilAI      bool
+		model      AIResponse
+		modelErr   error
+		duringAI   string
 		direction  Direction
 		answer     string
-		race       bool
 		wantStatus int
 		wantReview Review
 		wantRow    wantProgress
 		wantDelta  *int
 		wantScore  *int
 		wantCalls  int
-	}
-	tests := []struct {
-		name      string
-		setup     string
-		card      string
-		withRace  bool
-		raceScore int
-		nilAI     bool
-		model     AIResponse
-		modelErr  error
-		duringAI  string
-		steps     []callSpec
-		wantCache map[gradeCacheKey]aiGrade
+		wantCache  map[gradeCacheKey]aiGrade
 	}{
 		{
-			name:  "caches correct grade and reuses across learner and case/whitespace",
-			setup: giveBothConsent,
-			model: modelAnswer("correct", "To też znaczy dom."),
-			steps: []callSpec{
-				{sub: subOla, direction: RuPl, answer: "chata", wantStatus: 201,
-					wantReview: Review{Grade: Correct, Correction: "dom", Explanation: new("To też znaczy dom.")},
-					wantRow:    wantProgress{1, 0, "new", "", 1}, wantCalls: 1},
-				{sub: subAdam, direction: RuPl, answer: "  CHATA  ", wantStatus: 201,
-					wantReview: Review{Grade: Correct, Correction: "dom", Explanation: new("To też znaczy dom.")},
-					wantRow:    wantProgress{1, 0, "new", "", 1}, wantCalls: 1},
-			},
+			name:       "serves cache hit when AI caller is nil",
+			setup:      giveConsent + addCache + "('" + cardK1.Id + "', 'ru-pl', 'chata', 'correct', 'To też znaczy dom.', '" + subOla + "');",
+			nilAI:      true,
+			direction:  RuPl,
+			answer:     "chata",
+			wantStatus: 201,
+			wantReview: Review{Grade: Correct, Correction: "dom", Explanation: new("To też znaczy dom.")},
+			wantRow:    wantProgress{1, 0, "new", "", 1},
 			wantCache: map[gradeCacheKey]aiGrade{
 				{cardK1.Id, RuPl, "chata"}: {grade: Correct, explanation: "To też znaczy dom."},
 			},
 		},
 		{
-			name:  "caches almost grade and reuses decomposed Unicode answer",
-			setup: giveBothConsent,
-			model: modelAnswer("almost", "Sprawdź pisownię."),
-			steps: []callSpec{
-				{sub: subOla, direction: RuPl, answer: "żabka", wantStatus: 201,
-					wantReview: Review{Grade: Almost, Correction: "dom", Explanation: new("Sprawdź pisownię.")},
-					wantRow:    wantProgress{0, 1, "", "new", 1}, wantCalls: 1},
-				{sub: subAdam, direction: RuPl, answer: "z\u0307abka", wantStatus: 201,
-					wantReview: Review{Grade: Almost, Correction: "dom", Explanation: new("Sprawdź pisownię.")},
-					wantRow:    wantProgress{0, 1, "", "new", 1}, wantCalls: 1},
-			},
-			wantCache: map[gradeCacheKey]aiGrade{
-				{cardK1.Id, RuPl, "żabka"}: {grade: Almost, explanation: "Sprawdź pisownię."},
-			},
-		},
-		{
-			name:  "caches again grade and reuses ё/е variant",
-			setup: giveBothConsent,
-			model: modelAnswer("again", "To inne słowo."),
-			steps: []callSpec{
-				{sub: subOla, direction: PlRu, answer: "ёлка", wantStatus: 201,
-					wantReview: Review{Grade: Again, Correction: "дом", Explanation: new("To inne słowo.")},
-					wantRow:    wantProgress{0, 1, "", "new", 1}, wantCalls: 1},
-				{sub: subAdam, direction: PlRu, answer: "елка", wantStatus: 201,
-					wantReview: Review{Grade: Again, Correction: "дом", Explanation: new("To inne słowo.")},
-					wantRow:    wantProgress{0, 1, "", "new", 1}, wantCalls: 1},
-			},
-			wantCache: map[gradeCacheKey]aiGrade{
-				{cardK1.Id, PlRu, "елка"}: {grade: Again, explanation: "To inne słowo."},
-			},
-		},
-		{
-			name:  "serves cache hit when AI caller is nil",
-			setup: giveConsent + addCache + "('" + cardK1.Id + "', 'ru-pl', 'chata', 'correct', 'To też znaczy dom.');",
-			nilAI: true,
-			steps: []callSpec{
-				{sub: subOla, direction: RuPl, answer: "chata", wantStatus: 201,
-					wantReview: Review{Grade: Correct, Correction: "dom", Explanation: new("To też znaczy dom.")},
-					wantRow:    wantProgress{1, 0, "new", "", 1}},
-			},
-			wantCache: map[gradeCacheKey]aiGrade{
-				{cardK1.Id, RuPl, "chata"}: {grade: Correct, explanation: "To też znaczy dom."},
-			},
-		},
-		{
-			name:  "isolates directions for translation cards",
-			setup: giveConsent + addCache + "('" + cardK1.Id + "', 'ru-pl', 'chata', 'correct', 'To też znaczy dom.');",
-			model: modelAnswer("again", "To polskie słowo."),
-			steps: []callSpec{
-				{sub: subOla, direction: PlRu, answer: "chata", wantStatus: 201,
-					wantReview: Review{Grade: Again, Correction: "дом", Explanation: new("To polskie słowo.")},
-					wantRow:    wantProgress{0, 1, "", "new", 1}, wantCalls: 1},
-			},
+			name:       "isolates directions for translation cards",
+			setup:      giveConsent + addCache + "('" + cardK1.Id + "', 'ru-pl', 'chata', 'correct', 'To też znaczy dom.', '" + subOla + "');",
+			model:      modelAnswer("again", "To polskie słowo."),
+			direction:  PlRu,
+			answer:     "chata",
+			wantStatus: 201,
+			wantReview: Review{Grade: Again, Correction: "дом", Explanation: new("To polskie słowo.")},
+			wantRow:    wantProgress{0, 1, "", "new", 1},
+			wantCalls:  1,
 			wantCache: map[gradeCacheKey]aiGrade{
 				{cardK1.Id, RuPl, "chata"}: {grade: Correct, explanation: "To też znaczy dom."},
 				{cardK1.Id, PlRu, "chata"}: {grade: Again, explanation: "To polskie słowo."},
 			},
 		},
 		{
-			name:  "normalizes grammar card cache direction to ru-pl",
-			setup: giveBothConsent + grammarFixture + ";",
-			card:  cardG1().Id,
-			model: modelAnswer("again", "W liczbie mnogiej „pies” traci „e”: psy."),
-			steps: []callSpec{
-				{sub: subOla, direction: RuPl, answer: "piesy", wantStatus: 201,
-					wantReview: Review{Grade: Again, Correction: "psy", Explanation: new("W liczbie mnogiej „pies” traci „e”: psy.")},
-					wantRow:    wantProgress{0, 1, "", "new", 1}, wantCalls: 1},
-				{sub: subAdam, direction: PlRu, answer: "PIESY", wantStatus: 201,
-					wantReview: Review{Grade: Again, Correction: "psy", Explanation: new("W liczbie mnogiej „pies” traci „e”: psy.")},
-					wantRow:    wantProgress{0, 1, "", "new", 1}, wantCalls: 1},
-			},
-			wantCache: map[gradeCacheKey]aiGrade{
-				{cardG1().Id, RuPl, "piesy"}: {grade: Again, explanation: "W liczbie mnogiej „pies” traci „e”: psy."},
-			},
-		},
-		{
-			name:  "keeps Polish diacritics distinct in answer_key",
-			setup: giveConsent + addCache + "('" + cardK1.Id + "', 'ru-pl', 'łuk', 'again', 'Łuk to broń.');",
-			model: modelAnswer("again", "Nieznane słowo."),
-			steps: []callSpec{
-				{sub: subOla, direction: RuPl, answer: "luk", wantStatus: 201,
-					wantReview: Review{Grade: Again, Correction: "dom", Explanation: new("Nieznane słowo.")},
-					wantRow:    wantProgress{0, 1, "", "new", 1}, wantCalls: 1},
-			},
+			name:       "keeps Polish diacritics distinct in answer_key",
+			setup:      giveConsent + addCache + "('" + cardK1.Id + "', 'ru-pl', 'łuk', 'again', 'Łuk to broń.', '" + subOla + "');",
+			model:      modelAnswer("again", "Nieznane słowo."),
+			direction:  RuPl,
+			answer:     "luk",
+			wantStatus: 201,
+			wantReview: Review{Grade: Again, Correction: "dom", Explanation: new("Nieznane słowo.")},
+			wantRow:    wantProgress{0, 1, "", "new", 1},
+			wantCalls:  1,
 			wantCache: map[gradeCacheKey]aiGrade{
 				{cardK1.Id, RuPl, "łuk"}: {grade: Again, explanation: "Łuk to broń."},
 				{cardK1.Id, RuPl, "luk"}: {grade: Again, explanation: "Nieznane słowo."},
 			},
 		},
 		{
-			name:  "skips cache when learner has no AI consent",
-			setup: addCache + "('" + cardK1.Id + "', 'ru-pl', 'chata', 'correct', 'To też znaczy dom.');",
-			steps: []callSpec{
-				{sub: subOla, direction: RuPl, answer: "chata", wantStatus: 201,
-					wantReview: Review{Grade: Again, Correction: "dom"},
-					wantRow:    wantProgress{0, 1, "", "new", 1}},
-			},
+			name:       "skips cache when learner has no AI consent",
+			setup:      addCache + "('" + cardK1.Id + "', 'ru-pl', 'chata', 'correct', 'To też znaczy dom.', '" + subOla + "');",
+			direction:  RuPl,
+			answer:     "chata",
+			wantStatus: 201,
+			wantReview: Review{Grade: Again, Correction: "dom"},
+			wantRow:    wantProgress{0, 1, "", "new", 1},
 			wantCache: map[gradeCacheKey]aiGrade{
 				{cardK1.Id, RuPl, "chata"}: {grade: Correct, explanation: "To też znaczy dom."},
 			},
 		},
 		{
-			name:     "does not populate cache when AI call fails",
-			setup:    giveConsent,
-			modelErr: &AIError{Status: 529},
-			steps: []callSpec{
-				{sub: subOla, direction: RuPl, answer: "chata", wantStatus: 503, wantCalls: 1},
-			},
-			wantCache: map[gradeCacheKey]aiGrade{},
+			name:       "does not populate cache when AI call fails",
+			setup:      giveConsent,
+			modelErr:   &AIError{Status: 529},
+			direction:  RuPl,
+			answer:     "chata",
+			wantStatus: 503,
+			wantCalls:  1,
+			wantCache:  map[gradeCacheKey]aiGrade{},
 		},
 		{
-			name:     "does not cache stale grade when card is edited during AI call",
-			setup:    giveConsent,
-			model:    modelAnswer("correct", "Stara ocena."),
-			duringAI: "UPDATE cards SET meaning_ru = 'жилой дом' WHERE id = '" + cardK1.Id + "'",
-			steps: []callSpec{
-				{sub: subOla, direction: RuPl, answer: "chata", wantStatus: 201,
-					wantReview: Review{Grade: Correct, Correction: "dom", Explanation: new("Stara ocena.")},
-					wantRow:    wantProgress{1, 0, "new", "", 1}, wantCalls: 1},
-			},
-			wantCache: map[gradeCacheKey]aiGrade{},
+			name:       "does not cache stale grade when card is edited during AI call",
+			setup:      giveConsent,
+			model:      modelAnswer("correct", "Stara ocena."),
+			duringAI:   "UPDATE cards SET meaning_ru = 'жилой дом' WHERE id = '" + cardK1.Id + "'",
+			direction:  RuPl,
+			answer:     "chata",
+			wantStatus: 201,
+			wantReview: Review{Grade: Correct, Correction: "dom", Explanation: new("Stara ocena.")},
+			wantRow:    wantProgress{1, 0, "new", "", 1},
+			wantCalls:  1,
+			wantCache:  map[gradeCacheKey]aiGrade{},
 		},
 		{
-			name:     "uses cache during active race for correct grade without calling AI",
-			setup:    giveConsent + addCache + "('" + cardK1.Id + "', 'ru-pl', 'chata', 'correct', 'To też znaczy dom.');",
-			withRace: true,
-			steps: []callSpec{
-				{sub: subOla, direction: RuPl, answer: "chata", race: true, wantStatus: 201,
-					wantReview: Review{Grade: Correct, Correction: "dom", Explanation: new("To też znaczy dom.")},
-					wantRow:    wantProgress{1, 0, "new", "", 1}, wantDelta: new(1), wantScore: new(1)},
-			},
+			name:       "uses cache during active race for correct grade without calling AI",
+			setup:      giveConsent + addCache + "('" + cardK1.Id + "', 'ru-pl', 'chata', 'correct', 'To też znaczy dom.', '" + subOla + "');",
+			withRace:   true,
+			direction:  RuPl,
+			answer:     "chata",
+			wantStatus: 201,
+			wantReview: Review{Grade: Correct, Correction: "dom", Explanation: new("To też znaczy dom.")},
+			wantRow:    wantProgress{1, 0, "new", "", 1},
+			wantDelta:  new(1),
+			wantScore:  new(1),
 			wantCache: map[gradeCacheKey]aiGrade{
 				{cardK1.Id, RuPl, "chata"}: {grade: Correct, explanation: "To też znaczy dom."},
 			},
 		},
 		{
-			name:      "uses cache during active race for again grade without calling AI",
-			setup:     giveConsent + addCache + "('" + cardK1.Id + "', 'ru-pl', 'pies', 'again', 'To zwierzę.');",
-			withRace:  true,
-			raceScore: 1,
-			steps: []callSpec{
-				{sub: subOla, direction: RuPl, answer: "pies", race: true, wantStatus: 201,
-					wantReview: Review{Grade: Again, Correction: "dom", Explanation: new("To zwierzę.")},
-					wantRow:    wantProgress{0, 1, "", "new", 1}, wantDelta: new(-1), wantScore: new(0)},
-			},
+			name:       "uses cache during active race for again grade without calling AI",
+			setup:      giveConsent + addCache + "('" + cardK1.Id + "', 'ru-pl', 'pies', 'again', 'To zwierzę.', '" + subOla + "');",
+			withRace:   true,
+			raceScore:  1,
+			direction:  RuPl,
+			answer:     "pies",
+			wantStatus: 201,
+			wantReview: Review{Grade: Again, Correction: "dom", Explanation: new("To zwierzę.")},
+			wantRow:    wantProgress{0, 1, "", "new", 1},
+			wantDelta:  new(-1),
+			wantScore:  new(0),
 			wantCache: map[gradeCacheKey]aiGrade{
 				{cardK1.Id, RuPl, "pies"}: {grade: Again, explanation: "To zwierzę."},
 			},
 		},
 		{
-			name:     "uses cache during active race and floors score at zero",
-			setup:    giveConsent + addCache + "('" + cardK1.Id + "', 'ru-pl', 'pies', 'again', 'To zwierzę.');",
-			withRace: true,
-			steps: []callSpec{
-				{sub: subOla, direction: RuPl, answer: "pies", race: true, wantStatus: 201,
-					wantReview: Review{Grade: Again, Correction: "dom", Explanation: new("To zwierzę.")},
-					wantRow:    wantProgress{0, 1, "", "new", 1}, wantDelta: new(0), wantScore: new(0)},
-			},
+			name:       "populates cache on active race cache miss",
+			setup:      giveConsent,
+			withRace:   true,
+			model:      modelAnswer("correct", "To też znaczy dom."),
+			direction:  RuPl,
+			answer:     "chata",
+			wantStatus: 201,
+			wantReview: Review{Grade: Correct, Correction: "dom", Explanation: new("To też znaczy dom.")},
+			wantRow:    wantProgress{1, 0, "new", "", 1},
+			wantDelta:  new(1),
+			wantScore:  new(1),
+			wantCalls:  1,
 			wantCache: map[gradeCacheKey]aiGrade{
-				{cardK1.Id, RuPl, "pies"}: {grade: Again, explanation: "To zwierzę."},
+				{cardK1.Id, RuPl, "chata"}: {grade: Correct, explanation: "To też znaczy dom."},
 			},
 		},
 		{
@@ -955,12 +1025,12 @@ func TestCreateReviewGradeCache(t *testing.T) {
 			setup: giveConsent +
 				addProgress + "('" + subOla + "', '" + cardK1.Id + "', 0, 1, NULL, now() - interval '1 hour', 1);" +
 				addReview + "('" + subOla + "', '" + attemptA1 + "', '" + cardK1.Id + "', 'again');" +
-				addCache + "('" + cardK1.Id + "', 'ru-pl', 'chata', 'correct', 'To też znaczy dom.');",
-			steps: []callSpec{
-				{sub: subOla, direction: RuPl, answer: "chata", wantStatus: 200,
-					wantReview: Review{Grade: Again, Correction: "dom"},
-					wantRow:    wantProgress{0, 1, "", "kept", 1}},
-			},
+				addCache + "('" + cardK1.Id + "', 'ru-pl', 'chata', 'correct', 'To też znaczy dom.', '" + subOla + "');",
+			direction:  RuPl,
+			answer:     "chata",
+			wantStatus: 200,
+			wantReview: Review{Grade: Again, Correction: "dom"},
+			wantRow:    wantProgress{0, 1, "", "kept", 1},
 			wantCache: map[gradeCacheKey]aiGrade{
 				{cardK1.Id, RuPl, "chata"}: {grade: Correct, explanation: "To też znaczy dom."},
 			},
@@ -999,46 +1069,40 @@ func TestCreateReviewGradeCache(t *testing.T) {
 					return tt.model, tt.modelErr
 				}
 			}
-			cardID := cmp.Or(tt.card, cardK1.Id)
-			for i, step := range tt.steps {
-				before := progressRows(t, pool)[progressKey{step.sub, cardID}]
-				rc := ReviewCreate{AttemptId: attemptA1, CardId: cardID, ProgressVersion: 0, Direction: step.direction, Answer: step.answer}
-				if i > 0 {
-					rc.AttemptId = attemptA2
+			before := progressRows(t, pool)[progressKey{subOla, cardK1.Id}]
+			rc := ReviewCreate{AttemptId: attemptA1, CardId: cardK1.Id, ProgressVersion: 0, Direction: tt.direction, Answer: tt.answer}
+			if tt.withRace {
+				rc.RaceId = new(raceID)
+			}
+			body, err := json.Marshal(rc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, string(body))
+			end := time.Now()
+			if resp.StatusCode != tt.wantStatus {
+				t.Fatalf("status = %d, want %d (body %s)", resp.StatusCode, tt.wantStatus, resp.Body)
+			}
+			if gotCalls := int(calls.Load()); gotCalls != tt.wantCalls {
+				t.Errorf("AI calls = %d, want %d", gotCalls, tt.wantCalls)
+			}
+			if tt.wantStatus == http.StatusOK || tt.wantStatus == http.StatusCreated {
+				var got Review
+				if err := json.Unmarshal([]byte(resp.Body), &got); err != nil {
+					t.Fatalf("body %s: %v", resp.Body, err)
 				}
-				if step.race {
-					rc.RaceId = new(raceID)
-				}
-				body, err := json.Marshal(rc)
-				if err != nil {
-					t.Fatal(err)
-				}
-				start := time.Now()
-				resp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", step.sub, string(body))
-				end := time.Now()
-				if resp.StatusCode != step.wantStatus {
-					t.Fatalf("step %d status = %d, want %d (body %s)", i, resp.StatusCode, step.wantStatus, resp.Body)
-				}
-				if gotCalls := int(calls.Load()); gotCalls != step.wantCalls {
-					t.Errorf("step %d AI calls = %d, want %d", i, gotCalls, step.wantCalls)
-				}
-				if step.wantStatus == http.StatusOK || step.wantStatus == http.StatusCreated {
-					var got Review
-					if err := json.Unmarshal([]byte(resp.Body), &got); err != nil {
-						t.Fatalf("step %d body %s: %v", i, resp.Body, err)
+				if tt.withRace {
+					if got.Race == nil || got.Race.Delta != *tt.wantDelta || got.Race.ScoreAfter != *tt.wantScore {
+						t.Errorf("race = %+v, want delta=%d score=%d", got.Race, *tt.wantDelta, *tt.wantScore)
 					}
-					if step.race {
-						if got.Race == nil || got.Race.Delta != *step.wantDelta || got.Race.ScoreAfter != *step.wantScore {
-							t.Errorf("step %d race = %+v, want delta=%d score=%d", i, got.Race, *step.wantDelta, *step.wantScore)
-						}
-						got.Race = nil
-					}
-					if !reflect.DeepEqual(got, step.wantReview) {
-						t.Errorf("step %d review = %+v, want %+v", i, got, step.wantReview)
-					}
-					after := progressRows(t, pool)[progressKey{step.sub, cardID}]
-					checkProgress(t, after, before, step.wantRow, start, end)
+					got.Race = nil
 				}
+				if !reflect.DeepEqual(got, tt.wantReview) {
+					t.Errorf("review = %+v, want %+v", got, tt.wantReview)
+				}
+				after := progressRows(t, pool)[progressKey{subOla, cardK1.Id}]
+				checkProgress(t, after, before, tt.wantRow, start, end)
 			}
 			if gotCache := gradeCacheRows(t, pool); !maps.Equal(gotCache, tt.wantCache) {
 				t.Errorf("review_grade_cache = %+v, want %+v", gotCache, tt.wantCache)

@@ -475,7 +475,7 @@ paths:
     post:
       operationId: createReview
       summary: Grade an answer of the signed-in learner to a card and count it.
-      description: An answer that matches no term of the card goes to the AI model when the learner has AI consent. Without consent, its grade is again.
+      description: An answer that matches no term of the card reuses a cached AI grade for that card, direction, and normalized answer when available, or goes to the AI model when the learner has AI consent. Editing or archiving a card clears its cached grades, and deleting an account deletes cache rows populated by that learner. Without consent, its grade is again.
       requestBody:
         required: true
         content:

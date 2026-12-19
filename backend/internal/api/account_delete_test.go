@@ -53,6 +53,13 @@ func TestDeleteMeWithRemainingMember(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO devices (token, user_id, environment) VALUES ($1, $2, 'production')", fmt.Sprintf("%064x", 99), subAdam); err != nil {
 		t.Fatalf("insert adam device: %v", err)
 	}
+	if _, err := pool.Exec(ctx,
+		"INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation, created_by) VALUES "+
+			"($1, 'ru-pl', 'chata', 'correct', 'To też znaczy dom.', $2), "+
+			"($3, 'ru-pl', 'domek', 'correct', 'Dobrze.', $4)",
+		cards[0], subOla, cards[1], subAdam); err != nil {
+		t.Fatalf("insert review_grade_cache rows: %v", err)
+	}
 
 	resp := callHandler(srv, http.MethodDelete, "/v1/me", subOla, "")
 	if resp.StatusCode != http.StatusNoContent {
@@ -74,6 +81,12 @@ func TestDeleteMeWithRemainingMember(t *testing.T) {
 	}
 	if n := countQuery(t, pool, "SELECT COUNT(*) FROM reviews WHERE user_id = $1", subOla); n != 0 {
 		t.Errorf("reviews count for Ola = %d, want 0", n)
+	}
+	if n := countQuery(t, pool, "SELECT COUNT(*) FROM review_grade_cache WHERE created_by = $1", subOla); n != 0 {
+		t.Errorf("review_grade_cache count for Ola = %d, want 0", n)
+	}
+	if n := countQuery(t, pool, "SELECT COUNT(*) FROM review_grade_cache WHERE created_by = $1", subAdam); n != 1 {
+		t.Errorf("review_grade_cache count for Adam = %d, want 1", n)
 	}
 	if n := countQuery(t, pool, "SELECT COUNT(*) FROM devices WHERE user_id = $1", subOla); n != 0 {
 		t.Errorf("devices count for Ola = %d, want 0", n)

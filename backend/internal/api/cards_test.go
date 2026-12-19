@@ -811,6 +811,54 @@ func TestArchiveCard(t *testing.T) {
 	}
 }
 
+func TestArchiveCardClearsGradeCache(t *testing.T) {
+	seedCache := "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation, created_by) VALUES " +
+		"('" + cardK1.Id + "', 'ru-pl', 'chata', 'correct', 'To też znaczy dom.', '" + subOla + "'), " +
+		"('" + cardG1().Id + "', 'ru-pl', 'piesy', 'again', 'Forma to psy.', '" + subOla + "'), " +
+		"('" + cardK3.Id + "', 'ru-pl', 'robota', 'correct', 'Dobrze.', '" + subEwa + "')"
+	allRows := map[gradeCacheKey]aiGrade{
+		{cardK1.Id, RuPl, "chata"}:   {grade: Correct, explanation: "To też znaczy dom."},
+		{cardG1().Id, RuPl, "piesy"}: {grade: Again, explanation: "Forma to psy."},
+		{cardK3.Id, RuPl, "robota"}:  {grade: Correct, explanation: "Dobrze."},
+	}
+	withoutK1 := map[gradeCacheKey]aiGrade{
+		{cardG1().Id, RuPl, "piesy"}: {grade: Again, explanation: "Forma to psy."},
+		{cardK3.Id, RuPl, "robota"}:  {grade: Correct, explanation: "Dobrze."},
+	}
+	withoutG1 := map[gradeCacheKey]aiGrade{
+		{cardK1.Id, RuPl, "chata"}:  {grade: Correct, explanation: "To też znaczy dom."},
+		{cardK3.Id, RuPl, "robota"}: {grade: Correct, explanation: "Dobrze."},
+	}
+	tests := []struct {
+		name       string
+		sub        string
+		card       string
+		wantStatus int
+		wantCache  map[gradeCacheKey]aiGrade
+	}{
+		{name: "archiving translation card clears only its cache", sub: subOla, card: cardK1.Id, wantStatus: 204, wantCache: withoutK1},
+		{name: "archiving grammar card clears only its cache", sub: subOla, card: cardG1().Id, wantStatus: 204, wantCache: withoutG1},
+		{name: "wrong group preserves cache", sub: subEwa, card: cardK1.Id, wantStatus: 403, wantCache: allRows},
+		{name: "card of another group preserves its cache", sub: subOla, card: cardK3.Id, wantStatus: 404, wantCache: allRows},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			pool, srv, rodzina, _ := groupFixture(t)
+			if _, err := pool.Exec(ctx, cardFixture+";"+grammarFixture+";"+seedCache); err != nil {
+				t.Fatal(err)
+			}
+			resp := callHandler(srv, http.MethodDelete, "/v1/groups/"+rodzina+"/cards/"+tt.card, tt.sub, "")
+			if resp.StatusCode != tt.wantStatus {
+				t.Fatalf("status = %d, want %d (body %s)", resp.StatusCode, tt.wantStatus, resp.Body)
+			}
+			if got := gradeCacheRows(t, pool); !maps.Equal(got, tt.wantCache) {
+				t.Errorf("review_grade_cache = %+v, want %+v", got, tt.wantCache)
+			}
+		})
+	}
+}
+
 func TestCheckGrammarCard(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -1019,16 +1067,16 @@ func BenchmarkListCardsEmptyQuery(b *testing.B) {
 }
 
 func TestPatchCardInvalidatesGradeCache(t *testing.T) {
-	seedCache := "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation) VALUES " +
-		"('" + cardK1.Id + "', 'ru-pl', 'chata', 'correct', 'To też znaczy dom.'), " +
-		"('" + cardK1.Id + "', 'pl-ru', 'домик', 'almost', 'Blisko.'), " +
-		"('" + cardG1().Id + "', 'ru-pl', 'piesy', 'again', 'Forma to psy.'), " +
-		"('" + cardK3.Id + "', 'ru-pl', 'robota', 'correct', 'Dobrze.')"
+	seedCache := "INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation, created_by) VALUES " +
+		"('" + cardK1.Id + "', 'ru-pl', 'chata', 'correct', 'To też znaczy dom.', '" + subOla + "'), " +
+		"('" + cardK1.Id + "', 'pl-ru', 'домик', 'almost', 'Blisko.', '" + subOla + "'), " +
+		"('" + cardG1().Id + "', 'ru-pl', 'piesy', 'again', 'Forma to psy.', '" + subOla + "'), " +
+		"('" + cardK3.Id + "', 'ru-pl', 'robota', 'correct', 'Dobrze.', '" + subEwa + "')"
 	allRows := map[gradeCacheKey]aiGrade{
-		{cardK1.Id, RuPl, "chata"}:    {grade: Correct, explanation: "To też znaczy dom."},
-		{cardK1.Id, PlRu, "домик"}:    {grade: Almost, explanation: "Blisko."},
-		{cardG1().Id, RuPl, "piesy"}:  {grade: Again, explanation: "Forma to psy."},
-		{cardK3.Id, RuPl, "robota"}:   {grade: Correct, explanation: "Dobrze."},
+		{cardK1.Id, RuPl, "chata"}:   {grade: Correct, explanation: "To też znaczy dom."},
+		{cardK1.Id, PlRu, "домик"}:   {grade: Almost, explanation: "Blisko."},
+		{cardG1().Id, RuPl, "piesy"}: {grade: Again, explanation: "Forma to psy."},
+		{cardK3.Id, RuPl, "robota"}:  {grade: Correct, explanation: "Dobrze."},
 	}
 	withoutK1 := map[gradeCacheKey]aiGrade{
 		{cardG1().Id, RuPl, "piesy"}: {grade: Again, explanation: "Forma to psy."},
@@ -1043,9 +1091,9 @@ func TestPatchCardInvalidatesGradeCache(t *testing.T) {
 		wantCache  map[gradeCacheKey]aiGrade
 	}{
 		{name: "validation error preserves cache", sub: subOla, card: cardK1.Id, body: `{"pl":""}`, wantStatus: 400, wantCache: allRows},
+		{name: "three-word pl failure preserves cache", sub: subOla, card: cardK1.Id, body: `{"pl":"nie podejmuję się"}`, wantStatus: 400, wantCache: allRows},
 		{name: "wrong group preserves cache", sub: subEwa, card: cardK1.Id, body: `{"pl":"nowy"}`, wantStatus: 403, wantCache: allRows},
-		{name: "archived card preserves cache", sub: subOla, card: cardK2.Id, body: `{"pl":"nowy"}`, wantStatus: 404, wantCache: allRows},
-		{name: "unknown card preserves cache", sub: subOla, card: "00000000-0000-0000-0000-000000000009", body: `{"pl":"nowy"}`, wantStatus: 404, wantCache: allRows},
+		{name: "card of another group preserves its cache", sub: subOla, card: cardK3.Id, body: `{"pl":"nowy"}`, wantStatus: 404, wantCache: allRows},
 		{name: "grammar card conflict preserves cache", sub: subOla, card: cardG1().Id, body: `{"pl":"psa"}`, wantStatus: 409, wantCache: allRows},
 		{name: "field edit clears only edited card cache", sub: subOla, card: cardK1.Id, body: `{"meaningRu":"dom mieszkalny"}`, wantStatus: 200, wantCache: withoutK1},
 		{name: "empty patch clears only edited card cache", sub: subOla, card: cardK1.Id, body: `{}`, wantStatus: 200, wantCache: withoutK1},
@@ -1073,7 +1121,7 @@ func TestPatchCardDuringInFlightAIGrade(t *testing.T) {
 	pool, srv, rodzina, _ := groupFixture(t)
 	setup := cardFixture + ";" +
 		"UPDATE users SET ai_consent_at = now() WHERE id IN ('" + subOla + "', '" + subAdam + "');" +
-		"INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation) VALUES ('" + cardK1.Id + "', 'ru-pl', 'inny', 'again', 'Stara odpowiedź.');"
+		"INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation, created_by) VALUES ('" + cardK1.Id + "', 'ru-pl', 'inny', 'again', 'Stara odpowiedź.', '" + subOla + "');"
 	if _, err := pool.Exec(ctx, setup); err != nil {
 		t.Fatal(err)
 	}
@@ -1117,5 +1165,47 @@ func TestPatchCardDuringInFlightAIGrade(t *testing.T) {
 	}
 	if got := gradeCacheRows(t, pool); !maps.Equal(got, wantCache) {
 		t.Errorf("cache after second review = %+v, want %+v", got, wantCache)
+	}
+}
+
+func TestCreateReviewPostAILockBlocksConcurrentEdit(t *testing.T) {
+	ctx := t.Context()
+	pool, srv, rodzina, _ := groupFixture(t)
+	if _, err := pool.Exec(ctx, cardFixture+";"+giveConsent); err != nil {
+		t.Fatal(err)
+	}
+	held, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Rollback(ctx) }()
+	if _, err := held.Exec(ctx, "SELECT kind FROM cards WHERE id = $1 FOR UPDATE", cardK1.Id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := held.Exec(ctx, "UPDATE cards SET meaning_ru = 'dom mieszkalny' WHERE id = $1", cardK1.Id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := held.Exec(ctx, "DELETE FROM review_grade_cache WHERE card_id = $1", cardK1.Id); err != nil {
+		t.Fatal(err)
+	}
+
+	srv.AI = func(context.Context, AIRequest) (AIResponse, error) {
+		return modelAnswer("correct", "Stary model."), nil
+	}
+	done := make(chan testResponse, 1)
+	go func() {
+		done <- callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/reviews", subOla, reviewBody(attemptA1, cardK1.Id, 0, RuPl, "chata"))
+	}()
+
+	waitForLockWaits(t, pool, 1)
+	if err := held.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	resp := <-done
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("review status = %d, want 201 (body %s)", resp.StatusCode, resp.Body)
+	}
+	if got := gradeCacheRows(t, pool); len(got) != 0 {
+		t.Errorf("review_grade_cache after concurrent edit commit = %+v, want empty", got)
 	}
 }

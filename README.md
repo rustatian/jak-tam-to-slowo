@@ -15,7 +15,7 @@ An iOS app for Russian speakers who learn Polish words, idioms, and grammar. Gro
 ## Repository layout
 
 - `app/`: SwiftUI app for iOS 26 with cached profile startup and split request timeouts.
-- `backend/`: Go Cloud Run API service (`api`), migration runner (`migrate`), and user admin CLI (`admin`) backed by Cloud SQL PostgreSQL 18 and Vertex AI (`gemini-helium`, `global`). The API initializes the database pool, Vertex AI, and APNs in parallel before binding `:8080`, while `/ready` reports database readiness.
+- `backend/`: Go Cloud Run API service (`api`), migration runner (`migrate`), and user admin CLI (`admin`) backed by Cloud SQL PostgreSQL 18 and Vertex AI (`gemini-helium`, `global`). The API initializes the database pool, Vertex AI, and APNs in parallel before binding `:8080`, while `/ready` reports database readiness. The `review_grade_cache` table caches Vertex AI review grades in PostgreSQL and clears them on card edits, card archiving, or account deletion.
 - `api/openapi.yaml`: OpenAPI contract that generates the Go server types and the Swift client.
 - `infra/terraform/`: Google Cloud Terraform configuration for Cloud Run, Cloud SQL, Artifact Registry, Secret Manager, monitoring alerts, and IAM.
 - `.github/workflows/testflight-renewal.yml`: Scheduled workflow that archives and uploads a fresh TestFlight build every two months so builds do not expire after 90 days.
