@@ -253,7 +253,7 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request) {
 	var card Card
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var kind CardKind
-		if err := tx.QueryRow(ctx, "SELECT kind FROM cards WHERE group_id = $1 AND id = $2 AND NOT archived",
+		if err := tx.QueryRow(ctx, "SELECT kind FROM cards WHERE group_id = $1 AND id = $2 AND NOT archived FOR UPDATE",
 			groupID, cardID).Scan(&kind); err != nil {
 			return err
 		}
@@ -272,6 +272,10 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request) {
 				"WHERE group_id = $1 AND id = $2 AND NOT archived AND kind IN ('translation', 'idiom') RETURNING "+cardColumns,
 			groupID, cardID,
 			update.Pl, update.Ru, update.ExamplePl, update.ExampleRu, update.MeaningRu, update.AlternativesPl, update.AlternativesRu))
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM review_grade_cache WHERE card_id = $1", cardID)
 		return err
 	})
 	switch {

@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -72,6 +73,7 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 	var status int
 	var model *aiGrade // the grade of the AI model, nil before the call
 	var asked Card     // the card for the call of the model
+	var cacheHit bool
 	lookupReplay := func(tx pgx.Tx) (found bool, err error) {
 		var stored Grade
 		var storedCardID pgtype.UUID
@@ -127,10 +129,14 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		}
 		var version int
 		// A card without a progress row of the learner has the version 0.
-		card, err := scanCard(tx.QueryRow(ctx, "SELECT "+cardColumns+", COALESCE(version, 0) "+
-			"FROM cards LEFT JOIN card_progress ON card_progress.card_id = cards.id AND card_progress.user_id = $3 "+
-			"WHERE group_id = $1 AND cards.id = $2 AND NOT archived",
-			groupID, cardID, me.Id), &version)
+		cardQuery := "SELECT " + cardColumns + ", COALESCE(version, 0) " +
+			"FROM cards LEFT JOIN card_progress ON card_progress.card_id = cards.id AND card_progress.user_id = $3 " +
+			"WHERE group_id = $1 AND cards.id = $2 AND NOT archived"
+		// Serialize post-AI writes against patchCard so card edits invalidate before stale grades can be cached.
+		if model != nil {
+			cardQuery += " FOR KEY SHARE OF cards"
+		}
+		card, err := scanCard(tx.QueryRow(ctx, cardQuery, groupID, cardID, me.Id), &version)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errCardNotFound
 		}
@@ -175,13 +181,27 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		}
 		review = grade(card, body.Direction, body.Answer)
 		status = http.StatusCreated
+		key := answerKey(body.Answer)
+		cacheDir := cacheDirection(card.Kind, body.Direction)
+		writeCache := false
+		cacheHit = false
 		switch {
 		// The grade of the model counts only while no term matches the answer.
 		case review.Grade == Again && model != nil:
 			review.Grade, review.Explanation = model.grade, &model.explanation
-		case review.Grade == Again && answerKey(body.Answer) != "" && me.AiConsentAt != nil:
-			asked = card
-			return errAskModel
+			writeCache = key != "" && sameGradeInputs(asked, card)
+		case review.Grade == Again && key != "" && me.AiConsentAt != nil:
+			cached, hit, err := lookupGradeCache(ctx, tx, card.Id, cacheDir, key)
+			if err != nil {
+				return err
+			}
+			if hit {
+				review.Grade, review.Explanation = cached.grade, &cached.explanation
+				cacheHit = true
+			} else {
+				asked = card
+				return errAskModel
+			}
 		}
 		// Claim the attempt ID before updating progress so duplicate concurrent requests under READ COMMITTED
 		// serialize here and replay cleanly without mutating card_progress twice.
@@ -288,6 +308,9 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		if writeCache {
+			return storeGradeCache(ctx, tx, card.Id, cacheDir, key, *model)
+		}
 		return nil
 	}
 	err := pgx.BeginFunc(ctx, s.DB, count)
@@ -322,11 +345,53 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		serverError(w, r, me.Id, err)
 	default:
+		if status == http.StatusCreated && cacheHit {
+			slog.InfoContext(ctx, "review grade cached", "sub", me.Id, "cardId", cardID.String(), "grade", review.Grade)
+		}
 		if status == http.StatusCreated && review.Race != nil && review.Race.Status == Finished {
 			s.notifyRace(ctx, groupID, review.Race.RaceId, me.Id, me.DisplayName, apns.EventFinished, 0)
 		}
 		writeJSON(w, status, review)
 	}
+}
+
+func cacheDirection(kind CardKind, direction Direction) Direction {
+	if kind == CardKindGrammar {
+		return RuPl
+	}
+	return direction
+}
+
+func sameGradeInputs(a, b Card) bool {
+	if a.Kind != b.Kind || a.Pl != b.Pl || a.ExamplePl != b.ExamplePl || !slices.Equal(a.AlternativesPl, b.AlternativesPl) {
+		return false
+	}
+	if a.Kind == CardKindGrammar {
+		return (a.Grammar == nil) == (b.Grammar == nil) && (a.Grammar == nil || a.Grammar.Hint == b.Grammar.Hint)
+	}
+	return a.Ru == b.Ru && a.ExampleRu == b.ExampleRu && a.MeaningRu == b.MeaningRu && slices.Equal(a.AlternativesRu, b.AlternativesRu)
+}
+
+func lookupGradeCache(ctx context.Context, tx pgx.Tx, cardID string, direction Direction, key string) (aiGrade, bool, error) {
+	var g aiGrade
+	err := tx.QueryRow(ctx,
+		"SELECT grade, explanation FROM review_grade_cache WHERE card_id = $1 AND direction = $2 AND answer_key = $3",
+		cardID, direction, key).Scan(&g.grade, &g.explanation)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return aiGrade{}, false, nil
+	}
+	if err != nil {
+		return aiGrade{}, false, err
+	}
+	return g, true, nil
+}
+
+func storeGradeCache(ctx context.Context, tx pgx.Tx, cardID string, direction Direction, key string, g aiGrade) error {
+	_, err := tx.Exec(ctx,
+		"INSERT INTO review_grade_cache (card_id, direction, answer_key, grade, explanation) VALUES ($1, $2, $3, $4, $5) "+
+			"ON CONFLICT (card_id, direction, answer_key) DO NOTHING",
+		cardID, direction, key, g.grade, g.explanation)
+	return err
 }
 
 // grade grades an answer to the card for the direction of the prompt. Only the terms of the answer side count. A
