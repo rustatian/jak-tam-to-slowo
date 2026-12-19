@@ -391,7 +391,7 @@ func gradeOutcome(resp AIResponse, callErr error) (g aiGrade, cause string) {
 		Grade       string `json:"grade"`
 		Explanation string `json:"explanation"`
 	}
-	if err := json.Unmarshal([]byte(resp.Text), &answer); err != nil {
+	if err := json.Unmarshal([]byte(resp.Text), &answer, json.RejectUnknownMembers(true)); err != nil {
 		return aiGrade{}, "not the JSON of the schema"
 	}
 	g = aiGrade{grade: Grade(strings.ToLower(answer.Grade)), explanation: strings.TrimSpace(answer.Explanation)}
@@ -459,9 +459,9 @@ func (s *Server) gradeWithAI(ctx context.Context, sub string, card Card, directi
 	}
 	// The texts of a stored card and of a decoded body are valid UTF-8, so the input always marshals.
 	text, _ := json.Marshal(input)
-	callCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	callCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	start := time.Now()
-	resp, callErr := s.AI(callCtx, AIRequest{Model: "gemini-4-hydrogen", Effort: "HIGH", MaxTokens: 64000, System: system, Schema: gradeSchema, Input: string(text)})
+	resp, callErr := s.AI(callCtx, AIRequest{Model: s.aiModel(), Effort: "MEDIUM", MaxTokens: 64000, System: system, Schema: gradeSchema, Input: string(text)})
 	duration := time.Since(start)
 	cancel()
 	g, cause := gradeOutcome(resp, callErr)

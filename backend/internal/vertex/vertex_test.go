@@ -37,7 +37,7 @@ func TestNewClient(t *testing.T) {
 		{name: "no project", creds: credsFile, wantErr: true},
 		{name: "adc with invalid credentials file", project: "jak-tam-to-slowo", location: "eu", creds: os.DevNull, wantErr: true},
 		{name: "adc with explicit location", project: "jak-tam-to-slowo", location: "europe-west4", creds: credsFile, wantLocation: "europe-west4"},
-		{name: "adc with default location", project: "jak-tam-to-slowo", creds: credsFile, wantLocation: "eu"},
+		{name: "adc with default location", project: "jak-tam-to-slowo", creds: credsFile, wantLocation: "global"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -67,7 +67,7 @@ func TestNewClient(t *testing.T) {
 
 func TestCaller(t *testing.T) {
 	req := api.AIRequest{
-		Model:     "gemini-4-hydrogen",
+		Model:     "gemini-helium",
 		Effort:    "HIGH",
 		MaxTokens: 64000,
 		System:    "PROMPT",
@@ -100,13 +100,13 @@ func TestCaller(t *testing.T) {
 		{
 			name:   "a thought part comes before the text",
 			status: http.StatusOK,
-			body: `{"responseId":"resp_1","modelVersion":"gemini-4-hydrogen-001",` +
+			body: `{"responseId":"resp_1","modelVersion":"gemini-helium-001",` +
 				`"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"thought":true,"text":"Drafting."},{"text":"{\"a\":1}"}]}}],` +
 				`"usageMetadata":{"promptTokenCount":10,"cachedContentTokenCount":20,"candidatesTokenCount":30,"thoughtsTokenCount":40,"totalTokenCount":80}}`,
 			want: api.AIResponse{
 				FinishReason: "STOP",
 				Text:         `{"a":1}`,
-				Model:        "gemini-4-hydrogen-001",
+				Model:        "gemini-helium-001",
 				RequestID:    "resp_1",
 				Location:     "eu",
 				Usage:        api.AIUsage{Input: 10, Cached: 20, Output: 30, Thoughts: 40},
@@ -120,7 +120,7 @@ func TestCaller(t *testing.T) {
 			want: api.AIResponse{
 				FinishReason: "STOP",
 				Text:         `{"a":1}`,
-				Model:        "gemini-4-hydrogen",
+				Model:        "gemini-helium",
 				RequestID:    "resp_2",
 				Location:     "eu",
 			},
@@ -128,10 +128,10 @@ func TestCaller(t *testing.T) {
 		{
 			name:   "prompt feedback block reason",
 			status: http.StatusOK,
-			body:   `{"responseId":"resp_3","modelVersion":"gemini-4-hydrogen","promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}`,
+			body:   `{"responseId":"resp_3","modelVersion":"gemini-helium","promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}`,
 			want: api.AIResponse{
 				BlockedReason: "PROHIBITED_CONTENT",
-				Model:         "gemini-4-hydrogen",
+				Model:         "gemini-helium",
 				RequestID:     "resp_3",
 				Location:      "eu",
 			},
@@ -139,10 +139,10 @@ func TestCaller(t *testing.T) {
 		{
 			name:   "candidate safety refusal",
 			status: http.StatusOK,
-			body:   `{"responseId":"resp_4","modelVersion":"gemini-4-hydrogen","candidates":[{"finishReason":"SAFETY"}]}`,
+			body:   `{"responseId":"resp_4","modelVersion":"gemini-helium","candidates":[{"finishReason":"SAFETY"}]}`,
 			want: api.AIResponse{
 				FinishReason: "SAFETY",
-				Model:        "gemini-4-hydrogen",
+				Model:        "gemini-helium",
 				RequestID:    "resp_4",
 				Location:     "eu",
 			},
@@ -150,11 +150,11 @@ func TestCaller(t *testing.T) {
 		{
 			name:   "candidate max tokens",
 			status: http.StatusOK,
-			body:   `{"responseId":"resp_5","modelVersion":"gemini-4-hydrogen","candidates":[{"finishReason":"MAX_TOKENS","content":{"role":"model","parts":[{"text":"{\"a\":"}]}}]}`,
+			body:   `{"responseId":"resp_5","modelVersion":"gemini-helium","candidates":[{"finishReason":"MAX_TOKENS","content":{"role":"model","parts":[{"text":"{\"a\":"}]}}]}`,
 			want: api.AIResponse{
 				FinishReason: "MAX_TOKENS",
 				Text:         `{"a":`,
-				Model:        "gemini-4-hydrogen",
+				Model:        "gemini-helium",
 				RequestID:    "resp_5",
 				Location:     "eu",
 			},
@@ -162,11 +162,11 @@ func TestCaller(t *testing.T) {
 		{
 			name:   "candidate continuation does not send a follow-up request",
 			status: http.StatusOK,
-			body:   `{"responseId":"resp_6","modelVersion":"gemini-4-hydrogen","candidates":[{"finishReason":"CONTINUATION","continuationToken":"dG9r","content":{"role":"model","parts":[{"text":"{\"a\":"}]}}]}`,
+			body:   `{"responseId":"resp_6","modelVersion":"gemini-helium","candidates":[{"finishReason":"CONTINUATION","continuationToken":"dG9r","content":{"role":"model","parts":[{"text":"{\"a\":"}]}}]}`,
 			want: api.AIResponse{
 				FinishReason: "CONTINUATION",
 				Text:         `{"a":`,
-				Model:        "gemini-4-hydrogen",
+				Model:        "gemini-helium",
 				RequestID:    "resp_6",
 				Location:     "eu",
 			},
@@ -255,7 +255,7 @@ func TestCaller(t *testing.T) {
 				t.Fatalf("request count = %d, want 1", len(requests))
 			}
 			r := <-requests
-			const wantPath = "/v1beta1/projects/test-project/locations/eu/publishers/google/models/gemini-4-hydrogen:generateContent"
+			const wantPath = "/v1beta1/projects/test-project/locations/eu/publishers/google/models/gemini-helium:generateContent"
 			if r.method != http.MethodPost || r.path != wantPath {
 				t.Errorf("request = %s %s, want POST %s", r.method, r.path, wantPath)
 			}
@@ -270,5 +270,47 @@ func TestCaller(t *testing.T) {
 				t.Errorf("body = %s, want %s", r.body, wantBody)
 			}
 		})
+	}
+}
+
+func TestDefaultRetryOptionsRetriesTransient503(t *testing.T) {
+	opts := defaultRetryOptions()
+	if opts == nil || opts.Attempts == nil || *opts.Attempts != 3 {
+		t.Fatalf("Attempts = %v, want 3", opts)
+	}
+	// Use a short initial delay so the retry path executes quickly in unit tests.
+	opts.InitialDelay = genai.Ptr(0.01)
+	opts.MaxDelay = genai.Ptr(0.05)
+
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		if calls == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"error":{"code":503,"message":"Overloaded","status":"UNAVAILABLE"}}`)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"responseId":"resp_retry","modelVersion":"gemini-helium","candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":"{\"ok\":true}"}]}}]}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	client, err := genai.NewClient(t.Context(), &genai.ClientConfig{
+		Backend:     genai.BackendVertexAI,
+		Project:     "test-project",
+		Location:    "global",
+		HTTPClient:  srv.Client(),
+		HTTPOptions: genai.HTTPOptions{BaseURL: srv.URL, RetryOptions: opts},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := Caller(client, "global")(t.Context(), api.AIRequest{Model: "gemini-helium", Effort: "MEDIUM", MaxTokens: 100, System: "S", Input: "I"})
+	if err != nil {
+		t.Fatalf("Caller() error = %v, want nil", err)
+	}
+	if calls != 2 || resp.Text != `{"ok":true}` || resp.Location != "global" {
+		t.Errorf("calls=%d resp=%+v, want calls=2 ok=true global", calls, resp)
 	}
 }

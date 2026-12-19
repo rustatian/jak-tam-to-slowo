@@ -52,7 +52,7 @@ func (s *Server) createDraft(w http.ResponseWriter, r *http.Request) {
 		Text      string  `json:"text"`
 	}{MeaningRu: body.MeaningRu, Text: body.Text})
 	req := AIRequest{
-		Model:     "gemini-4-hydrogen",
+		Model:     s.aiModel(),
 		Effort:    "HIGH",
 		MaxTokens: 64000,
 		System:    prompt,

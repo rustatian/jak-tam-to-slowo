@@ -84,6 +84,7 @@ func TestGradeOutcome(t *testing.T) {
 		{name: "a blank explanation", answer: text(`{"grade":"correct","explanation":" "}`), wantCause: "explanation"},
 		{name: "a grade outside the three", answer: text(`{"grade":"good","explanation":"Dobrze."}`), wantCause: "grade"},
 		{name: "a text that is not JSON", answer: text("Dobrze."), wantCause: "not the JSON of the schema"},
+		{name: "an unknown JSON field", answer: text(`{"grade":"correct","explanation":"Dobrze.","extra":"x"}`), wantCause: "not the JSON of the schema"},
 		{name: "a safety refusal", answer: AIResponse{FinishReason: "SAFETY", Text: dobrze}, wantCause: "refusal"},
 		{name: "a blocked prompt", answer: AIResponse{BlockedReason: "PROHIBITED_CONTENT"}, wantCause: "refusal"},
 		{name: "the output limit", answer: AIResponse{FinishReason: "MAX_TOKENS", Text: dobrze}, wantCause: "finish reason"},
@@ -148,10 +149,10 @@ func TestGradeRequest(t *testing.T) {
 				t.Errorf("schema = %s, want %s", gotSchema, tt.wantSchema)
 			}
 			req.Schema = nil
-			if want := (AIRequest{Model: "gemini-4-hydrogen", Effort: "HIGH", MaxTokens: 64000, System: tt.wantSystem, Input: tt.wantInput}); !reflect.DeepEqual(req, want) {
+			if want := (AIRequest{Model: "gemini-helium", Effort: "MEDIUM", MaxTokens: 64000, System: tt.wantSystem, Input: tt.wantInput}); !reflect.DeepEqual(req, want) {
 				t.Errorf("request = %+v, want %+v", req, want)
 			}
-			if earliest, latest := before.Add(25*time.Second), after.Add(25*time.Second); !hasDeadline || deadline.Before(earliest) || deadline.After(latest) {
+			if earliest, latest := before.Add(45*time.Second), after.Add(45*time.Second); !hasDeadline || deadline.Before(earliest) || deadline.After(latest) {
 				t.Errorf("deadline = %v (set: %t), want from %v to %v", deadline, hasDeadline, earliest, latest)
 			}
 		})

@@ -13,17 +13,32 @@ import (
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/api"
 )
 
+// defaultRetryOptions configures bounded retries for transient Vertex AI errors.
+func defaultRetryOptions() *genai.HTTPRetryOptions {
+	return &genai.HTTPRetryOptions{
+		Attempts:        genai.Ptr[int32](3),
+		InitialDelay:    genai.Ptr(0.5),
+		MaxDelay:        genai.Ptr(4.0),
+		ExpBase:         genai.Ptr(2.0),
+		Jitter:          genai.Ptr(0.5),
+		HTTPStatusCodes: []int32{429, 500, 502, 503, 504},
+	}
+}
+
 // NewClient builds a Vertex AI client from VERTEX_PROJECT and VERTEX_LOCATION using Application Default Credentials.
 func NewClient(ctx context.Context) (*genai.Client, string, error) {
 	project := os.Getenv("VERTEX_PROJECT")
 	if project == "" {
 		return nil, "", errors.New("VERTEX_PROJECT is required")
 	}
-	location := cmp.Or(os.Getenv("VERTEX_LOCATION"), "eu")
+	location := cmp.Or(os.Getenv("VERTEX_LOCATION"), "global")
 	client, err := genai.NewClient(ctx, &genai.ClientConfig{
 		Backend:  genai.BackendVertexAI,
 		Project:  project,
 		Location: location,
+		HTTPOptions: genai.HTTPOptions{
+			RetryOptions: defaultRetryOptions(),
+		},
 	})
 	if err != nil {
 		return nil, "", err

@@ -9,6 +9,9 @@ import (
 	"time"
 )
 
+// DefaultAIModel is the default Vertex AI model used when Server.AIModel is unset.
+const DefaultAIModel = "gemini-helium"
+
 // AIRequest is one call of the AI model. Schema is the JSON schema of the answer, and Input is the text of the one
 // user message.
 type AIRequest struct {

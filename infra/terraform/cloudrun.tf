@@ -65,6 +65,11 @@ resource "google_cloud_run_v2_service" "api" {
       }
 
       env {
+        name  = "VERTEX_MODEL"
+        value = var.vertex_model
+      }
+
+      env {
         name  = "APNS_KEY_ID"
         value = var.apns_key_id
       }

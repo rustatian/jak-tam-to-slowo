@@ -71,9 +71,10 @@ func run() error {
 	}
 
 	srv := &api.Server{
-		DB:   pool.Pool,
-		AI:   aiFn,
-		Push: pushFn,
+		DB:      pool.Pool,
+		AI:      aiFn,
+		AIModel: os.Getenv("VERTEX_MODEL"),
+		Push:    pushFn,
 	}
 
 	mux := http.NewServeMux()

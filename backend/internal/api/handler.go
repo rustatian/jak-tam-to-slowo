@@ -3,6 +3,7 @@ package api
 //go:generate go tool oapi-codegen -config oapi-codegen.yaml ../../../api/openapi.yaml
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -27,6 +28,8 @@ type Server struct {
 	// AI calls the AI model. An error means that the model gave no answer: an *AIError is an answer of the API with a
 	// status outside 2xx.
 	AI func(ctx context.Context, req AIRequest) (AIResponse, error)
+	// AIModel overrides DefaultAIModel when non-empty.
+	AIModel string
 	// Push sends an APNs notification. When nil, push notifications are skipped.
 	Push func(ctx context.Context, n apns.Notification) error
 	// Now overrides the current clock in tests. When nil, time.Now is used.
@@ -34,6 +37,10 @@ type Server struct {
 
 	limitOnce sync.Once
 	limiter   *rateLimiter
+}
+
+func (s *Server) aiModel() string {
+	return cmp.Or(s.AIModel, DefaultAIModel)
 }
 
 func (s *Server) now() time.Time {
