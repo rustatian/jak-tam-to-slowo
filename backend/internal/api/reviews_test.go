@@ -132,10 +132,10 @@ func TestGradeRequest(t *testing.T) {
 			}}
 
 			before := time.Now()
-			got, ok := srv.gradeWithAI(t.Context(), subOla, tt.card, tt.direction, " Chata ")
+			got, limitStatus, _, ok := srv.gradeWithAI(t.Context(), subOla, tt.card, tt.direction, " Chata ")
 			after := time.Now()
-			if want := (aiGrade{grade: Correct, explanation: "Dobrze."}); got != want || !ok {
-				t.Errorf("gradeWithAI = %+v, %t, want %+v, true", got, ok, want)
+			if want := (aiGrade{grade: Correct, explanation: "Dobrze."}); got != want || limitStatus != 0 || !ok {
+				t.Errorf("gradeWithAI = %+v, status=%d, %t, want %+v, 0, true", got, limitStatus, ok, want)
 			}
 			if len(calls) != 1 {
 				t.Fatalf("calls = %d, want 1", len(calls))

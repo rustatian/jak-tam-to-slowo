@@ -74,6 +74,11 @@ func TestBaselineIndexes(t *testing.T) {
 	}{
 		{name: "sessions_user_id", table: "sessions", columns: "user_id", unique: false, partial: false},
 		{name: "races_one_open_per_group", table: "races", columns: "group_id", unique: true, partial: true},
+		{name: "devices_user_updated_idx", table: "devices", columns: "user_id,updated_at", unique: false, partial: false},
+		{name: "races_group_past_idx", table: "races", columns: "group_id,finished_at,id", unique: false, partial: true},
+		{name: "cards_group_active_kind_idx", table: "cards", columns: "group_id,kind,id", unique: false, partial: true},
+		{name: "users_group_id_idx", table: "users", columns: "group_id", unique: false, partial: true},
+		{name: "card_progress_user_id_idx", table: "card_progress", columns: "user_id", unique: false, partial: false},
 	}
 	ctx := t.Context()
 	pool := baseline(t)
@@ -163,6 +168,10 @@ func TestBaselineRules(t *testing.T) {
 		{name: "rejects finished race without finished_at", sql: "INSERT INTO races (group_id, direction, target, status) VALUES ('" + g2 + "', 'ru-pl', 5, 'finished')", wantCode: "23514"},
 		{name: "rejects short device token", sql: "INSERT INTO devices (token, user_id) VALUES ('short', '" + u1 + "')", wantCode: "23514"},
 		{name: "accepts 64-char device token", sql: "INSERT INTO devices (token, user_id) VALUES ('" + tok64 + "', '" + u1 + "')"},
+		{name: "rejects grammar card without grammar json", sql: "INSERT INTO cards (group_id, kind, pl, ru, example_pl, example_ru, meaning_ru) VALUES ('" + g1 + "', 'grammar', 'domem', '', 'Idę do ___.', '', '')", wantCode: "23514"},
+		{name: "rejects translation card with grammar json", sql: "INSERT INTO cards (group_id, kind, pl, ru, example_pl, example_ru, meaning_ru, grammar) VALUES ('" + g1 + "', 'translation', 'dom', 'дом', 'To dom.', 'Это дом.', 'здание', '{}')", wantCode: "23514"},
+		{name: "rejects review for nonexistent card", sql: "INSERT INTO reviews (user_id, attempt_id, card_id, grade) VALUES ('" + u1 + "', '" + att2 + "', '" + miss + "', 'correct')", wantCode: "23503"},
+		{name: "cascades card deletion to reviews", sql: "DELETE FROM cards WHERE id = '" + c1 + "'"},
 		{name: "cascades user deletion to progress, reviews, sessions, devices", sql: "DELETE FROM users WHERE id = '" + u1 + "'"},
 		{name: "cascades group deletion to cards and races", sql: "DELETE FROM groups WHERE id = '" + g1 + "'"},
 	}

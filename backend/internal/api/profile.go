@@ -20,8 +20,6 @@ func trimmedText(s string, max int) (text string, ok bool) {
 	})
 }
 
-var errUserNotFound = errors.New("user not found")
-
 // patchMe changes the profile fields that the body names. A field that the body leaves out keeps its value.
 func (s *Server) patchMe(w http.ResponseWriter, r *http.Request) {
 	sub := caller(r).userID
@@ -43,24 +41,13 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var me Me
-	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx,
-			"UPDATE users SET display_name = COALESCE($2, display_name), direction = COALESCE($3, direction), reminder = COALESCE($4, reminder) WHERE id = $1",
-			sub, update.DisplayName, (*string)(update.Direction), update.Reminder)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return errUserNotFound
-		}
-		var found bool
-		me, found, err = readUser(ctx, tx, sub)
-		if err == nil && !found {
-			return errUserNotFound
-		}
-		return err
-	})
-	if errors.Is(err, errUserNotFound) {
+	err := s.DB.QueryRow(ctx,
+		"UPDATE users SET display_name = COALESCE($2, display_name), direction = COALESCE($3, direction), reminder = COALESCE($4, reminder) "+
+			"WHERE id = $1 RETURNING id, email, display_name, direction, COALESCE(reminder, false), ai_consent_at, group_id",
+		sub, update.DisplayName, (*string)(update.Direction), update.Reminder).Scan(
+		&me.Id, &me.Email, &me.DisplayName, &me.Direction, &me.Reminder, &me.AiConsentAt, &me.GroupId,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, http.StatusUnauthorized, Error{Message: "unauthorized"})
 		return
 	}
@@ -74,23 +61,13 @@ func (s *Server) patchMe(w http.ResponseWriter, r *http.Request) {
 // putConsent stores the AI consent time. A second call keeps the first time.
 func (s *Server) putConsent(w http.ResponseWriter, r *http.Request) {
 	sub := caller(r).userID
-	ctx := r.Context()
-	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, "UPDATE users SET ai_consent_at = COALESCE(ai_consent_at, now()) WHERE id = $1", sub)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return errUserNotFound
-		}
-		return nil
-	})
-	if errors.Is(err, errUserNotFound) {
-		writeJSON(w, http.StatusUnauthorized, Error{Message: "unauthorized"})
-		return
-	}
+	tag, err := s.DB.Exec(r.Context(), "UPDATE users SET ai_consent_at = COALESCE(ai_consent_at, now()) WHERE id = $1", sub)
 	if err != nil {
 		serverError(w, r, sub, err)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeJSON(w, http.StatusUnauthorized, Error{Message: "unauthorized"})
 		return
 	}
 	writeNoContent(w)
@@ -99,12 +76,7 @@ func (s *Server) putConsent(w http.ResponseWriter, r *http.Request) {
 // deleteConsent removes the AI consent.
 func (s *Server) deleteConsent(w http.ResponseWriter, r *http.Request) {
 	sub := caller(r).userID
-	ctx := r.Context()
-	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, "UPDATE users SET ai_consent_at = NULL WHERE id = $1", sub)
-		return err
-	})
-	if err != nil {
+	if _, err := s.DB.Exec(r.Context(), "UPDATE users SET ai_consent_at = NULL WHERE id = $1", sub); err != nil {
 		serverError(w, r, sub, err)
 		return
 	}

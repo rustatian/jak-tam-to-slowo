@@ -22,10 +22,11 @@ import (
 )
 
 const (
-	accessTTL        = time.Hour
+	accessTTL        = 7 * 24 * time.Hour
 	refreshTTL       = 90 * 24 * time.Hour
 	tokenByteLen     = 32
 	maxTokenParamLen = 512
+	argonWaitTimeout = 5 * time.Second
 
 	rateWindow        = 60 * time.Second
 	rateLimitMax      = 10
@@ -69,45 +70,73 @@ func hashToken(raw string) string {
 
 type rateLimiter struct {
 	now     func() time.Time
+	limit   int
+	window  time.Duration
 	mu      sync.Mutex
 	buckets map[string][]time.Time
 }
 
 func newRateLimiter(now func() time.Time) *rateLimiter {
+	return newRateLimiterWithConfig(now, rateLimitMax, rateWindow)
+}
+
+func newRateLimiterWithConfig(now func() time.Time, limit int, window time.Duration) *rateLimiter {
 	return &rateLimiter{
 		now:     now,
+		limit:   limit,
+		window:  window,
 		buckets: make(map[string][]time.Time),
 	}
 }
 
-func (l *rateLimiter) allow(ip string) bool {
+func (l *rateLimiter) allow(key string) bool {
 	now := l.now()
-	cutoff := now.Add(-rateWindow)
+	cutoff := now.Add(-l.window)
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if len(l.buckets) >= maxLimiterBuckets {
+	if _, exists := l.buckets[key]; !exists && len(l.buckets) >= maxLimiterBuckets {
 		maps.DeleteFunc(l.buckets, func(_ string, times []time.Time) bool {
 			return len(times) == 0 || !times[len(times)-1].After(cutoff)
 		})
 		if len(l.buckets) >= maxLimiterBuckets {
-			clear(l.buckets)
+			var (
+				oldestKey  string
+				oldestTime time.Time
+				haveOldest bool
+			)
+			for k, times := range l.buckets {
+				if len(times) == 0 {
+					oldestKey = k
+					haveOldest = true
+					break
+				}
+				last := times[len(times)-1]
+				if !haveOldest || last.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = last
+					haveOldest = true
+				}
+			}
+			if haveOldest {
+				delete(l.buckets, oldestKey)
+			}
 		}
 	}
 
-	times := l.buckets[ip]
+	times := l.buckets[key]
 	kept := times[:0]
 	for _, t := range times {
 		if t.After(cutoff) {
 			kept = append(kept, t)
 		}
 	}
-	if len(kept) >= rateLimitMax {
-		l.buckets[ip] = kept
+	if len(kept) >= l.limit {
+		l.buckets[key] = kept
 		return false
 	}
-	l.buckets[ip] = append(kept, now)
+	l.buckets[key] = append(kept, now)
 	return true
 }
 
@@ -192,6 +221,18 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+func handleArgonError(w http.ResponseWriter, r *http.Request, userID string, err error) {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		w.Header().Set("Retry-After", "1")
+		writeJSON(w, http.StatusServiceUnavailable, Error{Message: "server busy, retry shortly"})
+	case errors.Is(err, context.Canceled):
+		return
+	default:
+		serverError(w, r, userID, err)
+	}
+}
+
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var body LoginRequest
 	if !decodeJSON(w, r, &body) {
@@ -206,7 +247,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var userID, storedHash string
 	err := s.DB.QueryRow(ctx, "SELECT id, password_hash FROM users WHERE email = $1", email).Scan(&userID, &storedHash)
 	if errors.Is(err, pgx.ErrNoRows) {
-		auth.DummyVerify(body.Password)
+		argonCtx, cancel := context.WithTimeout(ctx, argonWaitTimeout)
+		err = auth.DummyVerifyContext(argonCtx, body.Password)
+		cancel()
+		if err != nil {
+			handleArgonError(w, r, "", err)
+			return
+		}
 		writeJSON(w, http.StatusUnauthorized, Error{Message: "invalid email or password"})
 		return
 	}
@@ -214,9 +261,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, "", err)
 		return
 	}
-	ok, err := auth.VerifyPassword(body.Password, storedHash)
+	argonCtx, cancel := context.WithTimeout(ctx, argonWaitTimeout)
+	ok, err := auth.VerifyPasswordContext(argonCtx, body.Password, storedHash)
+	cancel()
 	if err != nil {
-		serverError(w, r, userID, err)
+		handleArgonError(w, r, userID, err)
 		return
 	}
 	if !ok {
@@ -336,18 +385,22 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, c.userID, err)
 		return
 	}
-	ok, err := auth.VerifyPassword(body.CurrentPassword, currentHash)
+	argonCtx, cancel := context.WithTimeout(ctx, argonWaitTimeout)
+	ok, err := auth.VerifyPasswordContext(argonCtx, body.CurrentPassword, currentHash)
+	cancel()
 	if err != nil {
-		serverError(w, r, c.userID, err)
+		handleArgonError(w, r, c.userID, err)
 		return
 	}
 	if !ok {
 		writeJSON(w, http.StatusForbidden, Error{Message: "current password is incorrect"})
 		return
 	}
-	newHash, err := auth.HashPassword(body.NewPassword)
+	hashCtx, hashCancel := context.WithTimeout(ctx, argonWaitTimeout)
+	newHash, err := auth.HashPasswordContext(hashCtx, body.NewPassword)
+	hashCancel()
 	if err != nil {
-		serverError(w, r, c.userID, err)
+		handleArgonError(w, r, c.userID, err)
 		return
 	}
 	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {

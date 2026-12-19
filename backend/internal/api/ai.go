@@ -12,6 +12,39 @@ import (
 // DefaultAIModel is the default Vertex AI model used when Server.AIModel is unset.
 const DefaultAIModel = "gemini-helium"
 
+const (
+	aiRateLimitMax  = 30
+	aiRateWindow    = 60 * time.Second
+	aiMaxConcurrent = 4
+	aiWaitTimeout   = 5 * time.Second
+)
+
+func (s *Server) aiLimits() (*rateLimiter, chan struct{}) {
+	s.aiInitOnce.Do(func() {
+		s.aiLimiter = newRateLimiterWithConfig(s.now, aiRateLimitMax, aiRateWindow)
+		s.aiSem = make(chan struct{}, aiMaxConcurrent)
+	})
+	return s.aiLimiter, s.aiSem
+}
+
+func (s *Server) acquireAISlot(ctx context.Context, userID string) (release func(), status int, retryAfter, message string) {
+	limiter, sem := s.aiLimits()
+	if !limiter.allow(userID) {
+		return nil, http.StatusTooManyRequests, "60", "too many AI requests"
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, aiWaitTimeout)
+	defer cancel()
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, 0, "", ""
+	case <-waitCtx.Done():
+		if ctx.Err() != nil {
+			return nil, -1, "", ""
+		}
+		return nil, http.StatusServiceUnavailable, "1", "AI service is busy, retry shortly"
+	}
+}
+
 // AIRequest is one call of the AI model. Schema is the JSON schema of the answer, and Input is the text of the one
 // user message.
 type AIRequest struct {
@@ -89,6 +122,16 @@ func (s *Server) callSyncAI(w http.ResponseWriter, r *http.Request, msg, sub str
 	}
 
 	ctx := r.Context()
+	release, limitStatus, retryAfter, limitMsg := s.acquireAISlot(ctx, sub)
+	if limitStatus < 0 {
+		return false
+	}
+	if limitStatus != 0 {
+		w.Header().Set("Retry-After", retryAfter)
+		writeJSON(w, limitStatus, Error{Message: limitMsg})
+		return false
+	}
+	defer release()
 	var (
 		fail        AIFailureError
 		unavailable bool

@@ -37,6 +37,10 @@ type Server struct {
 
 	limitOnce sync.Once
 	limiter   *rateLimiter
+
+	aiInitOnce sync.Once
+	aiLimiter  *rateLimiter
+	aiSem      chan struct{}
 }
 
 func (s *Server) aiModel() string {

@@ -2,6 +2,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -34,6 +35,18 @@ const (
 	dummyPHCHash = "$argon2id$v=19$m=65536,t=3,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 )
 
+// argonSem caps concurrent Argon2id calls to limit peak memory use on small Cloud Run instances (64 MiB each).
+var argonSem = make(chan struct{}, 2)
+
+func acquireArgon(ctx context.Context) (func(), error) {
+	select {
+	case argonSem <- struct{}{}:
+		return func() { <-argonSem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // ValidatePassword reports whether password is valid UTF-8, 8 to 128 runes, and free of control characters.
 func ValidatePassword(password string) bool {
 	if !utf8.ValidString(password) {
@@ -48,6 +61,11 @@ func ValidatePassword(password string) bool {
 
 // HashPassword hashes password with Argon2id (m=65536, t=3, p=1) and returns a PHC-formatted string.
 func HashPassword(password string) (string, error) {
+	return HashPasswordContext(context.Background(), password)
+}
+
+// HashPasswordContext hashes password while respecting ctx cancellation while waiting for an Argon2id slot.
+func HashPasswordContext(ctx context.Context, password string) (string, error) {
 	if !ValidatePassword(password) {
 		return "", errors.New("password must be 8 to 128 non-control characters")
 	}
@@ -55,6 +73,11 @@ func HashPassword(password string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("read salt: %w", err)
 	}
+	release, err := acquireArgon(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
 	return fmt.Sprintf(
 		"$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
@@ -69,17 +92,33 @@ func HashPassword(password string) (string, error) {
 
 // VerifyPassword compares password against a PHC-formatted Argon2id hash in constant time.
 func VerifyPassword(password, encoded string) (bool, error) {
+	return VerifyPasswordContext(context.Background(), password, encoded)
+}
+
+// VerifyPasswordContext compares password against encoded while respecting ctx cancellation while waiting for an Argon2id slot.
+func VerifyPasswordContext(ctx context.Context, password, encoded string) (bool, error) {
 	p, err := parsePHC(encoded)
 	if err != nil {
 		return false, err
 	}
+	release, err := acquireArgon(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	got := argon2.IDKey([]byte(password), p.salt, p.time, p.memory, p.threads, uint32(len(p.key)))
 	return subtle.ConstantTimeCompare(got, p.key) == 1, nil
 }
 
 // DummyVerify runs an Argon2id computation matching the production cost to limit user enumeration by timing.
 func DummyVerify(password string) {
-	_, _ = VerifyPassword(password, dummyPHCHash)
+	_ = DummyVerifyContext(context.Background(), password)
+}
+
+// DummyVerifyContext runs DummyVerify while respecting ctx cancellation while waiting for an Argon2id slot.
+func DummyVerifyContext(ctx context.Context, password string) error {
+	_, err := VerifyPasswordContext(ctx, password, dummyPHCHash)
+	return err
 }
 
 type parsedPHC struct {

@@ -14,6 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/rustatian/jak-tam-to-slowo/backend/internal/apns"
 )
 
 var (
@@ -289,7 +291,19 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 	}
 	err := pgx.BeginFunc(ctx, s.DB, count)
 	if errors.Is(err, errAskModel) {
-		g, ok := s.gradeWithAI(ctx, me.Id, asked, body.Direction, body.Answer)
+		g, limitStatus, retryAfter, ok := s.gradeWithAI(ctx, me.Id, asked, body.Direction, body.Answer)
+		if limitStatus < 0 {
+			return
+		}
+		if limitStatus != 0 {
+			w.Header().Set("Retry-After", retryAfter)
+			msg := "AI service is busy, retry shortly"
+			if limitStatus == http.StatusTooManyRequests {
+				msg = "too many AI requests"
+			}
+			writeJSON(w, limitStatus, Error{Message: msg})
+			return
+		}
 		if !ok {
 			writeJSON(w, http.StatusServiceUnavailable, Error{Message: "AI grading is not available"})
 			return
@@ -318,7 +332,7 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, me.Id, err)
 	default:
 		if status == http.StatusCreated && review.Race != nil && review.Race.Status == Finished {
-			s.notifyRace(ctx, groupID, review.Race.RaceId, me.Id, me.DisplayName, "finished", 0)
+			s.notifyRace(ctx, groupID, review.Race.RaceId, me.Id, me.DisplayName, apns.EventFinished, 0)
 		}
 		writeJSON(w, status, review)
 	}
@@ -407,10 +421,15 @@ func gradeOutcome(resp AIResponse, callErr error) (g aiGrade, cause string) {
 // gradeWithAI asks the AI model for a grade of the answer to the card for the direction, and writes one log line. A
 // grammar card gets the grammar prompt, the grammar schema and an input without the direction, because it always asks
 // for the Polish text of the gap. ok is false when the call failed or the answer broke a rule of gradeOutcome.
-func (s *Server) gradeWithAI(ctx context.Context, sub string, card Card, direction Direction, answer string) (g aiGrade, ok bool) {
+func (s *Server) gradeWithAI(ctx context.Context, sub string, card Card, direction Direction, answer string) (g aiGrade, limitStatus int, retryAfter string, ok bool) {
 	if s.AI == nil {
-		return aiGrade{}, false
+		return aiGrade{}, 0, "", false
 	}
+	release, status, retry, _ := s.acquireAISlot(ctx, sub)
+	if status != 0 {
+		return aiGrade{}, status, retry, false
+	}
+	defer release()
 	system, input := gradePrompt, any(nil)
 	if card.Kind == CardKindGrammar {
 		// The input has no slots and no topic, because they name the form of pl, and the grade must accept each
@@ -466,5 +485,5 @@ func (s *Server) gradeWithAI(ctx context.Context, sub string, card Card, directi
 	cancel()
 	g, cause := gradeOutcome(resp, callErr)
 	logAICall(ctx, "review grade", sub, "", cause, resp, duration, callErr)
-	return g, cause == ""
+	return g, 0, "", cause == ""
 }

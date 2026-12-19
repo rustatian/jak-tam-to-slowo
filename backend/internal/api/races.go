@@ -15,6 +15,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/rustatian/jak-tam-to-slowo/backend/internal/apns"
 )
 
 const (
@@ -136,7 +138,7 @@ func (s *Server) startRace(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, me.Id, err)
 		return
 	}
-	s.notifyRace(ctx, groupID, race.Id, me.Id, me.DisplayName, "started", race.Target)
+	s.notifyRace(ctx, groupID, race.Id, me.Id, me.DisplayName, apns.EventStarted, race.Target)
 	writeJSON(w, http.StatusCreated, race)
 }
 
@@ -323,7 +325,7 @@ func (s *Server) joinRace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if status == http.StatusCreated {
-		s.notifyRace(ctx, groupID, race.Id, me.Id, me.DisplayName, "joined", race.Target)
+		s.notifyRace(ctx, groupID, race.Id, me.Id, me.DisplayName, apns.EventJoined, race.Target)
 	}
 	writeJSON(w, status, race)
 }
@@ -390,7 +392,7 @@ func (s *Server) cancelRace(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, me.Id, err)
 		return
 	}
-	s.notifyRace(ctx, groupID, raceID.String(), me.Id, me.DisplayName, "cancelled", 0)
+	s.notifyRace(ctx, groupID, raceID.String(), me.Id, me.DisplayName, apns.EventCancelled, 0)
 	writeNoContent(w)
 }
 

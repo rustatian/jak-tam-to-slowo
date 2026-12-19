@@ -8,7 +8,7 @@ import (
 )
 
 func TestIdiomCardsCRUDFilterStudyAndRaces(t *testing.T) {
-	pool, srv, rodzina, _ := raceFixture(t)
+	_, srv, rodzina, _ := raceFixture(t)
 
 	// Create a translation card, a grammar card, and a multi-word idiom card.
 	wordResp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/cards", subOla,
@@ -165,5 +165,4 @@ func TestIdiomCardsCRUDFilterStudyAndRaces(t *testing.T) {
 	if draftBadKind.StatusCode != http.StatusBadRequest {
 		t.Fatalf("invalid draft kind = %d %s, want 400", draftBadKind.StatusCode, draftBadKind.Body)
 	}
-	_ = pool
 }

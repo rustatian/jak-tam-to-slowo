@@ -1,8 +1,11 @@
 package auth
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidatePassword(t *testing.T) {
@@ -89,4 +92,28 @@ func TestDummyVerify(t *testing.T) {
 		t.Fatal("dummyPHCHash unexpectedly matched")
 	}
 	DummyVerify("another-password")
+}
+
+func TestArgonSemaphoreTimeout(t *testing.T) {
+	for range cap(argonSem) {
+		argonSem <- struct{}{}
+	}
+	t.Cleanup(func() {
+		for range cap(argonSem) {
+			<-argonSem
+		}
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+
+	if _, err := HashPasswordContext(ctx, "valid-password-1"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("HashPasswordContext err = %v, want DeadlineExceeded", err)
+	}
+	if _, err := VerifyPasswordContext(ctx, "valid-password-1", dummyPHCHash); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("VerifyPasswordContext err = %v, want DeadlineExceeded", err)
+	}
+	if err := DummyVerifyContext(ctx, "valid-password-1"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("DummyVerifyContext err = %v, want DeadlineExceeded", err)
+	}
 }

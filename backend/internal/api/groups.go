@@ -109,11 +109,8 @@ func (s *Server) patchGroup(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	groupID := r.PathValue("groupId")
 	var group Group
-	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, "UPDATE groups SET name = COALESCE($2, name) WHERE id = $1 RETURNING id, name, created_at", groupID, update.Name).
-			Scan(&group.Id, &group.Name, &group.CreatedAt)
-	})
-	if err != nil {
+	if err := s.DB.QueryRow(ctx, "UPDATE groups SET name = COALESCE($2, name) WHERE id = $1 RETURNING id, name, created_at", groupID, update.Name).
+		Scan(&group.Id, &group.Name, &group.CreatedAt); err != nil {
 		serverError(w, r, me.Id, err)
 		return
 	}

@@ -66,15 +66,10 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	groupID := r.PathValue("groupId")
-	var card Card
-	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		var err error
-		card, err = scanCard(tx.QueryRow(ctx,
-			"INSERT INTO cards (group_id, kind, pl, ru, example_pl, example_ru, meaning_ru, alternatives_pl, alternatives_ru, grammar) "+
-				"VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING "+cardColumns,
-			groupID, kind, body.Pl, body.Ru, body.ExamplePl, body.ExampleRu, body.MeaningRu, body.AlternativesPl, body.AlternativesRu, body.Grammar))
-		return err
-	})
+	card, err := scanCard(s.DB.QueryRow(ctx,
+		"INSERT INTO cards (group_id, kind, pl, ru, example_pl, example_ru, meaning_ru, alternatives_pl, alternatives_ru, grammar) "+
+			"VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING "+cardColumns,
+		groupID, kind, body.Pl, body.Ru, body.ExamplePl, body.ExampleRu, body.MeaningRu, body.AlternativesPl, body.AlternativesRu, body.Grammar))
 	if err != nil {
 		serverError(w, r, me.Id, err)
 		return
@@ -306,18 +301,13 @@ func (s *Server) archiveCard(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	groupID := r.PathValue("groupId")
-	var archived bool
-	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, "UPDATE cards SET archived = true WHERE group_id = $1 AND id = $2 AND NOT archived",
-			groupID, cardID)
-		archived = tag.RowsAffected() == 1
-		return err
-	})
+	tag, err := s.DB.Exec(ctx, "UPDATE cards SET archived = true WHERE group_id = $1 AND id = $2 AND NOT archived",
+		groupID, cardID)
 	if err != nil {
 		serverError(w, r, me.Id, err)
 		return
 	}
-	if !archived {
+	if tag.RowsAffected() != 1 {
 		writeJSON(w, http.StatusNotFound, Error{Message: "card not found"})
 		return
 	}

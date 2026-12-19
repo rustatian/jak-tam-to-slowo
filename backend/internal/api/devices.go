@@ -108,11 +108,7 @@ func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, "DELETE FROM devices WHERE user_id = $1 AND token = $2", sub, token)
-		return err
-	})
-	if err != nil {
+	if _, err := s.DB.Exec(ctx, "DELETE FROM devices WHERE user_id = $1 AND token = $2", sub, token); err != nil {
 		serverError(w, r, sub, err)
 		return
 	}
@@ -126,7 +122,7 @@ type deviceTarget struct {
 
 // notifyRace sends APNs push notifications for a race lifecycle event and removes tokens rejected with HTTP 410.
 // Delivery failures are logged and never fail the caller's HTTP response.
-func (s *Server) notifyRace(ctx context.Context, groupID, raceID, actorID, actorName, event string, target int) {
+func (s *Server) notifyRace(ctx context.Context, groupID, raceID, actorID, actorName string, event apns.Event, target int) {
 	if s.Push == nil {
 		return
 	}
@@ -139,31 +135,29 @@ func (s *Server) notifyRace(ctx context.Context, groupID, raceID, actorID, actor
 		rows  pgx.Rows
 		err   error
 	)
+	const participantQuery = "SELECT d.token, d.environment FROM devices d " +
+		"JOIN race_participants rp ON rp.user_id = d.user_id " +
+		"JOIN users u ON u.id = rp.user_id " +
+		"WHERE rp.race_id = $1 AND rp.user_id IS NOT NULL AND rp.user_id <> $2 AND u.group_id = $3"
 	switch event {
-	case "started":
+	case apns.EventStarted:
 		title = "Nowe zawody"
 		body = fmt.Sprintf("%s rozpoczyna zawody do %d pkt. Dołącz!", actorName, target)
 		rows, err = s.DB.Query(ctx,
 			"SELECT d.token, d.environment FROM devices d JOIN users u ON u.id = d.user_id WHERE u.group_id = $1 AND u.id <> $2",
 			groupID, actorID)
-	case "joined":
+	case apns.EventJoined:
 		title = "Zawody"
 		body = fmt.Sprintf("%s dołącza do zawodów.", actorName)
-		rows, err = s.DB.Query(ctx,
-			"SELECT d.token, d.environment FROM devices d JOIN race_participants rp ON rp.user_id = d.user_id WHERE rp.race_id = $1 AND rp.user_id IS NOT NULL AND rp.user_id <> $2",
-			raceID, actorID)
-	case "finished":
+		rows, err = s.DB.Query(ctx, participantQuery, raceID, actorID, groupID)
+	case apns.EventFinished:
 		title = "Koniec zawodów"
 		body = fmt.Sprintf("%s wygrywa zawody!", actorName)
-		rows, err = s.DB.Query(ctx,
-			"SELECT d.token, d.environment FROM devices d JOIN race_participants rp ON rp.user_id = d.user_id WHERE rp.race_id = $1 AND rp.user_id IS NOT NULL AND rp.user_id <> $2",
-			raceID, actorID)
-	case "cancelled":
+		rows, err = s.DB.Query(ctx, participantQuery, raceID, actorID, groupID)
+	case apns.EventCancelled:
 		title = "Koniec zawodów"
 		body = fmt.Sprintf("%s anuluje zawody.", actorName)
-		rows, err = s.DB.Query(ctx,
-			"SELECT d.token, d.environment FROM devices d JOIN race_participants rp ON rp.user_id = d.user_id WHERE rp.race_id = $1 AND rp.user_id IS NOT NULL AND rp.user_id <> $2",
-			raceID, actorID)
+		rows, err = s.DB.Query(ctx, participantQuery, raceID, actorID, groupID)
 	default:
 		return
 	}
@@ -220,7 +214,9 @@ func (s *Server) notifyRace(ctx context.Context, groupID, raceID, actorID, actor
 	if len(unregistered) == 0 {
 		return
 	}
-	if _, err := s.DB.Exec(ctx, "DELETE FROM devices WHERE token = ANY($1::text[])", unregistered); err != nil {
-		slog.ErrorContext(ctx, "race push unregistered token cleanup failed", "count", len(unregistered), "error", err)
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cleanupCancel()
+	if _, err := s.DB.Exec(cleanupCtx, "DELETE FROM devices WHERE token = ANY($1::text[])", unregistered); err != nil {
+		slog.ErrorContext(cleanupCtx, "race push unregistered token cleanup failed", "count", len(unregistered), "error", err)
 	}
 }
