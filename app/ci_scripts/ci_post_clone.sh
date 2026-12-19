@@ -10,7 +10,12 @@ defaults write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidatation -b
 # https://developer.apple.com/documentation/xcode/environment-variable-reference#Variable-for-tag-changes
 tag="${CI_TAG:-}"
 if [ -z "$tag" ]; then
-	tag=$(git -C "$CI_PRIMARY_REPOSITORY_PATH" describe --tags --abbrev=0)
+	git -C "$CI_PRIMARY_REPOSITORY_PATH" fetch --tags --quiet || true
+	tag=$(git -C "$CI_PRIMARY_REPOSITORY_PATH" describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null || true)
+	if [ -z "$tag" ]; then
+		printf 'No reachable SemVer tag found; leaving MARKETING_VERSION unchanged.\n'
+		exit 0
+	fi
 fi
 
 version="${tag#v}"
