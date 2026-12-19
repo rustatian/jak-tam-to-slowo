@@ -253,7 +253,7 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request) {
 	var card Card
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var kind CardKind
-		if err := tx.QueryRow(ctx, "SELECT kind FROM cards WHERE group_id = $1 AND id = $2 AND NOT archived",
+		if err := tx.QueryRow(ctx, "SELECT kind FROM cards WHERE group_id = $1 AND id = $2 AND NOT archived FOR UPDATE",
 			groupID, cardID).Scan(&kind); err != nil {
 			return err
 		}
@@ -272,6 +272,10 @@ func (s *Server) patchCard(w http.ResponseWriter, r *http.Request) {
 				"WHERE group_id = $1 AND id = $2 AND NOT archived AND kind IN ('translation', 'idiom') RETURNING "+cardColumns,
 			groupID, cardID,
 			update.Pl, update.Ru, update.ExamplePl, update.ExampleRu, update.MeaningRu, update.AlternativesPl, update.AlternativesRu))
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM review_grade_cache WHERE card_id = $1", cardID)
 		return err
 	})
 	switch {
@@ -301,17 +305,27 @@ func (s *Server) archiveCard(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	groupID := r.PathValue("groupId")
-	tag, err := s.DB.Exec(ctx, "UPDATE cards SET archived = true WHERE group_id = $1 AND id = $2 AND NOT archived",
-		groupID, cardID)
-	if err != nil {
-		serverError(w, r, me.Id, err)
-		return
-	}
-	if tag.RowsAffected() != 1 {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		var exists int
+		if err := tx.QueryRow(ctx, "SELECT 1 FROM cards WHERE group_id = $1 AND id = $2 AND NOT archived FOR UPDATE",
+			groupID, cardID).Scan(&exists); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE cards SET archived = true WHERE group_id = $1 AND id = $2 AND NOT archived",
+			groupID, cardID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "DELETE FROM review_grade_cache WHERE card_id = $1", cardID)
+		return err
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
 		writeJSON(w, http.StatusNotFound, Error{Message: "card not found"})
-		return
+	case err != nil:
+		serverError(w, r, me.Id, err)
+	default:
+		writeNoContent(w)
 	}
-	writeNoContent(w)
 }
 
 // checkCard trims each text and each term that u has, in place. msg is the 400 text of the first broken rule, in
