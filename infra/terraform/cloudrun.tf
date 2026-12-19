@@ -6,12 +6,13 @@ resource "google_cloud_run_v2_service" "api" {
   labels              = local.labels
 
   template {
-    service_account = google_service_account.api.email
-    timeout         = "300s"
+    execution_environment = "EXECUTION_ENVIRONMENT_GEN2"
+    service_account       = google_service_account.api.email
+    timeout               = "300s"
 
     scaling {
       min_instance_count = 0
-      max_instance_count = 5
+      max_instance_count = 3
     }
 
     vpc_access {
@@ -62,6 +63,11 @@ resource "google_cloud_run_v2_service" "api" {
       env {
         name  = "VERTEX_LOCATION"
         value = var.vertex_location
+      }
+
+      env {
+        name  = "VERTEX_MODEL"
+        value = var.vertex_model
       }
 
       env {
@@ -153,9 +159,10 @@ resource "google_cloud_run_v2_job" "migrate" {
     task_count = 1
 
     template {
-      service_account = google_service_account.migrate.email
-      timeout         = "300s"
-      max_retries     = 1
+      execution_environment = "EXECUTION_ENVIRONMENT_GEN2"
+      service_account       = google_service_account.migrate.email
+      timeout               = "300s"
+      max_retries           = 1
 
       vpc_access {
         egress = "PRIVATE_RANGES_ONLY"

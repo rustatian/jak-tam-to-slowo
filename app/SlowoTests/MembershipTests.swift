@@ -345,3 +345,42 @@ func membershipLoadRunsGroupAndMembersConcurrently() async throws {
     #expect(membership.members == [ola, ivan])
     #expect(Set(api.calls) == ["getMe", "getGroup", "listGroupMembers"])
 }
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func concurrentLoadDoesNotSuppressRemoveResult() async throws {
+    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
+    let (release, markRelease) = AsyncStream.makeStream(of: Void.self)
+    defer { markRelease.finish() }
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped)))],
+            getGroup: [.ok(.init(body: .json(nasza))), .ok(.init(body: .json(nasza)))],
+            listGroupMembers: [
+                .ok(.init(body: .json(.init(members: [ola, ivan])))),
+                .ok(.init(body: .json(.init(members: [ola, ivan])))),
+                .ok(.init(body: .json(.init(members: [ola])))),
+            ],
+            removeGroupMember: [.noContent(.init())]
+        ),
+        holdListGroupMembers: { call in
+            guard call == 2 else { return }
+            markEntered.yield()
+            markEntered.finish()
+            for await _ in release { break }
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let membership = Membership(api: api, profile: profile)
+    try await membership.load()
+
+    let staleLoad = Task { try await membership.load() }
+    for await _ in entered { break }
+    try await membership.remove("s2")
+    markRelease.yield()
+    markRelease.finish()
+    try await staleLoad.value
+
+    #expect(membership.members == [ola])
+}

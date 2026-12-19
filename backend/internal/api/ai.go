@@ -3,11 +3,99 @@ package api
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
 )
+
+// DefaultAIModel is the default Vertex AI model used when Server.AIModel is unset.
+const DefaultAIModel = "gemini-helium"
+
+const (
+	aiRateLimitMax  = 30
+	aiRateWindow    = 60 * time.Second
+	aiMaxConcurrent = 4
+	aiWaitTimeout   = 5 * time.Second
+)
+
+func (s *Server) aiLimits() (*rateLimiter, chan struct{}) {
+	s.aiInitOnce.Do(func() {
+		s.aiLimiter = newRateLimiterWithConfig(s.now, aiRateLimitMax, aiRateWindow)
+		s.aiSem = make(chan struct{}, aiMaxConcurrent)
+	})
+	return s.aiLimiter, s.aiSem
+}
+
+type aiSlot struct {
+	sem chan struct{}
+}
+
+func (s aiSlot) release() {
+	<-s.sem
+}
+
+type aiLimitError struct {
+	status     int
+	retryAfter string
+	message    string
+}
+
+func (e *aiLimitError) Error() string {
+	return e.message
+}
+
+// writeAILimitError writes a 429/503 AI limit response and reports true when the request should stop (limit written or context canceled).
+func writeAILimitError(w http.ResponseWriter, ctx context.Context, err error) bool {
+	if limitErr, ok := errors.AsType[*aiLimitError](err); ok {
+		w.Header().Set("Retry-After", limitErr.retryAfter)
+		writeJSON(w, limitErr.status, Error{Message: limitErr.message})
+		return true
+	}
+	return ctx.Err() != nil
+}
+
+func (s *Server) acquireAISlot(ctx context.Context, userID string) (aiSlot, error) {
+	if err := ctx.Err(); err != nil {
+		return aiSlot{}, err
+	}
+	limiter, sem := s.aiLimits()
+	if limiter.isLimited(userID) {
+		return aiSlot{}, &aiLimitError{
+			status:     http.StatusTooManyRequests,
+			retryAfter: "60",
+			message:    "too many AI requests",
+		}
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, aiWaitTimeout)
+	defer cancel()
+	select {
+	case sem <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-sem
+			return aiSlot{}, err
+		}
+		if !limiter.allow(userID) {
+			<-sem
+			return aiSlot{}, &aiLimitError{
+				status:     http.StatusTooManyRequests,
+				retryAfter: "60",
+				message:    "too many AI requests",
+			}
+		}
+		return aiSlot{sem: sem}, nil
+	case <-waitCtx.Done():
+		if err := ctx.Err(); err != nil {
+			return aiSlot{}, err
+		}
+		return aiSlot{}, &aiLimitError{
+			status:     http.StatusServiceUnavailable,
+			retryAfter: "1",
+			message:    "AI service is busy, retry shortly",
+		}
+	}
+}
 
 // AIRequest is one call of the AI model. Schema is the JSON schema of the answer, and Input is the text of the one
 // user message.
@@ -86,6 +174,12 @@ func (s *Server) callSyncAI(w http.ResponseWriter, r *http.Request, msg, sub str
 	}
 
 	ctx := r.Context()
+	slot, err := s.acquireAISlot(ctx, sub)
+	if err != nil {
+		writeAILimitError(w, ctx, err)
+		return false
+	}
+	defer slot.release()
 	var (
 		fail        AIFailureError
 		unavailable bool

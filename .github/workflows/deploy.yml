@@ -18,7 +18,50 @@ concurrency:
 permissions: {}
 
 jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8
+        ports:
+          - 5432:5432
+        options: >-
+          --init
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Check that the generated code matches the contract
+        run: go generate ./... && git diff --exit-code
+      - run: go vet ./...
+      - run: go build ./cmd/...
+      - run: go test -race ./...
+        env:
+          TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres?sslmode=disable
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          working-directory: backend
+
   deploy:
+    needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -98,5 +141,5 @@ jobs:
             --project "${PROJECT_ID}" \
             --region "${REGION}" \
             --format 'value(status.url)')"
-          curl --fail --silent --show-error --retry 3 --retry-delay 2 "${service_url}/live" >/dev/null
-          curl --fail --silent --show-error --retry 3 --retry-delay 2 "${service_url}/ready" >/dev/null
+          curl --fail --silent --show-error --max-time 15 --retry 3 --retry-delay 2 "${service_url}/live" >/dev/null
+          curl --fail --silent --show-error --max-time 15 --retry 3 --retry-delay 2 "${service_url}/ready" >/dev/null

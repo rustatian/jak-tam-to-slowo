@@ -12,11 +12,14 @@ struct AddView: View {
     @State private var mode = Mode.word
     @State private var text = ""
     @State private var error: String?
-    @State private var saved: Components.Schemas.Card?
+    @State private var savedCards: [Components.Schemas.Card] = []
+    @State private var checkingDraft = false
     @State private var similar: Similar?
     @State private var grammarText = ""
     @State private var grammarSaved = false
     @State private var checking = false
+    @State private var draftToken = 0
+    @State private var checkToken = 0
 
     private enum Mode: Equatable, CaseIterable {
         case word, idiom, grammar
@@ -61,7 +64,7 @@ struct AddView: View {
     /// The text of the field as the model sends it, so that a space at an end does not start a search.
     private var query: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var waiting: Bool { draft.step == .waiting }
+    private var waiting: Bool { draft.waiting }
 
     private var isIdiom: Bool { mode == .idiom }
     private var draftKind: Components.Schemas.DraftKind { isIdiom ? .idiom : .translation }
@@ -69,7 +72,11 @@ struct AddView: View {
 
     /// The condition of the button and of the Return key. The field shows also without the AI consent.
     private var canRequest: Bool {
-        profile.me?.aiConsentAt != nil && (isIdiom ? fits(text, 200) : fitsWord(text, 200)) && !waiting
+        profile.me?.aiConsentAt != nil
+            && (isIdiom ? fits(text, 200) : fitsWord(text, 200))
+            && !waiting
+            && !draft.saving
+            && draft.cards.isEmpty
     }
 
     /// The grammar text as `GrammarCheck` sends it: line breaks become spaces.
@@ -79,15 +86,6 @@ struct AddView: View {
 
     /// A new check cannot replace the cards of a check that are not saved or removed.
     private var canCheck: Bool { fits(normalizedGrammarText, 500) && !check.waiting && check.cards.isEmpty }
-
-    /// The fields of a draft card. Back from the check screen sets nil, which drops the draft.
-    private var checked: Binding<CardFields?> {
-        Binding {
-            if case let .card(fields) = draft.step { fields } else { nil }
-        } set: {
-            if $0 == nil { draft.reset() }
-        }
-    }
 
     var body: some View {
         ZStack {
@@ -100,11 +98,15 @@ struct AddView: View {
         .groundBackground(mood: .add)
         .navigationTitle("Dodaj")
         // The destination sits outside the Form and outside the branch for no group, so a change of the branch does not close the check screen.
-        .navigationDestination(item: checked) {
-            CardCheckView(fields: $0, cards: cards) { card in
+        .navigationDestination(isPresented: $checkingDraft) {
+            CardCheckView(draft: draft, cards: cards) { created in
                 text = ""
-                saved = card
-                draft.reset()
+                savedCards = created
+            }
+        }
+        .onChange(of: draft.cards.isEmpty) { _, isEmpty in
+            if isEmpty {
+                checkingDraft = false
             }
         }
         .navigationDestination(for: Components.Schemas.Card.self) { CardEditView(card: $0, cards: cards) }
@@ -137,23 +139,34 @@ struct AddView: View {
                 similar = .failed
             }
         }
-        // The save clears the field, so an empty text keeps the line "Fiszka zapisana." and the link to the card.
+        // The save clears the field, so an empty text keeps the saved confirmation and the link to a single saved card.
         .onChange(of: text) { _, new in
+            draftToken &+= 1
             draft.reset()
             error = nil
-            if !new.isEmpty { saved = nil }
+            if !new.isEmpty { savedCards = [] }
         }
         .onChange(of: grammarText) { _, new in
+            checkToken &+= 1
             check.reset()
             error = nil
             if !new.isEmpty { grammarSaved = false }
         }
         .onChange(of: mode) {
+            draftToken &+= 1
             draft.reset()
             error = nil
-            saved = nil
+            savedCards = []
         }
-        .sensoryFeedback(.success, trigger: saved?.id) { _, new in new != nil }
+        .onChange(of: profile.me?.groupId) {
+            draftToken &+= 1
+            checkToken &+= 1
+            draft.reset()
+            check.reset()
+            error = nil
+            savedCards = []
+        }
+        .sensoryFeedback(.success, trigger: savedCards.count) { _, new in new > 0 }
         .sensoryFeedback(.success, trigger: grammarSaved) { _, new in new }
     }
 
@@ -184,7 +197,7 @@ struct AddView: View {
                         )
                     }
                 }
-                .disabled(waiting || check.waiting)
+                .disabled(waiting || draft.saving || check.waiting)
                 .padding(.vertical, 2)
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
@@ -237,7 +250,7 @@ struct AddView: View {
             TextField(isIdiom ? "Idiom lub wyrażenie" : "Słowo", text: $text)
                 // The keyboard applies a pending correction when a card form opens, and that changes the text and its similar cards.
                 .autocorrectionDisabled()
-                .disabled(waiting)
+                .disabled(waiting || draft.saving)
                 .onSubmit { if canRequest { request() } }
         } header: {
             Text(isIdiom ? "Idiom" : "Słowo")
@@ -265,12 +278,20 @@ struct AddView: View {
             }
         }
         // The primary button is the only row of its section, so the other rows have their own section.
-        if waiting || saved != nil || error != nil {
+        if waiting || !draft.cards.isEmpty || !savedCards.isEmpty || error != nil {
             Section {
                 if waiting {
                     ProgressView("Proszę czekać…")
                 }
-                if let saved {
+                if !draft.cards.isEmpty {
+                    Button { checkingDraft = true } label: {
+                        Label("Sprawdź znaczenia (\(draft.cards.count))", systemImage: "rectangle.stack.badge.checkmark")
+                    }
+                    .buttonStyle(SecondaryButtonStyle(tint: isIdiom ? Theme.idiom : Theme.accent))
+                    .disabled(draft.saving)
+                    .padding(.vertical, 4)
+                }
+                if savedCards.count == 1, let saved = savedCards.first {
                     NavigationLink(value: saved) {
                         Label("Otwórz zapisaną fiszkę", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(Theme.good)
@@ -279,15 +300,8 @@ struct AddView: View {
             } footer: {
                 if let error {
                     Text(error).foregroundStyle(.red)
-                } else if saved != nil {
-                    Text("Fiszka zapisana w kolekcji grupy.")
-                }
-            }
-        }
-        if profile.me?.aiConsentAt != nil, case let .choices(meanings) = draft.step {
-            Section("Wybierz znaczenie") {
-                ForEach(meanings, id: \.self) { meaning in
-                    Button(meaning) { request(meaning: meaning) }
+                } else if !savedCards.isEmpty {
+                    Text(savedConfirmationText(savedCards.count))
                 }
             }
         }
@@ -359,7 +373,7 @@ struct AddView: View {
                         Text(verbatim: "\(card.pl) / \(card.ru)")
                     }
                     // The draft cannot end under an open card form.
-                    .disabled(waiting)
+                    .disabled(waiting || draft.saving)
                 }
             }
         case .cards:
@@ -379,12 +393,27 @@ struct AddView: View {
         }
     }
 
-    private func request(meaning: String? = nil) {
+    private func savedConfirmationText(_ count: Int) -> String {
+        if count == 1 {
+            return "Fiszka zapisana w kolekcji grupy."
+        }
+        let mod10 = count % 10
+        let mod100 = count % 100
+        let noun = ((2...4).contains(mod10) && !(12...14).contains(mod100)) ? "fiszki" : "fiszek"
+        return "Zapisano \(count) \(noun) w kolekcji grupy."
+    }
+
+    private func request() {
         error = nil
+        draftToken &+= 1
+        let token = draftToken
         Task {
             do {
-                try await draft.request(text: text, kind: draftKind, meaning: meaning)
+                try await draft.request(text: text, kind: draftKind)
+                guard draftToken == token else { return }
+                checkingDraft = !draft.cards.isEmpty
             } catch {
+                guard draftToken == token else { return }
                 self.error = errorMessage(error)
             }
         }
@@ -393,11 +422,15 @@ struct AddView: View {
     /// The request continues when the learner changes the tab, so the check screen is open when the learner comes back.
     private func requestCheck() {
         error = nil
+        checkToken &+= 1
+        let token = checkToken
         Task {
             do {
                 try await check.request(text: grammarText)
+                guard checkToken == token else { return }
                 checking = !check.cards.isEmpty
             } catch {
+                guard checkToken == token else { return }
                 self.error = errorMessage(error)
             }
         }

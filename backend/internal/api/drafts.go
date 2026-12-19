@@ -6,12 +6,16 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 )
 
-// createDraft synchronously generates a card draft or disambiguating Russian meanings via Vertex AI.
+const (
+	minDraftCards = 1
+	maxDraftCards = 6
+)
+
+// createDraft synchronously generates one draft card per common meaning of a word or idiom via Vertex AI.
 func (s *Server) createDraft(w http.ResponseWriter, r *http.Request) {
 	me, ok := s.member(w, r)
 	if !ok {
@@ -37,10 +41,6 @@ func (s *Server) createDraft(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, Error{Message: "text must have at most 2 words"})
 		return
 	}
-	if !checkText(body.MeaningRu, 200) {
-		writeJSON(w, http.StatusBadRequest, Error{Message: "meaningRu must have 1 to 200 characters"})
-		return
-	}
 
 	prompt := draftPrompt
 	if draftKind(body) == DraftKindIdiom {
@@ -48,15 +48,14 @@ func (s *Server) createDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	// Validated strings always marshal.
 	text, _ := json.Marshal(struct {
-		MeaningRu *string `json:"meaningRu,omitempty"`
-		Text      string  `json:"text"`
-	}{MeaningRu: body.MeaningRu, Text: body.Text})
+		Text string `json:"text"`
+	}{Text: body.Text})
 	req := AIRequest{
-		Model:     "gemini-4-hydrogen",
+		Model:     s.aiModel(),
 		Effort:    "HIGH",
 		MaxTokens: 64000,
 		System:    prompt,
-		Schema:    draftSchema(body),
+		Schema:    draftSchema,
 		Input:     string(text),
 	}
 
@@ -73,26 +72,16 @@ func (s *Server) createDraft(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// choicesForm and draftForm are the two forms of a draft result: the meanings of the text, or a draft of a card.
-// propertyOrdering puts kind before the payload and keeps card fields in prompt order.
-const (
-	choicesForm = `{"type":"object","properties":{"kind":{"type":"string","enum":["choices"]},"choices":{"type":"array","items":{"type":"string"}}},"propertyOrdering":["kind","choices"],"required":["kind","choices"],"additionalProperties":false}`
-	draftForm   = `{"type":"object","properties":{"kind":{"type":"string","enum":["draft"]},"card":{"type":"object","properties":{"pl":{"type":"string"},"ru":{"type":"string"},"examplePl":{"type":"string"},"exampleRu":{"type":"string"},"meaningRu":{"type":"string"},"alternativesPl":{"type":"array","items":{"type":"string"}},"alternativesRu":{"type":"array","items":{"type":"string"}}},"propertyOrdering":["pl","ru","examplePl","exampleRu","meaningRu","alternativesPl","alternativesRu"],"required":["pl","ru","examplePl","exampleRu","meaningRu","alternativesPl","alternativesRu"],"additionalProperties":false}},"propertyOrdering":["kind","card"],"required":["kind","card"],"additionalProperties":false}`
-)
+// draftCardsSchema keeps each card's properties in prompt order and bounds array sizes to the API contract.
+const draftCardsSchema = `{"type":"array","items":{"type":"object","properties":{"pl":{"type":"string"},"ru":{"type":"string"},"examplePl":{"type":"string"},"exampleRu":{"type":"string"},"meaningRu":{"type":"string"},"alternativesPl":{"type":"array","items":{"type":"string"},"maxItems":8},"alternativesRu":{"type":"array","items":{"type":"string"},"maxItems":8}},"propertyOrdering":["pl","ru","examplePl","exampleRu","meaningRu","alternativesPl","alternativesRu"],"required":["pl","ru","examplePl","exampleRu","meaningRu","alternativesPl","alternativesRu"],"additionalProperties":false},"minItems":1,"maxItems":6}`
 
-// draftSchema is the JSON schema of the answer for the input. An input with a picked meaning allows only a card draft.
-func draftSchema(input DraftCreate) map[string]any {
-	result := `{"anyOf":[` + choicesForm + `,` + draftForm + `]}`
-	if input.MeaningRu != nil {
-		result = draftForm
-	}
-	return map[string]any{
-		"type":                 "object",
-		"properties":           map[string]any{"result": jsontext.Value(result)},
-		"propertyOrdering":     []any{"result"},
-		"required":             []any{"result"},
-		"additionalProperties": false,
-	}
+// draftSchema is the JSON schema of a multi-meaning draft response.
+var draftSchema = map[string]any{
+	"type":                 "object",
+	"properties":           map[string]any{"cards": jsontext.Value(draftCardsSchema)},
+	"propertyOrdering":     []any{"cards"},
+	"required":             []any{"cards"},
+	"additionalProperties": false,
 }
 
 // draftPrompt is the system prompt of a translation draft.
@@ -112,7 +101,7 @@ func draftKind(input DraftCreate) DraftKind {
 	return DraftKindTranslation
 }
 
-// draftOutcome validates the AI response for a draft request.
+// draftOutcome validates the AI response for a multi-meaning draft request.
 func draftOutcome(input DraftCreate, resp AIResponse, callErr error) (draft Draft, fail AIFailureError, unavailable bool, cause string) {
 	switch {
 	case callErr != nil:
@@ -124,27 +113,31 @@ func draftOutcome(input DraftCreate, resp AIResponse, callErr error) (draft Draf
 		return Draft{}, Invalid, false, "finish reason"
 	}
 	var answer struct {
-		Result struct {
-			Kind    string      `json:"kind"`
-			Card    *CardUpdate `json:"card"`
-			Choices []string    `json:"choices"`
-		} `json:"result"`
+		Cards []CardUpdate `json:"cards"`
 	}
 	if err := json.Unmarshal([]byte(resp.Text), &answer, json.RejectUnknownMembers(true)); err != nil {
 		return Draft{}, Invalid, false, "not the JSON of the schema"
 	}
-	r := answer.Result
-	switch {
-	case strings.EqualFold(r.Kind, "draft") && r.Card != nil && r.Choices == nil:
-		c := r.Card
+	if len(answer.Cards) < minDraftCards || len(answer.Cards) > maxDraftCards {
+		return Draft{}, Invalid, false, fmt.Sprintf("%d cards", len(answer.Cards))
+	}
+	isIdiom := draftKind(input) == DraftKindIdiom
+	cards := make([]CardCreate, len(answer.Cards))
+	seen := make(map[string]struct{}, len(answer.Cards))
+	for i := range answer.Cards {
+		c := &answer.Cards[i]
 		// checkCard lets a nil field pass, and a card needs each of the seven fields.
 		if c.Pl == nil || c.Ru == nil || c.ExamplePl == nil || c.ExampleRu == nil || c.MeaningRu == nil || c.AlternativesPl == nil || c.AlternativesRu == nil {
-			return Draft{}, Invalid, false, "a card field is missing"
+			return Draft{}, Invalid, false, fmt.Sprintf("card %d: a card field is missing", i+1)
 		}
-		isIdiom := draftKind(input) == DraftKindIdiom
 		if msg := checkCard(c, !isIdiom); msg != "" {
-			return Draft{}, Invalid, false, msg
+			return Draft{}, Invalid, false, fmt.Sprintf("card %d: %s", i+1, msg)
 		}
+		dupKey := searchKey(*c.Pl) + "\x00" + searchKey(*c.Ru) + "\x00" + searchKey(*c.MeaningRu)
+		if _, dup := seen[dupKey]; dup {
+			return Draft{}, Invalid, false, fmt.Sprintf("card %d: duplicate meaning", i+1)
+		}
+		seen[dupKey] = struct{}{}
 		card := CardCreate{
 			Pl:             *c.Pl,
 			Ru:             *c.Ru,
@@ -157,21 +150,7 @@ func draftOutcome(input DraftCreate, resp AIResponse, callErr error) (draft Draf
 		if isIdiom {
 			card.Kind = new(CardKindIdiom)
 		}
-		return Draft{Card: &card}, "", false, ""
-	case strings.EqualFold(r.Kind, "choices") && r.Card == nil && input.MeaningRu == nil && len(r.Choices) >= 2 && checkTerms(&r.Choices) &&
-		len(slices.Compact(slices.Sorted(slices.Values(r.Choices)))) == len(r.Choices):
-		choices := r.Choices
-		return Draft{Choices: &choices}, "", false, ""
+		cards[i] = card
 	}
-	invalid := 0
-	terms := make([]string, len(r.Choices))
-	for i, choice := range r.Choices {
-		var ok bool
-		if terms[i], ok = trimmedText(choice, 200); !ok {
-			invalid++
-		}
-	}
-	slices.Sort(terms)
-	return Draft{}, Invalid, false, fmt.Sprintf("%d choices, %d distinct, %d invalid, card %t, meaning %t",
-		len(terms), len(slices.Compact(terms)), invalid, r.Card != nil, input.MeaningRu != nil)
+	return Draft{Cards: cards}, "", false, ""
 }

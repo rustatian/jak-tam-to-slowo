@@ -26,17 +26,6 @@ struct RaceStudyView: View {
 
     private var canCheck: Bool { fits(text, 500) && !working }
 
-    private var fieldText: Binding<String> {
-        Binding {
-            text
-        } set: {
-            if $0 != text {
-                error = nil
-            }
-            text = $0
-        }
-    }
-
     var body: some View {
         ZStack {
             if let ended = races.endedRace {
@@ -96,9 +85,16 @@ struct RaceStudyView: View {
                 await races.poll()
             }
         }
-        .onChange(of: races.card) {
+        .onChange(of: races.card?.card.id) {
+            sendToken &+= 1
+            working = false
             text = ""
             cardReward = nil
+        }
+        .onChange(of: text) { _, new in
+            if !new.isEmpty {
+                error = nil
+            }
         }
         .sensoryFeedback(.success, trigger: races.review) { _, new in new?.grade == .correct }
         .sensoryFeedback(.warning, trigger: races.review) { _, new in new?.grade == .almost }
@@ -135,7 +131,7 @@ struct RaceStudyView: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text(header).font(.footnote.bold()).foregroundStyle(.secondary)
-                        TextField(header, text: fieldText)
+                        TextField(header, text: $text)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                             .disabled(working || races.review != nil)
@@ -254,6 +250,7 @@ struct RaceStudyView: View {
             }
             do {
                 try await races.submitAnswer(answer)
+                guard sendToken == token else { return }
                 if let grade = races.review?.grade {
                     let reward = progress.recordReview(grade: grade)
                     cardReward = reward
@@ -265,6 +262,7 @@ struct RaceStudyView: View {
                     Task { await races.refreshAfterAnswer(raceId: raceId) }
                 }
             } catch {
+                guard sendToken == token else { return }
                 if races.endedRace == nil {
                     self.error = errorMessage(error)
                 }

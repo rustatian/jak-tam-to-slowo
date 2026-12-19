@@ -440,6 +440,34 @@ func raceAnswerRetryReusesAttemptIdAfter503() async throws {
 
 @MainActor
 @Test
+func raceAnswerReturnsTooManyRequestsOn429() async throws {
+    let api = FakeAPI(.init(
+        getMe: [.ok(.init(body: .json(grouped)))],
+        createReview: [.tooManyRequests(.init(body: .json(.init(message: "too many AI requests"))))],
+        listRaces: [pastPage([])],
+        getCurrentRace: [.ok(.init(body: .json(activeRace)))],
+        getRaceStudyQueue: [raceStudy([cebula0])]
+    ))
+    let profile = Profile(api: api)
+    try await profile.load()
+    let notifications = FakeNotifications(status: .authorized)
+    let races = Races(api: api, profile: profile, reminder: Reminder(center: notifications, profile: profile), notifications: notifications)
+
+    try await races.load()
+    try await races.loadStudy()
+
+    var thrown: RaceError?
+    do {
+        try await races.answer("Cebula")
+    } catch let error as RaceError {
+        thrown = error
+    }
+    #expect(thrown == .tooManyRequests)
+    #expect(races.card == cebula0)
+}
+
+@MainActor
+@Test
 func raceNotificationsRequestedOnceWhenNotDetermined() async throws {
     let api = FakeAPI(.init(getMe: [.ok(.init(body: .json(grouped)))]))
     let profile = Profile(api: api)
@@ -467,6 +495,7 @@ func raceNotificationsRequestedOnceWhenNotDetermined() async throws {
     ErrorMessageCase(name: "not participant", error: RaceError.notParticipant, message: "Nie uczestniczysz w tych zawodach."),
     ErrorMessageCase(name: "changed race card", error: RaceError.changed, message: "Fiszka lub wynik się zmieniły."),
     ErrorMessageCase(name: "unavailable AI for race review", error: RaceError.aiUnavailable, message: "Model AI jest teraz niedostępny. Spróbuj ponownie."),
+    ErrorMessageCase(name: "rate-limited AI for race review", error: RaceError.tooManyRequests, message: "Zbyt wiele prób. Spróbuj ponownie później."),
     ErrorMessageCase(name: "unexpected race error", error: RaceError.unexpected, message: "Coś poszło nie tak. Spróbuj ponownie."),
 ])
 func raceErrorMessage(_ c: ErrorMessageCase) {
@@ -821,4 +850,44 @@ func dismissingEndedRaceWhileRefreshPastInFlightUpdatesPastWithoutReopeningBanne
 
     #expect(races.endedRace == nil)
     #expect(races.past == [finishedRace])
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func raceSubmitAnswerIgnoresResponseAfterGroupSwitch() async throws {
+    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
+    let (release, markRelease) = AsyncStream.makeStream(of: Void.self)
+    let score1 = Components.Schemas.RaceScore(raceId: "r1", delta: 1, scoreAfter: 1, version: 1, status: .open)
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(inG2)))],
+            createReview: [.created(.init(body: .json(raceReview(.correct, "Cebula", score: score1))))],
+            listRaces: [pastPage([]), pastPage([])],
+            getCurrentRace: [.ok(.init(body: .json(activeRace))), .noContent(.init())],
+            getRaceStudyQueue: [raceStudy([cebula0])]
+        ),
+        holdCreateReview: { _ in
+            markEntered.yield()
+            markEntered.finish()
+            for await _ in release { break }
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let notifications = FakeNotifications(status: .authorized)
+    let races = Races(api: api, profile: profile, reminder: Reminder(center: notifications, profile: profile), notifications: notifications)
+
+    try await races.load()
+    try await races.loadStudy()
+    let submit = Task { try await races.submitAnswer("Cebula") }
+    for await _ in entered { break }
+
+    try await profile.load()
+    try await races.load()
+    markRelease.yield()
+    markRelease.finish()
+    try await submit.value
+
+    #expect(races.current == nil)
+    #expect(races.review == nil)
 }

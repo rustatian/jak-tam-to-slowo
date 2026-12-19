@@ -95,6 +95,8 @@ func urlConfig(url string) (*pgxpool.Config, error) {
 		return nil, err
 	}
 	pc.ConnConfig.RuntimeParams = ensureUTCTimeZone(pc.ConnConfig.RuntimeParams)
+	pc.MaxConns = 3
+	pc.ConnConfig.ConnectTimeout = 5 * time.Second
 	return pc, nil
 }
 
@@ -131,5 +133,7 @@ func poolConfig(cfg Config, dial func(ctx context.Context, network, addr string)
 	// Refresh IAM database auth tokens before Cloud SQL's 60-minute session lifetime expires.
 	// https://cloud.google.com/sql/docs/postgres/iam-authentication
 	pc.MaxConnLifetime = 55 * time.Minute
+	pc.MaxConns = 3
+	pc.ConnConfig.ConnectTimeout = 5 * time.Second
 	return pc, nil
 }

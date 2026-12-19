@@ -37,7 +37,7 @@ func TestNewClient(t *testing.T) {
 		{name: "no project", creds: credsFile, wantErr: true},
 		{name: "adc with invalid credentials file", project: "jak-tam-to-slowo", location: "eu", creds: os.DevNull, wantErr: true},
 		{name: "adc with explicit location", project: "jak-tam-to-slowo", location: "europe-west4", creds: credsFile, wantLocation: "europe-west4"},
-		{name: "adc with default location", project: "jak-tam-to-slowo", creds: credsFile, wantLocation: "eu"},
+		{name: "adc with default location", project: "jak-tam-to-slowo", creds: credsFile, wantLocation: "global"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -67,7 +67,7 @@ func TestNewClient(t *testing.T) {
 
 func TestCaller(t *testing.T) {
 	req := api.AIRequest{
-		Model:     "gemini-4-hydrogen",
+		Model:     "gemini-helium",
 		Effort:    "HIGH",
 		MaxTokens: 64000,
 		System:    "PROMPT",
@@ -100,15 +100,15 @@ func TestCaller(t *testing.T) {
 		{
 			name:   "a thought part comes before the text",
 			status: http.StatusOK,
-			body: `{"responseId":"resp_1","modelVersion":"gemini-4-hydrogen-001",` +
+			body: `{"responseId":"resp_1","modelVersion":"gemini-helium-001",` +
 				`"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"thought":true,"text":"Drafting."},{"text":"{\"a\":1}"}]}}],` +
 				`"usageMetadata":{"promptTokenCount":10,"cachedContentTokenCount":20,"candidatesTokenCount":30,"thoughtsTokenCount":40,"totalTokenCount":80}}`,
 			want: api.AIResponse{
 				FinishReason: "STOP",
 				Text:         `{"a":1}`,
-				Model:        "gemini-4-hydrogen-001",
+				Model:        "gemini-helium-001",
 				RequestID:    "resp_1",
-				Location:     "eu",
+				Location:     "global",
 				Usage:        api.AIUsage{Input: 10, Cached: 20, Output: 30, Thoughts: 40},
 			},
 		},
@@ -120,55 +120,55 @@ func TestCaller(t *testing.T) {
 			want: api.AIResponse{
 				FinishReason: "STOP",
 				Text:         `{"a":1}`,
-				Model:        "gemini-4-hydrogen",
+				Model:        "gemini-helium",
 				RequestID:    "resp_2",
-				Location:     "eu",
+				Location:     "global",
 			},
 		},
 		{
 			name:   "prompt feedback block reason",
 			status: http.StatusOK,
-			body:   `{"responseId":"resp_3","modelVersion":"gemini-4-hydrogen","promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}`,
+			body:   `{"responseId":"resp_3","modelVersion":"gemini-helium","promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}`,
 			want: api.AIResponse{
 				BlockedReason: "PROHIBITED_CONTENT",
-				Model:         "gemini-4-hydrogen",
+				Model:         "gemini-helium",
 				RequestID:     "resp_3",
-				Location:      "eu",
+				Location:      "global",
 			},
 		},
 		{
 			name:   "candidate safety refusal",
 			status: http.StatusOK,
-			body:   `{"responseId":"resp_4","modelVersion":"gemini-4-hydrogen","candidates":[{"finishReason":"SAFETY"}]}`,
+			body:   `{"responseId":"resp_4","modelVersion":"gemini-helium","candidates":[{"finishReason":"SAFETY"}]}`,
 			want: api.AIResponse{
 				FinishReason: "SAFETY",
-				Model:        "gemini-4-hydrogen",
+				Model:        "gemini-helium",
 				RequestID:    "resp_4",
-				Location:     "eu",
+				Location:     "global",
 			},
 		},
 		{
 			name:   "candidate max tokens",
 			status: http.StatusOK,
-			body:   `{"responseId":"resp_5","modelVersion":"gemini-4-hydrogen","candidates":[{"finishReason":"MAX_TOKENS","content":{"role":"model","parts":[{"text":"{\"a\":"}]}}]}`,
+			body:   `{"responseId":"resp_5","modelVersion":"gemini-helium","candidates":[{"finishReason":"MAX_TOKENS","content":{"role":"model","parts":[{"text":"{\"a\":"}]}}]}`,
 			want: api.AIResponse{
 				FinishReason: "MAX_TOKENS",
 				Text:         `{"a":`,
-				Model:        "gemini-4-hydrogen",
+				Model:        "gemini-helium",
 				RequestID:    "resp_5",
-				Location:     "eu",
+				Location:     "global",
 			},
 		},
 		{
 			name:   "candidate continuation does not send a follow-up request",
 			status: http.StatusOK,
-			body:   `{"responseId":"resp_6","modelVersion":"gemini-4-hydrogen","candidates":[{"finishReason":"CONTINUATION","continuationToken":"dG9r","content":{"role":"model","parts":[{"text":"{\"a\":"}]}}]}`,
+			body:   `{"responseId":"resp_6","modelVersion":"gemini-helium","candidates":[{"finishReason":"CONTINUATION","continuationToken":"dG9r","content":{"role":"model","parts":[{"text":"{\"a\":"}]}}]}`,
 			want: api.AIResponse{
 				FinishReason: "CONTINUATION",
 				Text:         `{"a":`,
-				Model:        "gemini-4-hydrogen",
+				Model:        "gemini-helium",
 				RequestID:    "resp_6",
-				Location:     "eu",
+				Location:     "global",
 			},
 		},
 		{
@@ -218,7 +218,7 @@ func TestCaller(t *testing.T) {
 			client, err := genai.NewClient(t.Context(), &genai.ClientConfig{
 				Backend:     genai.BackendVertexAI,
 				Project:     "test-project",
-				Location:    "eu",
+				Location:    "global",
 				HTTPClient:  srv.Client(),
 				HTTPOptions: genai.HTTPOptions{BaseURL: srv.URL},
 			})
@@ -232,7 +232,7 @@ func TestCaller(t *testing.T) {
 				ctx, cancel = context.WithTimeout(ctx, 50*time.Millisecond)
 				defer cancel()
 			}
-			got, err := Caller(client, "eu")(ctx, req)
+			got, err := Caller(client, "global")(ctx, req)
 
 			apiErr, isAPIErr := errors.AsType[*api.AIError](err)
 			if tt.hang {
@@ -255,7 +255,7 @@ func TestCaller(t *testing.T) {
 				t.Fatalf("request count = %d, want 1", len(requests))
 			}
 			r := <-requests
-			const wantPath = "/v1beta1/projects/test-project/locations/eu/publishers/google/models/gemini-4-hydrogen:generateContent"
+			const wantPath = "/v1beta1/projects/test-project/locations/global/publishers/google/models/gemini-helium:generateContent"
 			if r.method != http.MethodPost || r.path != wantPath {
 				t.Errorf("request = %s %s, want POST %s", r.method, r.path, wantPath)
 			}
@@ -268,6 +268,102 @@ func TestCaller(t *testing.T) {
 			}
 			if !reflect.DeepEqual(gotBody, want) {
 				t.Errorf("body = %s, want %s", r.body, wantBody)
+			}
+		})
+	}
+}
+
+func TestNewClientConfigAttachesRetryOptions(t *testing.T) {
+	cfg := newClientConfig("test-project", "global")
+	if cfg.Backend != genai.BackendVertexAI || cfg.Project != "test-project" || cfg.Location != "global" {
+		t.Fatalf("config = (%v, %q, %q), want (BackendVertexAI, test-project, global)", cfg.Backend, cfg.Project, cfg.Location)
+	}
+	opts := cfg.HTTPOptions.RetryOptions
+	if opts == nil || opts.Attempts == nil || *opts.Attempts != 3 {
+		t.Fatalf("RetryOptions.Attempts = %+v, want 3", opts)
+	}
+	wantCodes := []int32{429, 500, 502, 503, 504}
+	if !reflect.DeepEqual(opts.HTTPStatusCodes, wantCodes) {
+		t.Errorf("RetryOptions.HTTPStatusCodes = %v, want %v", opts.HTTPStatusCodes, wantCodes)
+	}
+}
+
+func TestDefaultRetryOptionsBehavior(t *testing.T) {
+	const okBody = `{"responseId":"resp_retry","modelVersion":"gemini-helium","candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":"{\"ok\":true}"}]}}]}`
+	const err503Body = `{"error":{"code":503,"message":"Overloaded","status":"UNAVAILABLE"}}`
+	const err400Body = `{"error":{"code":400,"message":"Bad request","status":"INVALID_ARGUMENT"}}`
+
+	tests := []struct {
+		name      string
+		statuses  []int
+		bodies    []string
+		wantCalls int
+		wantText  string
+		wantErr   *api.AIError
+	}{
+		{
+			name:      "transient 503 recovers on attempt 2",
+			statuses:  []int{http.StatusServiceUnavailable, http.StatusOK},
+			bodies:    []string{err503Body, okBody},
+			wantCalls: 2,
+			wantText:  `{"ok":true}`,
+		},
+		{
+			name:      "persistent 503 exhausts all 3 attempts",
+			statuses:  []int{http.StatusServiceUnavailable, http.StatusServiceUnavailable, http.StatusServiceUnavailable},
+			bodies:    []string{err503Body, err503Body, err503Body},
+			wantCalls: 3,
+			wantErr:   &api.AIError{Status: 503, Type: "UNAVAILABLE"},
+		},
+		{
+			name:      "non-retryable 400 fails on attempt 1",
+			statuses:  []int{http.StatusBadRequest},
+			bodies:    []string{err400Body},
+			wantCalls: 1,
+			wantErr:   &api.AIError{Status: 400, Type: "INVALID_ARGUMENT"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := defaultRetryOptions()
+			// Use short delays so retry exhaustion executes quickly in unit tests.
+			opts.InitialDelay = new(0.01)
+			opts.MaxDelay = new(0.05)
+
+			var calls int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				idx := min(calls, len(tt.statuses)-1)
+				calls++
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.statuses[idx])
+				_, _ = io.WriteString(w, tt.bodies[idx])
+			}))
+			t.Cleanup(srv.Close)
+
+			client, err := genai.NewClient(t.Context(), &genai.ClientConfig{
+				Backend:     genai.BackendVertexAI,
+				Project:     "test-project",
+				Location:    "global",
+				HTTPClient:  srv.Client(),
+				HTTPOptions: genai.HTTPOptions{BaseURL: srv.URL, RetryOptions: opts},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := Caller(client, "global")(t.Context(), api.AIRequest{Model: "gemini-helium", Effort: "MEDIUM", MaxTokens: 100, System: "S", Input: "I"})
+			apiErr, isAPIErr := errors.AsType[*api.AIError](err)
+			switch {
+			case tt.wantErr == nil && err != nil:
+				t.Fatalf("Caller() error = %v, want nil", err)
+			case tt.wantErr != nil && (!isAPIErr || *apiErr != *tt.wantErr):
+				t.Fatalf("Caller() error = %v, want %v", err, tt.wantErr)
+			}
+			if calls != tt.wantCalls {
+				t.Errorf("calls = %d, want %d", calls, tt.wantCalls)
+			}
+			if tt.wantErr == nil && (resp.Text != tt.wantText || resp.Location != "global") {
+				t.Errorf("resp = %+v, want text=%q location=global", resp, tt.wantText)
 			}
 		})
 	}

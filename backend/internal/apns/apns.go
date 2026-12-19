@@ -3,6 +3,7 @@ package apns
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -48,6 +49,16 @@ type Config struct {
 	Now           func() time.Time
 }
 
+// Event identifies a race notification lifecycle event sent to iOS clients.
+type Event string
+
+const (
+	EventStarted   Event = "started"
+	EventJoined    Event = "joined"
+	EventFinished  Event = "finished"
+	EventCancelled Event = "cancelled"
+)
+
 // Notification is one alert push to deliver to a single iOS device token.
 type Notification struct {
 	Token   string
@@ -55,7 +66,23 @@ type Notification struct {
 	Title   string
 	Body    string
 	RaceID  string
-	Event   string
+	Event   Event
+}
+
+type apsPayload struct {
+	APS    apsBody `json:"aps"`
+	RaceID string  `json:"raceId,omitempty"`
+	Event  Event   `json:"event,omitempty"`
+}
+
+type apsBody struct {
+	Alert apsAlert `json:"alert"`
+	Sound string   `json:"sound"`
+}
+
+type apsAlert struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
 }
 
 // Client sends notifications to APNs and caches the ES256 provider token.
@@ -121,14 +148,8 @@ func New(cfg Config) (*Client, error) {
 		transport.ForceAttemptHTTP2 = true
 		httpClient = &http.Client{Transport: transport}
 	}
-	prodURL := strings.TrimRight(cfg.ProductionURL, "/")
-	if prodURL == "" {
-		prodURL = ProductionURL
-	}
-	sandboxURL := strings.TrimRight(cfg.SandboxURL, "/")
-	if sandboxURL == "" {
-		sandboxURL = SandboxURL
-	}
+	prodURL := cmp.Or(strings.TrimRight(cfg.ProductionURL, "/"), ProductionURL)
+	sandboxURL := cmp.Or(strings.TrimRight(cfg.SandboxURL, "/"), SandboxURL)
 	now := cfg.Now
 	if now == nil {
 		now = time.Now
@@ -151,28 +172,9 @@ func (c *Client) Send(ctx context.Context, n Notification) error {
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(struct {
-		APS struct {
-			Alert struct {
-				Title string `json:"title"`
-				Body  string `json:"body"`
-			} `json:"alert"`
-			Sound string `json:"sound"`
-		} `json:"aps"`
-		RaceID string `json:"raceId,omitempty"`
-		Event  string `json:"event,omitempty"`
-	}{
-		APS: struct {
-			Alert struct {
-				Title string `json:"title"`
-				Body  string `json:"body"`
-			} `json:"alert"`
-			Sound string `json:"sound"`
-		}{
-			Alert: struct {
-				Title string `json:"title"`
-				Body  string `json:"body"`
-			}{Title: n.Title, Body: n.Body},
+	body, err := json.Marshal(apsPayload{
+		APS: apsBody{
+			Alert: apsAlert{Title: n.Title, Body: n.Body},
 			Sound: "default",
 		},
 		RaceID: n.RaceID,

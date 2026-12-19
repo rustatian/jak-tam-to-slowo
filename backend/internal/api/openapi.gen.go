@@ -160,7 +160,7 @@ type AuthTokens struct {
 	RefreshToken string `json:"refreshToken"`
 }
 
-// Card A card of the group. A grammar card has the object grammar. A translation card has none.
+// Card A card of the group (translation, idiom, or grammar). A grammar card has the object grammar; translation and idiom cards have none.
 type Card struct {
 	AlternativesPl []string `json:"alternativesPl"`
 	AlternativesRu []string `json:"alternativesRu"`
@@ -255,22 +255,16 @@ type DeviceRegistration struct {
 // Direction The translation direction of the learner's study.
 type Direction string
 
-// Draft Either a generated card or disambiguating Russian meanings for the input text.
+// Draft One draft card per common meaning of the input text.
 type Draft struct {
-	// Card The draft card, when the text has one meaning or the learner picked one.
-	Card *CardCreate `json:"card,omitempty"`
-
-	// Choices Short Russian meanings, when the text has more than one common meaning.
-	Choices *[]string `json:"choices,omitempty"`
+	// Cards One draft card per common meaning of the input text, ordered from most common to less common.
+	Cards []CardCreate `json:"cards"`
 }
 
 // DraftCreate defines model for DraftCreate.
 type DraftCreate struct {
 	// Kind translation: a single-word or two-word card. idiom: a multi-word Polish and Russian idiom or expression card.
 	Kind *DraftKind `json:"kind,omitempty"`
-
-	// MeaningRu The Russian meaning that the learner picked from choices. Spaces at the ends are removed; then it has 1 to 200 characters, and no control, line-break or text-direction character.
-	MeaningRu *string `json:"meaningRu,omitempty"`
 
 	// Text The Polish or Russian text to draft. Spaces at the ends are removed; then it has 1 to 200 characters and no control, line-break or text-direction character. A translation draft has at most 2 words; an idiom draft can have more.
 	Text string `json:"text"`
@@ -559,7 +553,7 @@ type ReviewCreate struct {
 
 // StudyCard defines model for StudyCard.
 type StudyCard struct {
-	// Card A card of the group. A grammar card has the object grammar. A translation card has none.
+	// Card A card of the group (translation, idiom, or grammar). A grammar card has the object grammar; translation and idiom cards have none.
 	Card Card `json:"card"`
 
 	// Correct The number of correct answers of the learner for the card. 0 for a new card.
@@ -612,6 +606,9 @@ type InternalError = Error
 
 // NotFound defines model for NotFound.
 type NotFound = Error
+
+// PayloadTooLarge defines model for PayloadTooLarge.
+type PayloadTooLarge = Error
 
 // ServiceUnavailable defines model for ServiceUnavailable.
 type ServiceUnavailable = Error

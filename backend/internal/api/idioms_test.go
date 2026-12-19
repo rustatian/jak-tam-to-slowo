@@ -8,7 +8,7 @@ import (
 )
 
 func TestIdiomCardsCRUDFilterStudyAndRaces(t *testing.T) {
-	pool, srv, rodzina, _ := raceFixture(t)
+	_, srv, rodzina, _ := raceFixture(t)
 
 	// Create a translation card, a grammar card, and a multi-word idiom card.
 	wordResp := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/cards", subOla,
@@ -139,7 +139,7 @@ func TestIdiomCardsCRUDFilterStudyAndRaces(t *testing.T) {
 		gotReq = req
 		return AIResponse{
 			FinishReason: "STOP",
-			Text:         `{"result":{"kind":"draft","card":{"pl":"Prosto z mostu","ru":"Прямо, без обиняков","examplePl":"Powiedział mi prosto z mostu, że nie przyjdzie.","exampleRu":"Он сказал мне прямо, без обиняков, что не придёт.","meaningRu":"говорить откровенно, прямо","alternativesPl":["Bez ogródek"],"alternativesRu":["Откровенно"]}}}`,
+			Text:         `{"cards":[{"pl":"Prosto z mostu","ru":"Прямо, без обиняков","examplePl":"Powiedział mi prosto z mostu, że nie przyjdzie.","exampleRu":"Он сказал мне прямо, без обиняков, что не придёт.","meaningRu":"говорить откровенно, прямо","alternativesPl":["Bez ogródek"],"alternativesRu":["Откровенно"]},{"pl":"Prosto z mostu","ru":"Сразу, без предисловий","examplePl":"Przejdźmy prosto z mostu do konkretów.","exampleRu":"Перейдём сразу, без предисловий, к делу.","meaningRu":"без долгого вступления, сразу к делу","alternativesPl":[],"alternativesRu":["Сразу к делу"]}]}`,
 		}, nil
 	}
 
@@ -157,13 +157,18 @@ func TestIdiomCardsCRUDFilterStudyAndRaces(t *testing.T) {
 	if err := json.Unmarshal([]byte(draftOK.Body), &draft); err != nil {
 		t.Fatal(err)
 	}
-	if draft.Card == nil || draft.Card.Kind == nil || *draft.Card.Kind != CardKindIdiom || draft.Card.Pl != "Prosto z mostu" {
-		t.Fatalf("draft = %+v, want idiom card Prosto z mostu", draft)
+	if len(draft.Cards) != 2 ||
+		draft.Cards[0].Kind == nil || *draft.Cards[0].Kind != CardKindIdiom ||
+		draft.Cards[0].Pl != "Prosto z mostu" || draft.Cards[0].Ru != "Прямо, без обиняков" ||
+		draft.Cards[0].MeaningRu != "говорить откровенно, прямо" ||
+		draft.Cards[1].Kind == nil || *draft.Cards[1].Kind != CardKindIdiom ||
+		draft.Cards[1].Pl != "Prosto z mostu" || draft.Cards[1].Ru != "Сразу, без предисловий" ||
+		draft.Cards[1].MeaningRu != "без долгого вступления, сразу к делу" {
+		t.Fatalf("draft = %+v, want 2 ordered idiom cards for Prosto z mostu", draft)
 	}
 
 	draftBadKind := callHandler(srv, http.MethodPost, "/v1/groups/"+rodzina+"/drafts", subOla, `{"text":"słowo","kind":"grammar"}`)
 	if draftBadKind.StatusCode != http.StatusBadRequest {
 		t.Fatalf("invalid draft kind = %d %s, want 400", draftBadKind.StatusCode, draftBadKind.Body)
 	}
-	_ = pool
 }

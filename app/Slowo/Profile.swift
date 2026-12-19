@@ -20,25 +20,51 @@ func trimmedName(_ input: String) -> String? {
 @MainActor
 @Observable
 final class Profile {
+    static let cacheKey = "slowo.profile.cachedMe"
+
+    static func clearCache(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: cacheKey)
+    }
+
     private(set) var me: Components.Schemas.Me?
 
     private let api: any APIProtocol
+    private let defaults: UserDefaults?
+    private var loadGeneration = 0
+    private var invalidated = false
 
-    init(api: any APIProtocol) {
+    init(api: any APIProtocol, defaults: UserDefaults? = nil) {
         self.api = api
+        self.defaults = defaults
+        if let data = defaults?.data(forKey: Self.cacheKey),
+           let cached = try? JSONDecoder().decode(Components.Schemas.Me.self, from: data) {
+            me = cached
+        }
     }
 
     func load() async throws {
+        guard !invalidated else { return }
+        loadGeneration &+= 1
+        let gen = loadGeneration
         guard case let .ok(ok) = try await api.getMe(.init()) else {
             throw ProfileError.unexpected
         }
-        me = try ok.body.json
+        let loaded = try ok.body.json
+        guard !invalidated, loadGeneration == gen else { return }
+        me = loaded
+        cache(loaded)
     }
 
     func update(_ change: Components.Schemas.MeUpdate) async throws {
+        guard !invalidated else { return }
+        loadGeneration &+= 1
+        let gen = loadGeneration
         switch try await api.updateMe(.init(body: .json(change))) {
         case let .ok(ok):
-            me = try ok.body.json
+            let updated = try ok.body.json
+            guard !invalidated, loadGeneration == gen else { return }
+            me = updated
+            cache(updated)
         case let .badRequest(bad):
             throw ProfileError.rejected(try bad.body.json.message)
         default:
@@ -65,5 +91,21 @@ final class Profile {
         guard case .noContent = try await api.deleteMe(.init()) else {
             throw ProfileError.deleteFailed
         }
+        invalidate()
+    }
+
+    /// Invalidates any in-flight profile requests and clears the cached profile for sign-out or deletion.
+    func invalidate() {
+        invalidated = true
+        loadGeneration &+= 1
+        me = nil
+        if let defaults {
+            Self.clearCache(defaults: defaults)
+        }
+    }
+
+    private func cache(_ value: Components.Schemas.Me) {
+        guard !invalidated, let defaults, let data = try? JSONEncoder().encode(value) else { return }
+        defaults.set(data, forKey: Self.cacheKey)
     }
 }

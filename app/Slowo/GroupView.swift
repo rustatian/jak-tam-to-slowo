@@ -183,35 +183,30 @@ private struct MemberRow: View {
 
     var body: some View {
         let name = member.displayName.isEmpty ? "Bez nazwy" : member.displayName
-        if isMe {
-            LabeledContent {
-                Text("Ty")
-                    .font(.caption.bold())
-                    .foregroundStyle(Theme.accent)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Theme.accent.opacity(0.14), in: Capsule())
-            } label: {
-                label(name)
-            }
-        } else {
-            label(name)
-                // The swipe button has no role: a destructive role removes the row at once and closes the dialog on it.
-                .swipeActions {
-                    Button("Usuń") { confirmRemove = true }
-                        .tint(.red)
-                }
-                .confirmationDialog("Usunąć osobę „\(name)” z grupy?", isPresented: $confirmRemove, titleVisibility: .visible) {
-                    Button("Usuń", role: .destructive, action: remove)
-                }
-        }
-    }
-
-    /// The name after a colorful avatar badge with its first letter.
-    private func label(_ name: String) -> some View {
         HStack(spacing: 12) {
             AvatarBadge(name: member.displayName.isEmpty ? "?" : member.displayName, size: 36)
             Text(name)
+            if isMe {
+                Spacer()
+                Text("Ty")
+                    .font(.caption.bold())
+                    .foregroundStyle(Theme.accent)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Theme.accent.opacity(0.14), in: Capsule())
+            }
+        }
+        // The swipe button has no role: a destructive role removes the row at once and closes the dialog on it.
+        .swipeActions {
+            if !isMe {
+                Button("Usuń") { confirmRemove = true }
+                    .tint(.red)
+            }
+        }
+        .confirmationDialog("Usunąć osobę „\(name)” z grupy?", isPresented: $confirmRemove, titleVisibility: .visible) {
+            Button("Usuń", role: .destructive, action: remove)
         }
     }
 }

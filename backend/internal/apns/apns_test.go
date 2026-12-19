@@ -113,7 +113,7 @@ func TestSendSignsES256AndRoutesEnvironment(t *testing.T) {
 		Title:  "Nowe zawody",
 		Body:   "Ola rozpoczyna zawody do 10 pkt. Dołącz!",
 		RaceID: "race-1",
-		Event:  "started",
+		Event:  EventStarted,
 	}); err != nil {
 		t.Fatalf("Send prod: %v", err)
 	}

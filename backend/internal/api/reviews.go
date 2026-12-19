@@ -14,6 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/rustatian/jak-tam-to-slowo/backend/internal/apns"
 )
 
 var (
@@ -25,6 +27,7 @@ var (
 	errRaceCardKind       = errors.New("only translation cards count in a race")
 	errRaceDirection      = errors.New("direction must match the race direction")
 	errNotRaceParticipant = errors.New("not a participant of this race")
+	errAIGradeUnavailable = errors.New("AI grading unavailable")
 )
 
 // createReview grades an answer of the signed-in learner to a card of the group in the path, and counts it in the
@@ -289,9 +292,11 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 	}
 	err := pgx.BeginFunc(ctx, s.DB, count)
 	if errors.Is(err, errAskModel) {
-		g, ok := s.gradeWithAI(ctx, me.Id, asked, body.Direction, body.Answer)
-		if !ok {
-			writeJSON(w, http.StatusServiceUnavailable, Error{Message: "AI grading is not available"})
+		g, aiErr := s.gradeWithAI(ctx, me.Id, asked, body.Direction, body.Answer)
+		if aiErr != nil {
+			if !writeAILimitError(w, ctx, aiErr) {
+				writeJSON(w, http.StatusServiceUnavailable, Error{Message: "AI grading is not available"})
+			}
 			return
 		}
 		model = &g
@@ -318,7 +323,7 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, me.Id, err)
 	default:
 		if status == http.StatusCreated && review.Race != nil && review.Race.Status == Finished {
-			s.notifyRace(ctx, groupID, review.Race.RaceId, me.Id, me.DisplayName, "finished", 0)
+			s.notifyRace(ctx, groupID, review.Race.RaceId, me.Id, me.DisplayName, apns.EventFinished, 0)
 		}
 		writeJSON(w, status, review)
 	}
@@ -391,7 +396,7 @@ func gradeOutcome(resp AIResponse, callErr error) (g aiGrade, cause string) {
 		Grade       string `json:"grade"`
 		Explanation string `json:"explanation"`
 	}
-	if err := json.Unmarshal([]byte(resp.Text), &answer); err != nil {
+	if err := json.Unmarshal([]byte(resp.Text), &answer, json.RejectUnknownMembers(true)); err != nil {
 		return aiGrade{}, "not the JSON of the schema"
 	}
 	g = aiGrade{grade: Grade(strings.ToLower(answer.Grade)), explanation: strings.TrimSpace(answer.Explanation)}
@@ -406,11 +411,16 @@ func gradeOutcome(resp AIResponse, callErr error) (g aiGrade, cause string) {
 
 // gradeWithAI asks the AI model for a grade of the answer to the card for the direction, and writes one log line. A
 // grammar card gets the grammar prompt, the grammar schema and an input without the direction, because it always asks
-// for the Polish text of the gap. ok is false when the call failed or the answer broke a rule of gradeOutcome.
-func (s *Server) gradeWithAI(ctx context.Context, sub string, card Card, direction Direction, answer string) (g aiGrade, ok bool) {
+// for the Polish text of the gap. It returns an error when AI is unavailable, rate-limited, or breaks gradeOutcome.
+func (s *Server) gradeWithAI(ctx context.Context, sub string, card Card, direction Direction, answer string) (aiGrade, error) {
 	if s.AI == nil {
-		return aiGrade{}, false
+		return aiGrade{}, errAIGradeUnavailable
 	}
+	slot, err := s.acquireAISlot(ctx, sub)
+	if err != nil {
+		return aiGrade{}, err
+	}
+	defer slot.release()
 	system, input := gradePrompt, any(nil)
 	if card.Kind == CardKindGrammar {
 		// The input has no slots and no topic, because they name the form of pl, and the grade must accept each
@@ -459,12 +469,15 @@ func (s *Server) gradeWithAI(ctx context.Context, sub string, card Card, directi
 	}
 	// The texts of a stored card and of a decoded body are valid UTF-8, so the input always marshals.
 	text, _ := json.Marshal(input)
-	callCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	callCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	start := time.Now()
-	resp, callErr := s.AI(callCtx, AIRequest{Model: "gemini-4-hydrogen", Effort: "HIGH", MaxTokens: 64000, System: system, Schema: gradeSchema, Input: string(text)})
+	resp, callErr := s.AI(callCtx, AIRequest{Model: s.aiModel(), Effort: "MEDIUM", MaxTokens: 64000, System: system, Schema: gradeSchema, Input: string(text)})
 	duration := time.Since(start)
 	cancel()
 	g, cause := gradeOutcome(resp, callErr)
 	logAICall(ctx, "review grade", sub, "", cause, resp, duration, callErr)
-	return g, cause == ""
+	if cause != "" {
+		return aiGrade{}, errAIGradeUnavailable
+	}
+	return g, nil
 }

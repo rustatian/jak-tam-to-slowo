@@ -27,6 +27,7 @@ final class Cards {
     private let profile: Profile
     /// The group ID, trimmed search text, and card kind filter of the last call.
     private var last: (groupId: String, query: String, kinds: [Components.Schemas.CardKind]?)?
+    private var loadGeneration = 0
 
     init(api: any APIProtocol, profile: Profile) {
         self.api = api
@@ -40,12 +41,14 @@ final class Cards {
         }
         guard let groupId = profile.me?.groupId else { return }
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        loadGeneration &+= 1
+        let gen = loadGeneration
         last = (groupId, query, kinds)
         // A reload keeps the length of the list, and a new search text or kind filter starts with one page.
         let limit = (query == self.query && kinds == self.kinds) ? max(Self.pageSize, cards?.count ?? 0) : Self.pageSize
         let output = try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: query.isEmpty ? nil : query, kind: kinds, limit: limit)))
-        // A later call for another group, search text, or kind filter started, so this answer is old.
-        guard last?.groupId == groupId, last?.query == query, last?.kinds == kinds else { return }
+        // A later call superseded this response, so this answer is old.
+        guard loadGeneration == gen, last?.groupId == groupId, last?.query == query, last?.kinds == kinds else { return }
         switch output {
         case let .ok(ok):
             let page = try ok.body.json
@@ -63,11 +66,12 @@ final class Cards {
     /// Adds the next page to `cards`.
     func loadMore() async throws {
         guard let after = next, let groupId = last?.groupId else { return }
+        let gen = loadGeneration
         let query = self.query
         let kinds = self.kinds
         let output = try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: query.isEmpty ? nil : query, kind: kinds, limit: Self.pageSize, after: after)))
-        // Another call changed `next`, the search text, or the kind filter while this call ran, so this answer is old.
-        guard next == after, self.query == query, self.kinds == kinds else { return }
+        // Another call changed the generation, group, `next`, search text, or kind filter while this call ran.
+        guard loadGeneration == gen, last?.groupId == groupId, next == after, self.query == query, self.kinds == kinds else { return }
         switch output {
         case let .ok(ok):
             let page = try ok.body.json
@@ -97,16 +101,35 @@ final class Cards {
         }
     }
 
-    /// Existing cards of the same kind matching a draft by Polish or Russian term (including alternatives) that can absorb it as a synonym.
-    func synonymProposals(for fields: CardFields) async throws -> [SynonymProposal] {
+    /// Existing cards of the same kind matching one search term.
+    func synonymMatches(for query: String, kind: Components.Schemas.CardKind) async throws -> [Components.Schemas.Card] {
         guard let groupId = profile.me?.groupId else { return [] }
-        let queries = [trimmed(fields.pl), trimmed(fields.ru)].reduce(into: [String]()) { list, q in
+        let query = trimmed(query)
+        guard !query.isEmpty else { return [] }
+        switch try await api.listCards(
+            .init(path: .init(groupId: groupId), query: .init(q: query, kind: [kind], limit: Self.pageSize))
+        ) {
+        case let .ok(ok):
+            return try ok.body.json.cards.filter { $0.kind == kind }
+        case .forbidden:
+            if profile.me?.groupId == groupId {
+                try await dropGroup()
+            }
+            return []
+        default:
+            throw CardError.unexpected
+        }
+    }
+
+    /// Existing cards of the same kind matching Polish or Russian terms (including alternatives).
+    func synonymCandidates(pl: String, ru: String, kind: Components.Schemas.CardKind) async throws -> [Components.Schemas.Card] {
+        guard let groupId = profile.me?.groupId else { return [] }
+        let queries = [trimmed(pl), trimmed(ru)].reduce(into: [String]()) { list, q in
             guard !q.isEmpty, !list.contains(where: { searchKey($0) == searchKey(q) }) else { return }
             list.append(q)
         }
         guard !queries.isEmpty else { return [] }
         let api = self.api
-        let kind = fields.kind
         let outputs = try await withThrowingTaskGroup(of: (Int, Operations.ListCards.Output).self) { group in
             for (index, q) in queries.enumerated() {
                 group.addTask {
@@ -123,23 +146,23 @@ final class Cards {
             return ordered.compactMap { $0 }
         }
         var seen = Set<String>()
-        var proposals: [SynonymProposal] = []
+        var candidates: [Components.Schemas.Card] = []
         for output in outputs {
             switch output {
             case let .ok(ok):
-                for card in try ok.body.json.cards where seen.insert(card.id).inserted {
-                    if let proposal = fields.synonymProposal(for: card) {
-                        proposals.append(proposal)
-                    }
+                for card in try ok.body.json.cards where card.kind == kind && seen.insert(card.id).inserted {
+                    candidates.append(card)
                 }
             case .forbidden:
-                try await dropGroup()
+                if profile.me?.groupId == groupId {
+                    try await dropGroup()
+                }
                 return []
             default:
                 throw CardError.unexpected
             }
         }
-        return Array(proposals.prefix(5))
+        return candidates
     }
 
     @discardableResult
@@ -169,13 +192,13 @@ final class Cards {
     }
 
     /// The result is the new card. It is nil when the user is not a member of the group.
-    func create(_ card: Components.Schemas.CardCreate) async throws -> Components.Schemas.Card? {
+    func create(_ card: Components.Schemas.CardCreate, reload: Bool = true) async throws -> Components.Schemas.Card? {
         guard let groupId = profile.me?.groupId else { throw CardError.unexpected }
         switch try await api.createCard(.init(path: .init(groupId: groupId), body: .json(card))) {
         case let .created(created):
             // The card is stored. An error of this load makes the learner save again, and a second save makes a second card.
-            if cards != nil {
-                try? await load(query: query, kinds: kinds)
+            if reload {
+                await reloadIfLoaded()
             }
             return try created.body.json
         case .badRequest:
@@ -185,6 +208,13 @@ final class Cards {
             return nil
         default:
             throw CardError.unexpected
+        }
+    }
+
+    /// Reloads the current list once when the collection tab has already loaded cards.
+    func reloadIfLoaded() async {
+        if cards != nil {
+            try? await load(query: query, kinds: kinds)
         }
     }
 
@@ -209,6 +239,7 @@ final class Cards {
     }
 
     private func clear() {
+        loadGeneration &+= 1
         cards = nil
         next = nil
         query = ""

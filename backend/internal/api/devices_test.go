@@ -173,7 +173,7 @@ func TestRacePushNotificationsAnd410Cleanup(t *testing.T) {
 	seenTokens := map[string]apns.Notification{}
 	for _, n := range got {
 		seenTokens[n.Token] = n
-		if n.Event != "started" || n.RaceID != race.Id || n.Title != "Nowe zawody" || !strings.Contains(n.Body, "Ola") {
+		if n.Event != apns.EventStarted || n.RaceID != race.Id || n.Title != "Nowe zawody" || !strings.Contains(n.Body, "Ola") {
 			t.Errorf("unexpected start push: %+v", n)
 		}
 	}
@@ -188,7 +188,7 @@ func TestRacePushNotificationsAnd410Cleanup(t *testing.T) {
 	resetSent()
 	joinRaceOK(t, srv, subAdam, rodzina, race.Id)
 	got = getSent()
-	if len(got) != 1 || got[0].Token != tokOla || got[0].Event != "joined" || !strings.Contains(got[0].Body, "Adam") {
+	if len(got) != 1 || got[0].Token != tokOla || got[0].Event != apns.EventJoined || !strings.Contains(got[0].Body, "Adam") {
 		t.Fatalf("join pushes = %+v, want 1 push to Ola", got)
 	}
 	resetSent()
@@ -219,7 +219,7 @@ func TestRacePushNotificationsAnd410Cleanup(t *testing.T) {
 		t.Fatalf("finish pushes = %d (%+v), want 2 (Adam's devices)", len(got), got)
 	}
 	for _, n := range got {
-		if n.Event != "finished" || n.Title != "Koniec zawodów" || !strings.Contains(n.Body, "Ola") {
+		if n.Event != apns.EventFinished || n.Title != "Koniec zawodów" || !strings.Contains(n.Body, "Ola") {
 			t.Errorf("unexpected finish push: %+v", n)
 		}
 	}
@@ -251,7 +251,21 @@ func TestRacePushNotificationsAnd410Cleanup(t *testing.T) {
 		t.Fatalf("cancel race = %d %s, want 204", resp.StatusCode, resp.Body)
 	}
 	got = getSent()
-	if len(got) != 1 || got[0].Token != tokOla || got[0].Event != "cancelled" || !strings.Contains(got[0].Body, "Adam") {
+	if len(got) != 1 || got[0].Token != tokOla || got[0].Event != apns.EventCancelled || !strings.Contains(got[0].Body, "Adam") {
 		t.Fatalf("cancel pushes = %+v, want 1 push to Ola", got)
+	}
+
+	// 5. Removed group member does not receive participant notifications.
+	race3 := startRaceOK(t, srv, subOla, rodzina, `{"direction":"pl-ru","target":5}`)
+	joinRaceOK(t, srv, subAdam, rodzina, race3.Id)
+	if resp := callHandler(srv, http.MethodDelete, "/v1/groups/"+rodzina+"/members/"+subOla, subAdam, ""); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("remove Ola from group = %d %s, want 204", resp.StatusCode, resp.Body)
+	}
+	resetSent()
+	if resp := callHandler(srv, http.MethodDelete, "/v1/groups/"+rodzina+"/races/"+race3.Id, subAdam, ""); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("cancel race after member removal = %d %s, want 204", resp.StatusCode, resp.Body)
+	}
+	if len(getSent()) != 0 {
+		t.Fatalf("removed group member received push: %+v", getSent())
 	}
 }

@@ -29,10 +29,14 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /v1/auth/refresh:
     post:
       operationId: refreshTokens
@@ -55,6 +59,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "500":
@@ -75,6 +81,8 @@ paths:
           description: The session is revoked or did not exist.
         "400":
           $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "500":
           $ref: "#/components/responses/InternalError"
   /v1/auth/password:
@@ -100,10 +108,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /v1/me:
     get:
       operationId: getMe
@@ -139,6 +151,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "500":
           $ref: "#/components/responses/InternalError"
     delete:
@@ -146,7 +160,7 @@ paths:
       summary: Delete the signed-in user's backend data.
       responses:
         "204":
-          description: The user's data is deleted. Calling again after deletion also returns 204.
+          description: The user's data is deleted.
         "401":
           $ref: "#/components/responses/Unauthorized"
         "500":
@@ -191,6 +205,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "500":
           $ref: "#/components/responses/InternalError"
     delete:
@@ -228,6 +244,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "500":
           $ref: "#/components/responses/InternalError"
   /v1/groups/{groupId}:
@@ -271,6 +289,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "500":
           $ref: "#/components/responses/InternalError"
   /v1/groups/{groupId}/members:
@@ -335,6 +355,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "500":
           $ref: "#/components/responses/InternalError"
     get:
@@ -410,6 +432,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "500":
           $ref: "#/components/responses/InternalError"
     delete:
@@ -481,6 +505,10 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
         "500":
           $ref: "#/components/responses/InternalError"
         "503":
@@ -490,7 +518,7 @@ paths:
       - $ref: "#/components/parameters/GroupId"
     post:
       operationId: createDraft
-      summary: Generate an AI draft of a translation card or disambiguating Russian meanings.
+      summary: Generate AI drafts for all common meanings of a word or idiom.
       requestBody:
         required: true
         content:
@@ -499,7 +527,7 @@ paths:
               $ref: "#/components/schemas/DraftCreate"
       responses:
         "200":
-          description: The generated draft card or Russian meaning choices.
+          description: One draft card per common meaning of the input text.
           content:
             application/json:
               schema:
@@ -514,8 +542,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/UnprocessableContent"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
         "500":
           $ref: "#/components/responses/InternalError"
         "503":
@@ -549,8 +581,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/UnprocessableContent"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
         "500":
           $ref: "#/components/responses/InternalError"
         "503":
@@ -582,6 +618,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "500":
           $ref: "#/components/responses/InternalError"
     get:
@@ -789,6 +827,12 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    PayloadTooLarge:
+      description: The request body exceeds 64 KiB.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     TooManyRequests:
       description: The caller is at a request limit.
       content:
@@ -808,7 +852,7 @@ components:
           schema:
             $ref: "#/components/schemas/AIFailure"
     ServiceUnavailable:
-      description: The AI service did not produce an answer.
+      description: The service is temporarily unavailable or busy.
       content:
         application/json:
           schema:
@@ -954,7 +998,7 @@ components:
     Card:
       type: object
       required: [id, kind, pl, ru, examplePl, exampleRu, meaningRu, alternativesPl, alternativesRu]
-      description: A card of the group. A grammar card has the object grammar. A translation card has none.
+      description: A card of the group (translation, idiom, or grammar). A grammar card has the object grammar; translation and idiom cards have none.
       properties:
         id:
           type: string
@@ -1300,27 +1344,20 @@ components:
           minLength: 1
           maxLength: 200
           description: The Polish or Russian text to draft. Spaces at the ends are removed; then it has 1 to 200 characters and no control, line-break or text-direction character. A translation draft has at most 2 words; an idiom draft can have more.
-        meaningRu:
-          type: string
-          minLength: 1
-          maxLength: 200
-          description: The Russian meaning that the learner picked from choices. Spaces at the ends are removed; then it has 1 to 200 characters, and no control, line-break or text-direction character.
         kind:
           $ref: "#/components/schemas/DraftKind"
     Draft:
       type: object
-      description: Either a generated card or disambiguating Russian meanings for the input text.
+      required: [cards]
+      description: One draft card per common meaning of the input text.
       properties:
-        card:
-          $ref: "#/components/schemas/CardCreate"
-          description: The draft card, when the text has one meaning or the learner picked one.
-        choices:
+        cards:
           type: array
-          minItems: 2
-          maxItems: 8
+          minItems: 1
+          maxItems: 6
           items:
-            type: string
-          description: Short Russian meanings, when the text has more than one common meaning.
+            $ref: "#/components/schemas/CardCreate"
+          description: One draft card per common meaning of the input text, ordered from most common to less common.
     GrammarCheckCreate:
       type: object
       required: [text]

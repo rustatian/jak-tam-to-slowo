@@ -45,6 +45,12 @@ func TestPoolConfig(t *testing.T) {
 	if cfg.MaxConnLifetime != 55*time.Minute {
 		t.Errorf("MaxConnLifetime = %v, want 55m", cfg.MaxConnLifetime)
 	}
+	if cfg.MaxConns != 3 {
+		t.Errorf("MaxConns = %d, want 3", cfg.MaxConns)
+	}
+	if cfg.ConnConfig.ConnectTimeout != 5*time.Second {
+		t.Errorf("ConnectTimeout = %v, want 5s", cfg.ConnConfig.ConnectTimeout)
+	}
 	if cfg.ConnConfig.User != "slowo-api@jak-tam-to-slowo.iam" || cfg.ConnConfig.Host != "localhost" || cfg.ConnConfig.Database != "slowo" {
 		t.Errorf("conn config = %s@%s/%s", cfg.ConnConfig.User, cfg.ConnConfig.Host, cfg.ConnConfig.Database)
 	}

@@ -63,6 +63,15 @@ let authClientCases: [AuthClientCase] = [
         outcome: .error(.tooManyRequests)
     ),
     AuthClientCase(
+        name: "login 503 throws serviceUnavailable",
+        call: { try await $0.login(email: "ola@example.com", password: "Haslo-1a") },
+        status: 503,
+        answer: #"{"message":"server busy"}"#,
+        path: "/v1/auth/login",
+        body: #"{"email":"ola@example.com","password":"Haslo-1a"}"#,
+        outcome: .error(.serviceUnavailable)
+    ),
+    AuthClientCase(
         name: "login 500 throws badResponse",
         call: { try await $0.login(email: "ola@example.com", password: "Haslo-1a") },
         status: 500,
@@ -133,6 +142,15 @@ let authClientCases: [AuthClientCase] = [
         path: "/v1/auth/refresh",
         body: #"{"refreshToken":"r1"}"#,
         outcome: .error(.tooManyRequests)
+    ),
+    AuthClientCase(
+        name: "refresh 503 throws serviceUnavailable",
+        call: { try await $0.refresh("r1") },
+        status: 503,
+        answer: #"{"message":"server busy"}"#,
+        path: "/v1/auth/refresh",
+        body: #"{"refreshToken":"r1"}"#,
+        outcome: .error(.serviceUnavailable)
     ),
     AuthClientCase(
         name: "logout 204 succeeds",
@@ -234,6 +252,19 @@ let authClientCases: [AuthClientCase] = [
         bearer: "Bearer a1",
         body: #"{"currentPassword":"old","newPassword":"new-password"}"#,
         outcome: .error(.tooManyRequests)
+    ),
+    AuthClientCase(
+        name: "changePassword 503 throws serviceUnavailable",
+        call: {
+            try await $0.changePassword(accessToken: "a1", currentPassword: "old", newPassword: "new-password")
+            return nil
+        },
+        status: 503,
+        answer: #"{"message":"server busy"}"#,
+        path: "/v1/auth/password",
+        bearer: "Bearer a1",
+        body: #"{"currentPassword":"old","newPassword":"new-password"}"#,
+        outcome: .error(.serviceUnavailable)
     ),
 ]
 

@@ -136,7 +136,7 @@ func TestRefreshAndLogout(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Advance clock by 89 days (within 90d refresh TTL, past 1h access TTL).
+	// Advance clock by 89 days (within 90d refresh TTL, past 7d access TTL).
 	now = now.Add(89 * 24 * time.Hour)
 	if meExpired := callWithToken(srv, http.MethodGet, "/v1/me", tok1.AccessToken, "", nil, ""); meExpired.StatusCode != 401 {
 		t.Fatalf("expired access token = %d, want 401", meExpired.StatusCode)
@@ -150,7 +150,7 @@ func TestRefreshAndLogout(t *testing.T) {
 	if err := json.Unmarshal([]byte(refResp.Body), &tok2); err != nil {
 		t.Fatal(err)
 	}
-	if tok2.AccessToken == tok1.AccessToken || tok2.RefreshToken == tok1.RefreshToken || tok2.ExpiresIn != 3600 {
+	if tok2.AccessToken == tok1.AccessToken || tok2.RefreshToken == tok1.RefreshToken || tok2.ExpiresIn != 604800 {
 		t.Errorf("tokens not rotated: tok1=%+v tok2=%+v", tok1, tok2)
 	}
 
@@ -352,6 +352,41 @@ func TestRateLimiterBucketEviction(t *testing.T) {
 	}
 	if len(l.buckets) != 1 {
 		t.Fatalf("buckets after expired prune = %d, want 1", len(l.buckets))
+	}
+
+	// Filling with active buckets evicts only the oldest single bucket, preserving active limits.
+	l2 := newRateLimiter(func() time.Time { return now })
+	for i := range maxLimiterBuckets {
+		ip := "10.2." + strconv.Itoa(i/256) + "." + strconv.Itoa(i%256)
+		if i <= 1 {
+			for range rateLimitMax {
+				if !l2.allow(ip) {
+					t.Fatalf("fill oldest ip %s failed", ip)
+				}
+			}
+			now = now.Add(time.Millisecond)
+			continue
+		}
+		if !l2.allow(ip) {
+			t.Fatalf("fill active ip %s failed", ip)
+		}
+	}
+	// A new IP evicts only the single oldest bucket (10.2.0.0), leaving 10.2.0.1 rate-limited.
+	now = now.Add(time.Millisecond)
+	if !l2.allow("10.3.0.1") {
+		t.Fatal("allow new IP at capacity = false")
+	}
+	if len(l2.buckets) != maxLimiterBuckets {
+		t.Fatalf("buckets after oldest eviction = %d, want %d", len(l2.buckets), maxLimiterBuckets)
+	}
+	if l2.allow("10.2.0.1") {
+		t.Fatal("second oldest bucket 10.2.0.1 was unexpectedly evicted")
+	}
+	if _, ok := l2.buckets["10.2.0.0"]; ok {
+		t.Fatal("oldest bucket 10.2.0.0 was not evicted")
+	}
+	if !l2.allow("10.2.0.0") {
+		t.Fatal("evicted bucket 10.2.0.0 stayed rate-limited")
 	}
 }
 

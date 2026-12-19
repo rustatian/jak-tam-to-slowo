@@ -49,6 +49,34 @@ resource "google_monitoring_alert_policy" "cloud_run_5xx" {
   depends_on = [google_project_service.api["monitoring.googleapis.com"]]
 }
 
+resource "google_monitoring_alert_policy" "cloud_sql_disk" {
+  display_name          = "slowo-pg18 Cloud SQL disk utilization above 80%"
+  combiner              = "OR"
+  notification_channels = var.alert_email != "" ? [google_monitoring_notification_channel.email[0].id] : []
+
+  conditions {
+    display_name = "Cloud SQL disk utilization above 80%"
+
+    condition_threshold {
+      filter          = "metric.type=\"cloudsql.googleapis.com/database/disk/utilization\" AND resource.type=\"cloudsql_database\" AND resource.labels.database_id=\"${var.project_id}:${google_sql_database_instance.main.name}\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0.8
+      duration        = "300s"
+
+      aggregations {
+        alignment_period   = "60s"
+        per_series_aligner = "ALIGN_MEAN"
+      }
+
+      trigger {
+        count = 1
+      }
+    }
+  }
+
+  depends_on = [google_project_service.api["monitoring.googleapis.com"]]
+}
+
 resource "google_billing_budget" "monthly" {
   billing_account = var.billing_account
   display_name    = "jak-tam-to-slowo monthly budget"

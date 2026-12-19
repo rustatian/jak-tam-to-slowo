@@ -4,6 +4,8 @@ import Observation
 enum StudyError: Error, Equatable {
     /// A review got a 404 or a 409: the card is in the archive, or another device answered it first.
     case changed
+    /// A review got a 429: too many AI requests.
+    case tooManyRequests
     /// A review got a 503: the AI model gave no grade.
     case aiUnavailable
     case unexpected
@@ -95,7 +97,10 @@ final class Study {
             body.attemptId = UUID().uuidString
         }
         attempt = body
-        switch try await api.createReview(.init(path: .init(groupId: groupId), body: .json(body))) {
+        let cardId = card.card.id
+        let output = try await api.createReview(.init(path: .init(groupId: groupId), body: .json(body)))
+        guard self.groupId == groupId, self.card?.card.id == cardId else { return }
+        switch output {
         case let .created(created):
             review = try created.body.json
         case let .ok(ok):
@@ -105,12 +110,15 @@ final class Study {
             // Another member archived the card, or another device of the learner answered it first.
             attempt = nil
             try? await load()
+            guard self.groupId == groupId, self.card?.card.id == cardId else { throw StudyError.changed }
             next()
             throw StudyError.changed
         case .forbidden:
             attempt = nil
             try await dropGroup()
             return
+        case .tooManyRequests:
+            throw StudyError.tooManyRequests
         case .serviceUnavailable:
             throw StudyError.aiUnavailable
         default:

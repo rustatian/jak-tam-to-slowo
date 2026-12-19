@@ -84,5 +84,21 @@ variable "region" {
 variable "vertex_location" {
   description = "Vertex AI endpoint location for AI grading, drafts, and grammar checks."
   type        = string
-  default     = "eu"
+  default     = "global"
+
+  validation {
+    condition     = length(trimspace(var.vertex_location)) > 0
+    error_message = "Vertex AI location must not be empty."
+  }
+}
+
+variable "vertex_model" {
+  description = "Vertex AI Gemini model ID for drafts, grammar checks, and review grading."
+  type        = string
+  default     = "gemini-helium"
+
+  validation {
+    condition     = length(trimspace(var.vertex_model)) > 0
+    error_message = "Vertex AI model ID must not be empty."
+  }
 }

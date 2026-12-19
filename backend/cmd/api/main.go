@@ -10,10 +10,9 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/api"
 	"github.com/rustatian/jak-tam-to-slowo/backend/internal/apns"
@@ -25,8 +24,8 @@ const (
 	defaultPort      = "8080"
 	defaultDatabase  = "slowo"
 	defaultAPNSTopic = "me.rustatian.slowo"
-	pingMaxAttempts  = 10
-	pingTimeout      = 2 * time.Second
+	startupTimeout   = 15 * time.Second
+	pingTimeout      = 5 * time.Second
 	shutdownTimeout  = 10 * time.Second
 )
 
@@ -46,34 +45,45 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := openDatabase(ctx)
-	if err != nil {
-		return fmt.Errorf("open database: %w", err)
-	}
-	defer func() {
-		if closeErr := pool.Close(); closeErr != nil {
-			slog.Warn("close database pool", "error", closeErr)
-		}
-	}()
+	startupCtx, cancelStartup := context.WithTimeout(ctx, startupTimeout)
+	defer cancelStartup()
 
-	if err := pingWithRetry(ctx, pool.Pool); err != nil {
-		return fmt.Errorf("database ping: %w", err)
-	}
+	var (
+		pool    *db.Pool
+		dbErr   error
+		aiFn    func(context.Context, api.AIRequest) (api.AIResponse, error)
+		aiErr   error
+		pushFn  func(context.Context, apns.Notification) error
+		pushErr error
+		wg      sync.WaitGroup
+	)
+	wg.Go(func() { pool, dbErr = openDatabase(ctx) })
+	wg.Go(func() { aiFn, aiErr = configureVertex(startupCtx) })
+	wg.Go(func() { pushFn, pushErr = configureAPNs() })
+	wg.Wait()
 
-	aiFn, err := configureVertex(ctx)
-	if err != nil {
-		return fmt.Errorf("configure vertex: %w", err)
+	if pool != nil {
+		defer func() {
+			if closeErr := pool.Close(); closeErr != nil {
+				slog.Warn("close database pool", "error", closeErr)
+			}
+		}()
 	}
-
-	pushFn, err := configureAPNs()
-	if err != nil {
-		return fmt.Errorf("configure apns: %w", err)
+	if dbErr != nil {
+		return fmt.Errorf("open database: %w", dbErr)
+	}
+	if aiErr != nil {
+		return fmt.Errorf("configure vertex: %w", aiErr)
+	}
+	if pushErr != nil {
+		return fmt.Errorf("configure apns: %w", pushErr)
 	}
 
 	srv := &api.Server{
-		DB:   pool.Pool,
-		AI:   aiFn,
-		Push: pushFn,
+		DB:      pool.Pool,
+		AI:      aiFn,
+		AIModel: os.Getenv("VERTEX_MODEL"),
+		Push:    pushFn,
 	}
 
 	mux := http.NewServeMux()
@@ -151,32 +161,6 @@ func openDatabase(ctx context.Context) (*db.Pool, error) {
 		Database: cmp.Or(os.Getenv("CLOUDSQL_DATABASE"), defaultDatabase),
 		PublicIP: publicIP,
 	})
-}
-
-func pingWithRetry(ctx context.Context, pool *pgxpool.Pool) error {
-	backoff := 200 * time.Millisecond
-	var lastErr error
-	for attempt := 1; attempt <= pingMaxAttempts; attempt++ {
-		pingCtx, cancel := context.WithTimeout(ctx, pingTimeout)
-		lastErr = pool.Ping(pingCtx)
-		cancel()
-		if lastErr == nil {
-			return nil
-		}
-		if attempt == pingMaxAttempts || ctx.Err() != nil {
-			break
-		}
-		slog.Warn("waiting for database", "attempt", attempt, "error", lastErr)
-		timer := time.NewTimer(backoff)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-		backoff = min(backoff*2, 2*time.Second)
-	}
-	return lastErr
 }
 
 func configureVertex(ctx context.Context) (func(context.Context, api.AIRequest) (api.AIResponse, error), error) {
