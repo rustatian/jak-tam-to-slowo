@@ -350,6 +350,7 @@
 				DEVELOPMENT_TEAM = TBPK9C57CU;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Slowo-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Jak tam?";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -382,6 +383,7 @@
 				DEVELOPMENT_TEAM = TBPK9C57CU;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Slowo-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Jak tam?";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
