@@ -24,7 +24,7 @@ resource "google_artifact_registry_repository" "app" {
     action = "KEEP"
 
     most_recent_versions {
-      keep_count = 3
+      keep_count = 5
     }
   }
 

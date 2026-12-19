@@ -22,7 +22,7 @@ An iPhone app for Russian speakers who learn Polish: its words, idioms and gramm
 
 **Grammar card**: A card for one mistake from the learner's own text. The learner studies it as a gap sentence.
 
-**Draft**: The AI's proposal for a new card. The learner checks it and can edit it before saving.
+**Draft**: The AI's proposed cards for the common meanings of a word or idiom. One request returns 1 to 6 cards, and the learner edits, merges duplicates as synonyms, removes entries, or saves the batch.
 
 **Topic**: One short Polish label for the grammar topic of a grammar card, for example "przypadek" or "aspekt". The code calls it `topic`. _Avoid_: mistake type.
 

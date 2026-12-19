@@ -1,8 +1,5 @@
-.wrangler/
 .superpowers/
 .claude/
-.aws-sam/
-.dev.vars*
 .env*
 .local/
 **/.terraform/
