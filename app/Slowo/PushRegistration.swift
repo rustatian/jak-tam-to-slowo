@@ -46,6 +46,7 @@ final class PushRegistration {
     private let registrar: any RemoteNotificationRegistrar
     private let environment: Components.Schemas.DeviceEnvironment
     private var isSignedIn = false
+    private var signInGeneration = 0
     private var inFlightToken: String?
 
     init(
@@ -62,6 +63,7 @@ final class PushRegistration {
 
     /// Starts remote notification registration after a learner signs in.
     func didSignIn() async {
+        signInGeneration &+= 1
         isSignedIn = true
         registeredToken = nil
         await registerIfAuthorized()
@@ -69,7 +71,9 @@ final class PushRegistration {
 
     /// Asks iOS for an APNs device token when notification permission is granted, and uploads any cached token.
     func registerIfAuthorized() async {
+        let gen = signInGeneration
         let status = await notifications.authorizationStatus()
+        guard signInGeneration == gen, isSignedIn else { return }
         guard status == .authorized || status == .provisional || status == .ephemeral else { return }
         registrar.registerForRemoteNotifications()
         await sync()
@@ -86,6 +90,7 @@ final class PushRegistration {
     /// Removes the current device token from the backend before signing out.
     func unregister() async {
         let token = registeredToken ?? deviceToken
+        signInGeneration &+= 1
         isSignedIn = false
         registeredToken = nil
         inFlightToken = nil
@@ -95,6 +100,7 @@ final class PushRegistration {
 
     /// Clears registration state after sign-out while keeping the physical token for the next sign-in.
     func didSignOut() {
+        signInGeneration &+= 1
         isSignedIn = false
         registeredToken = nil
         inFlightToken = nil
@@ -102,10 +108,12 @@ final class PushRegistration {
 
     private func sync() async {
         while isSignedIn, let token = deviceToken, registeredToken != token, inFlightToken == nil {
+            let gen = signInGeneration
             inFlightToken = token
             let response = try? await api.registerDevice(
                 .init(path: .init(token: token), body: .json(.init(environment: environment)))
             )
+            guard signInGeneration == gen else { return }
             inFlightToken = nil
             guard isSignedIn else { return }
             if case .noContent = response, deviceToken == token {

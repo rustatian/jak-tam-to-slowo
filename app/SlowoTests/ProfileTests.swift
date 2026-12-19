@@ -41,12 +41,15 @@ final class FakeAPI: APIProtocol {
 
     private let state: Mutex<(answers: Answers, calls: [String], updates: [Components.Schemas.MeUpdate], inputs: [String], reviews: [Components.Schemas.ReviewCreate], created: [Components.Schemas.CardCreate])>
     private let holdGetMe: (@Sendable (_ call: Int) async -> Void)?
+    private let holdRegisterDevice: (@Sendable (_ call: Int) async -> Void)?
     private let holdGetGroup: (@Sendable (_ call: Int) async -> Void)?
     private let holdListGroupMembers: (@Sendable (_ call: Int) async -> Void)?
     /// Runs in `listCards` after the answer is taken, with the number of the `listCards` call, from 1.
     private let holdListCards: (@Sendable (_ call: Int) async -> Void)?
     private let holdGetStudyQueue: (@Sendable (_ call: Int) async -> Void)?
+    private let holdCreateReview: (@Sendable (_ call: Int) async -> Void)?
     private let holdCreateDraft: (@Sendable (_ call: Int) async -> Void)?
+    private let holdCreateGrammarCheck: (@Sendable (_ call: Int) async -> Void)?
     private let holdGetCurrentRace: (@Sendable (_ call: Int) async -> Void)?
     private let holdListRaces: (@Sendable (_ call: Int) async -> Void)?
     private let holdGetRaceStudyQueue: (@Sendable (_ call: Int) async -> Void)?
@@ -54,22 +57,28 @@ final class FakeAPI: APIProtocol {
     init(
         _ answers: Answers,
         holdGetMe: (@Sendable (_ call: Int) async -> Void)? = nil,
+        holdRegisterDevice: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdGetGroup: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdListGroupMembers: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdListCards: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdGetStudyQueue: (@Sendable (_ call: Int) async -> Void)? = nil,
+        holdCreateReview: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdCreateDraft: (@Sendable (_ call: Int) async -> Void)? = nil,
+        holdCreateGrammarCheck: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdGetCurrentRace: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdListRaces: (@Sendable (_ call: Int) async -> Void)? = nil,
         holdGetRaceStudyQueue: (@Sendable (_ call: Int) async -> Void)? = nil
     ) {
         state = Mutex((answers, [], [], [], [], []))
         self.holdGetMe = holdGetMe
+        self.holdRegisterDevice = holdRegisterDevice
         self.holdGetGroup = holdGetGroup
         self.holdListGroupMembers = holdListGroupMembers
         self.holdListCards = holdListCards
         self.holdGetStudyQueue = holdGetStudyQueue
+        self.holdCreateReview = holdCreateReview
         self.holdCreateDraft = holdCreateDraft
+        self.holdCreateGrammarCheck = holdCreateGrammarCheck
         self.holdGetCurrentRace = holdGetCurrentRace
         self.holdListRaces = holdListRaces
         self.holdGetRaceStudyQueue = holdGetRaceStudyQueue
@@ -127,7 +136,7 @@ final class FakeAPI: APIProtocol {
     }
 
     func registerDevice(_ input: Operations.RegisterDevice.Input) async throws -> Operations.RegisterDevice.Output {
-        try state.withLock { s in
+        let (call, answer) = try state.withLock { s in
             s.calls.append("registerDevice")
             let env: String
             if case let .json(body) = input.body, let value = body.environment {
@@ -136,8 +145,10 @@ final class FakeAPI: APIProtocol {
                 env = "-"
             }
             s.inputs.append("registerDevice \(input.path.token) \(env)")
-            return try Self.next(&s.answers.registerDevice)
+            return (s.calls.count { $0 == "registerDevice" }, try Self.next(&s.answers.registerDevice))
         }
+        await holdRegisterDevice?(call)
+        return answer
     }
 
     func deleteDevice(_ input: Operations.DeleteDevice.Input) async throws -> Operations.DeleteDevice.Output {
@@ -260,14 +271,16 @@ final class FakeAPI: APIProtocol {
     }
 
     func createReview(_ input: Operations.CreateReview.Input) async throws -> Operations.CreateReview.Output {
-        try state.withLock { s in
+        let (call, answer) = try state.withLock { s in
             s.calls.append("createReview")
             if case let .json(review) = input.body {
                 s.inputs.append("createReview \(input.path.groupId) \(review.cardId) \(review.progressVersion) \(review.direction.rawValue) \(review.answer.isEmpty ? "-" : review.answer)")
                 s.reviews.append(review)
             }
-            return try Self.next(&s.answers.createReview)
+            return (s.calls.count { $0 == "createReview" }, try Self.next(&s.answers.createReview))
         }
+        await holdCreateReview?(call)
+        return answer
     }
 
     func createDraft(_ input: Operations.CreateDraft.Input) async throws -> Operations.CreateDraft.Output {
@@ -287,13 +300,15 @@ final class FakeAPI: APIProtocol {
     }
 
     func createGrammarCheck(_ input: Operations.CreateGrammarCheck.Input) async throws -> Operations.CreateGrammarCheck.Output {
-        try state.withLock { s in
+        let (call, answer) = try state.withLock { s in
             s.calls.append("createGrammarCheck")
             if case let .json(check) = input.body {
                 s.inputs.append("createGrammarCheck \(input.path.groupId) \(check.text)")
             }
-            return try Self.next(&s.answers.createGrammarCheck)
+            return (s.calls.count { $0 == "createGrammarCheck" }, try Self.next(&s.answers.createGrammarCheck))
         }
+        await holdCreateGrammarCheck?(call)
+        return answer
     }
 
     func startRace(_ input: Operations.StartRace.Input) async throws -> Operations.StartRace.Output {
@@ -565,4 +580,53 @@ struct ErrorMessageCase: Sendable, CustomTestStringConvertible {
 ])
 func profileErrorMessage(_ c: ErrorMessageCase) {
     #expect(errorMessage(c.error) == c.message)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func profileCacheAndStaleLoadGuard() async throws {
+    let suite = "test.profile.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
+    let (release, markRelease) = AsyncStream.makeStream(of: Void.self)
+    var updated = grouped
+    updated.displayName = "Ola Nowak"
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(alone)))],
+            updateMe: [.ok(.init(body: .json(updated)))],
+            deleteMe: [.noContent(.init())]
+        ),
+        holdGetMe: { call in
+            guard call == 2 else { return }
+            markEntered.yield()
+            markEntered.finish()
+            for await _ in release { break }
+        }
+    )
+
+    let profile = Profile(api: api, defaults: defaults)
+    #expect(profile.me == nil)
+    try await profile.load()
+    #expect(profile.me == grouped)
+
+    // New Profile instance hydrates immediately from cache.
+    let restored = Profile(api: api, defaults: defaults)
+    #expect(restored.me == grouped)
+
+    // Stale getMe completing after updateMe must not overwrite the newer profile.
+    let staleLoad = Task { try await profile.load() }
+    for await _ in entered { break }
+    try await profile.update(.init(displayName: "Ola Nowak"))
+    markRelease.yield()
+    markRelease.finish()
+    try await staleLoad.value
+    #expect(profile.me == updated)
+
+    // deleteAccount clears the cache.
+    try await profile.deleteAccount()
+    let afterDelete = Profile(api: api, defaults: defaults)
+    #expect(afterDelete.me == nil)
 }

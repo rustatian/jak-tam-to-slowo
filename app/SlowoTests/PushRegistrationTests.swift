@@ -182,6 +182,40 @@ func raceTabPermissionPromptTriggersRemoteRegistration() async throws {
         onNotificationsAuthorized: { await push.registerIfAuthorized() }
     )
 
+    await push.didSignIn()
     await races.requestNotificationsIfNeeded()
     #expect(registrar.calls == 1)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func staleRegistrationAcrossSignOutAndSignInDoesNotMarkNewSessionRegistered() async {
+    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
+    let (release, markRelease) = AsyncStream.makeStream(of: Void.self)
+    let api = FakeAPI(
+        .init(registerDevice: [.noContent(.init()), .noContent(.init())]),
+        holdRegisterDevice: { call in
+            guard call == 1 else { return }
+            markEntered.yield()
+            markEntered.finish()
+            for await _ in release { break }
+        }
+    )
+    let notifications = FakeNotifications(status: .authorized)
+    let registrar = FakeRegistrar()
+    let push = PushRegistration(api: api, notifications: notifications, registrar: registrar, environment: .sandbox)
+
+    await push.didSignIn()
+    let staleUpload = Task { await push.didRegister(deviceToken: sampleTokenData) }
+    for await _ in entered { break }
+
+    push.didSignOut()
+    let newSignIn = Task { await push.didSignIn() }
+    markRelease.yield()
+    markRelease.finish()
+    await staleUpload.value
+    await newSignIn.value
+
+    #expect(api.calls == ["registerDevice", "registerDevice"])
+    #expect(push.registeredToken == sampleTokenHex)
 }

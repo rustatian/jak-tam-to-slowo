@@ -101,7 +101,7 @@ func cardFieldsRule(_ c: CardValidCase) {
     #expect(fields.isValid == c.valid)
 }
 
-@Test func idiomFieldsCreateAndSynonymProposals() {
+@Test func idiomFieldsCreateAndSynonymProposals() throws {
     let idiomCard = Components.Schemas.Card(
         id: "i1", kind: .idiom, pl: "Prosto z mostu", ru: "Прямо, без обиняков",
         examplePl: "Powiedział mi prosto z mostu.", exampleRu: "Он сказал мне прямо.",
@@ -117,10 +117,7 @@ func cardFieldsRule(_ c: CardValidCase) {
     #expect(fields.isValid)
     #expect(fields.create.kind == .idiom)
     #expect(fields.synonymProposal(for: dom) == nil)
-    guard let proposal = fields.synonymProposal(for: idiomCard) else {
-        Issue.record("expected synonym proposal for matching idiom card")
-        return
-    }
+    let proposal = try #require(fields.synonymProposal(for: idiomCard), "expected synonym proposal for matching idiom card")
     if case let .add(pl, ru, _) = proposal.outcome {
         #expect(pl == ["Bez owijania w bawełnę"])
         #expect(ru.isEmpty)

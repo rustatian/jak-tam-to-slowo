@@ -14,11 +14,12 @@ struct AuthMiddleware: ClientMiddleware {
         next: @concurrent @Sendable (HTTPRequest, HTTPBody?, URL) async throws -> (HTTPResponse, HTTPBody?)
     ) async throws -> (HTTPResponse, HTTPBody?) {
         var request = request
-        request.headerFields[.authorization] = "Bearer " + (try await session.validAccessToken())
+        let token = try await session.validAccessToken()
+        request.headerFields[.authorization] = "Bearer " + token
         let (response, responseBody) = try await next(request, body, baseURL)
-        // The session refreshes the token before it expires, so a 401 means that the backend no longer accepts this token.
+        // Only sign out when the rejected token is still the active session token.
         if response.status == .unauthorized {
-            await session.signOut()
+            await session.signOutIfCurrent(accessToken: token)
         }
         return (response, responseBody)
     }

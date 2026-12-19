@@ -178,6 +178,7 @@ struct DraftBatchCase: Sendable, CustomTestStringConvertible {
     var testDescription: String { name }
 }
 
+let domDraftSent = CardFields(domDraft).create
 let createdDom: Operations.CreateCard.Output = .created(.init(body: .json(dom)))
 let createdLuk: Operations.CreateCard.Output = .created(.init(body: .json(luk)))
 let rejectedCard: Operations.CreateCard.Output = .badRequest(.init(body: .json(.init(message: "pl must have 1 to 200 characters"))))
@@ -191,14 +192,14 @@ let draftBatchCases: [DraftBatchCase] = [
             let saved = try await $0.saveAll()
             #expect(saved.count == 2)
         },
-        created: [domDraft, lukDraft], left: []
+        created: [domDraftSent, lukDraft], left: []
     ),
     DraftBatchCase(
         name: "saveAll failure keeps unsaved meanings",
         drafts: [domDraft, lukDraft], createCard: [createdDom, rejectedCard],
         action: { try await $0.saveAll() },
         error: .rejected,
-        created: [domDraft, lukDraft], left: [1]
+        created: [domDraftSent, lukDraft], left: [1]
     ),
     DraftBatchCase(
         name: "remove drops one meaning before saveAll",
@@ -227,7 +228,7 @@ let draftBatchCases: [DraftBatchCase] = [
             let saved = try await $0.saveAll()
             #expect(saved.isEmpty)
         },
-        created: [domDraft], left: []
+        created: [domDraftSent], left: []
     ),
     DraftBatchCase(
         name: "lost membership on second card returns created prefix and clears remaining drafts",
@@ -236,7 +237,7 @@ let draftBatchCases: [DraftBatchCase] = [
             let saved = try await $0.saveAll()
             #expect(saved == [dom])
         },
-        created: [domDraft, lukDraft], left: []
+        created: [domDraftSent, lukDraft], left: []
     ),
     DraftBatchCase(
         name: "merge returning nil clears remaining drafts",

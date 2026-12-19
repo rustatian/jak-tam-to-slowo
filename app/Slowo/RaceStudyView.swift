@@ -26,17 +26,6 @@ struct RaceStudyView: View {
 
     private var canCheck: Bool { fits(text, 500) && !working }
 
-    private var fieldText: Binding<String> {
-        Binding {
-            text
-        } set: {
-            if $0 != text {
-                error = nil
-            }
-            text = $0
-        }
-    }
-
     var body: some View {
         ZStack {
             if let ended = races.endedRace {
@@ -100,6 +89,11 @@ struct RaceStudyView: View {
             text = ""
             cardReward = nil
         }
+        .onChange(of: text) { _, new in
+            if !new.isEmpty {
+                error = nil
+            }
+        }
         .sensoryFeedback(.success, trigger: races.review) { _, new in new?.grade == .correct }
         .sensoryFeedback(.warning, trigger: races.review) { _, new in new?.grade == .almost }
         .sensoryFeedback(.error, trigger: races.review) { _, new in new?.grade == .again }
@@ -135,7 +129,7 @@ struct RaceStudyView: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text(header).font(.footnote.bold()).foregroundStyle(.secondary)
-                        TextField(header, text: fieldText)
+                        TextField(header, text: $text)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                             .disabled(working || races.review != nil)

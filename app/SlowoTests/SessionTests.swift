@@ -38,11 +38,6 @@ let sessionCases: [SessionCase] = [
         outcome: .token("a2"), refreshCalls: 1, signedIn: true, stored: refreshed
     ),
     SessionCase(
-        name: "two callers share one refresh",
-        expiresIn: 4 * 60, fake: FakeAuthClient(answer: rotated, delay: .milliseconds(50)), callers: 2,
-        outcome: .token("a2"), refreshCalls: 1, signedIn: true, stored: refreshed
-    ),
-    SessionCase(
         name: "unauthorized refresh signs out",
         expiresIn: 4 * 60, fake: FakeAuthClient(status: 401, answer: #"{"message":"unauthorized"}"#), callers: 1,
         outcome: .auth(.unauthorized), refreshCalls: 1, signedIn: false, stored: nil
@@ -120,6 +115,7 @@ func session(_ c: SessionCase) async throws {
 @MainActor
 @Test func signedOutHasNoToken() async throws {
     let store = TokenStore(service: "test." + UUID().uuidString)
+    defer { try? store.delete() }
     let session = Session(auth: FakeAuthClient().client(now: { start }), store: store, now: { start })
 
     await #expect(throws: SessionError.signedOut) {
@@ -128,10 +124,40 @@ func session(_ c: SessionCase) async throws {
 }
 
 @MainActor
-@Test func signOutDuringRefreshDoesNotOverwriteNextSignIn() async throws {
+@Test(.timeLimit(.minutes(1)))
+func twoCallersShareOneRefresh() async throws {
     let store = TokenStore(service: "test." + UUID().uuidString)
     defer { try? store.delete() }
     try store.save(Tokens(accessToken: "a1", refreshToken: "r1", expiresAt: start.addingTimeInterval(4 * 60)))
+    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
+    let (release, markRelease) = AsyncStream.makeStream(of: Void.self)
+    let fake = FakeAuthClient(answer: rotated, holdRequest: { _ in
+        markEntered.yield()
+        markEntered.finish()
+        for await _ in release { break }
+    })
+    let session = Session(auth: fake.client(now: { start }), store: store, now: { start })
+
+    let first = Task { try await session.validAccessToken() }
+    for await _ in entered { break }
+    let second = Task { try await session.validAccessToken() }
+    markRelease.yield()
+    markRelease.finish()
+
+    #expect(try await first.value == "a2")
+    #expect(try await second.value == "a2")
+    #expect(fake.requests.count == 1)
+    #expect(session.isSignedIn)
+    #expect(try store.load() == refreshed)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func signOutDuringRefreshDoesNotOverwriteNextSignIn() async throws {
+    let store = TokenStore(service: "test." + UUID().uuidString)
+    defer { try? store.delete() }
+    try store.save(Tokens(accessToken: "a1", refreshToken: "r1", expiresAt: start.addingTimeInterval(4 * 60)))
+    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
     let (signal, release) = AsyncStream<Void>.makeStream()
     let secondSignIn = #"{"accessToken":"a3","refreshToken":"r3","expiresIn":3600}"#
     let auth = AuthClient(
@@ -139,6 +165,8 @@ func session(_ c: SessionCase) async throws {
         send: { request in
             let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
             if request.url?.path == "/v1/auth/refresh" {
+                markEntered.yield()
+                markEntered.finish()
                 for await _ in signal {}
                 return (Data(rotated.utf8), response)
             }
@@ -149,7 +177,7 @@ func session(_ c: SessionCase) async throws {
     let session = Session(auth: auth, store: store, now: { start })
 
     let stale = Task { try await session.validAccessToken() }
-    await Task.yield()
+    for await _ in entered { break }
     session.signOut()
     try await session.signIn(email: "ola@example.com", password: "Haslo-1a")
     release.finish()
@@ -159,6 +187,23 @@ func session(_ c: SessionCase) async throws {
     }
     #expect(session.isSignedIn)
     #expect(try store.load() == Tokens(accessToken: "a3", refreshToken: "r3", expiresAt: start.addingTimeInterval(3600)))
+}
+
+@MainActor
+@Test func signOutIfCurrentIgnoresStaleAccessToken() async throws {
+    let store = TokenStore(service: "test." + UUID().uuidString)
+    defer { try? store.delete() }
+    let fake = FakeAuthClient(answer: #"{"accessToken":"a2","refreshToken":"r2","expiresIn":3600}"#)
+    let session = Session(auth: fake.client(now: { start }), store: store, now: { start })
+    try await session.signIn(email: "ola@example.com", password: "Haslo-1a")
+
+    session.signOutIfCurrent(accessToken: "a1")
+    #expect(session.isSignedIn)
+    #expect(try store.load()?.accessToken == "a2")
+
+    session.signOutIfCurrent(accessToken: "a2")
+    #expect(!session.isSignedIn)
+    #expect(try store.load() == nil)
 }
 
 struct LogOutCase: Sendable, CustomTestStringConvertible {

@@ -728,3 +728,38 @@ func stalePreAnswerLoadDoesNotOverwritePostAnswerReviewOrQueue() async throws {
     #expect(study.queue == [dom3, luk0])
     #expect(study.nextDueAt == nil)
 }
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func submitAnswerIgnoresResponseAfterGroupSwitch() async throws {
+    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
+    let (release, markRelease) = AsyncStream.makeStream(of: Void.self)
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(inG2)))],
+            getStudyQueue: [q([dom3]), q([luk0])],
+            createReview: [.created(.init(body: .json(graded(.correct, "Dom"))))]
+        ),
+        holdCreateReview: { _ in
+            markEntered.yield()
+            markEntered.finish()
+            for await _ in release { break }
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let study = Study(api: api, profile: profile, reminder: Reminder(center: FakeNotifications(status: .notDetermined), profile: profile))
+
+    try await study.load()
+    let submit = Task { try await study.submitAnswer("dom") }
+    for await _ in entered { break }
+
+    try await profile.load()
+    try await study.load()
+    markRelease.yield()
+    markRelease.finish()
+    try await submit.value
+
+    #expect(study.card == luk0)
+    #expect(study.review == nil)
+}

@@ -13,29 +13,32 @@ final class FakeAuthClient: Sendable {
     }
 
     private let steps: [Step]
-    private let delay: Duration
+    private let holdRequest: (@Sendable (_ call: Int) async -> Void)?
     private let sent = Mutex<[URLRequest]>([])
 
-    init(steps: [Step]) {
+    init(steps: [Step], holdRequest: (@Sendable (_ call: Int) async -> Void)? = nil) {
         self.steps = steps
-        delay = .zero
+        self.holdRequest = holdRequest
     }
 
-    init(status: Int = 200, answer: String = "{}", failure: URLError? = nil, delay: Duration = .zero) {
+    init(
+        status: Int = 200,
+        answer: String = "{}",
+        failure: URLError? = nil,
+        holdRequest: (@Sendable (_ call: Int) async -> Void)? = nil
+    ) {
         steps = [Step(status: status, answer: answer, failure: failure)]
-        self.delay = delay
+        self.holdRequest = holdRequest
     }
 
     var requests: [URLRequest] { sent.withLock { $0 } }
 
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
-        let step = sent.withLock {
+        let (call, step) = sent.withLock {
             $0.append(request)
-            return steps[min($0.count, steps.count) - 1]
+            return ($0.count, steps[min($0.count, steps.count) - 1])
         }
-        if delay > .zero {
-            try await Task.sleep(for: delay)
-        }
+        await holdRequest?(call)
         if let failure = step.failure {
             throw failure
         }

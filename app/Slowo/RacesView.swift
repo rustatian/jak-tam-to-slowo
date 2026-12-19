@@ -52,7 +52,7 @@ struct RacesView: View {
                 directionInitialized = true
             }
             if profile.me?.groupId != nil {
-                await races.requestNotificationsIfNeeded()
+                Task { await races.requestNotificationsIfNeeded() }
             }
             await load()
         }
@@ -242,6 +242,7 @@ struct RacesView: View {
                             fullWidth: true
                         )
                     )
+                    .accessibilityLabel("\(preset) punktów")
                 }
             }
             .padding(.vertical, 4)

@@ -9,6 +9,9 @@ struct SettingsView: View {
 
     @State private var pendingDirection: Components.Schemas.Direction?
     @State private var pendingReminder: Bool?
+    @State private var directionToken = 0
+    @State private var reminderToken = 0
+    @State private var loggingOut = false
     @State private var error: String?
     @State private var givingConsent = false
     @State private var confirmWithdraw = false
@@ -17,20 +20,13 @@ struct SettingsView: View {
     @State private var deletingAccount = false
     @Environment(\.scenePhase) private var scenePhase
 
-    private var dailyGoalBinding: Binding<Int> {
-        Binding {
-            progress.dailyGoal
-        } set: {
-            progress.dailyGoal = $0
-        }
-    }
-
     var body: some View {
+        @Bindable var progress = progress
         ThemedForm {
             if let me = profile.me {
                 Section("Postęp") {
                     ProgressSummaryCard(progress: progress)
-                    Picker("Cel dzienny", selection: dailyGoalBinding) {
+                    Picker("Cel dzienny", selection: $progress.dailyGoal) {
                         ForEach(LearningProgress.goalPresets, id: \.self) { count in
                             Text("\(count) fiszek").tag(count)
                         }
@@ -68,9 +64,13 @@ struct SettingsView: View {
                         ChangePasswordView(session: session)
                     }
                     Button("Wyloguj się", role: .destructive) { confirmLogOut = true }
+                        .disabled(loggingOut)
                         .confirmationDialog("Wylogować się?", isPresented: $confirmLogOut, titleVisibility: .visible) {
                             Button("Wyloguj się", role: .destructive) {
+                                guard !loggingOut else { return }
+                                loggingOut = true
                                 Task {
+                                    defer { loggingOut = false }
                                     await push.unregister()
                                     await session.logOut()
                                 }
@@ -118,7 +118,13 @@ struct SettingsView: View {
             pendingDirection ?? me.direction
         } set: { value in
             pendingDirection = value
-            save(then: { pendingDirection = nil }) { try await profile.update(.init(direction: value)) }
+            directionToken &+= 1
+            let token = directionToken
+            save(then: {
+                if directionToken == token {
+                    pendingDirection = nil
+                }
+            }) { try await profile.update(.init(direction: value)) }
         }
     }
 
@@ -127,7 +133,13 @@ struct SettingsView: View {
             pendingReminder ?? reminder.isOn
         } set: { value in
             pendingReminder = value
-            save(then: { pendingReminder = nil }) {
+            reminderToken &+= 1
+            let token = reminderToken
+            save(then: {
+                if reminderToken == token {
+                    pendingReminder = nil
+                }
+            }) {
                 if value {
                     try await reminder.turnOn()
                     await push.registerIfAuthorized()

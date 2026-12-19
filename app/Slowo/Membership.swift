@@ -15,6 +15,7 @@ final class Membership {
 
     private let api: any APIProtocol
     private let profile: Profile
+    private var loadGeneration = 0
 
     init(api: any APIProtocol, profile: Profile) {
         self.api = api
@@ -27,10 +28,12 @@ final class Membership {
             clear()
         }
         guard let groupId = profile.me?.groupId else { return }
+        loadGeneration &+= 1
+        let gen = loadGeneration
         async let groupTask = fetchGroup(groupId)
         async let membersTask = fetchMembers(groupId)
         let (groupResult, membersResult) = try await (groupTask, membersTask)
-        guard profile.me?.groupId == groupId else { return }
+        guard profile.me?.groupId == groupId, loadGeneration == gen else { return }
         switch (groupResult, membersResult) {
         case (.forbidden, _), (_, .forbidden):
             try await dropGroup()
@@ -55,7 +58,10 @@ final class Membership {
 
     func rename(_ name: String) async throws {
         guard let groupId = group?.id else { throw GroupError.unexpected }
-        switch try await api.updateGroup(.init(path: .init(groupId: groupId), body: .json(.init(name: name)))) {
+        let gen = loadGeneration
+        let output = try await api.updateGroup(.init(path: .init(groupId: groupId), body: .json(.init(name: name))))
+        guard group?.id == groupId, loadGeneration == gen else { return }
+        switch output {
         case let .ok(ok):
             group = try ok.body.json
         case .badRequest:
@@ -70,12 +76,17 @@ final class Membership {
     /// Removes another member. A member who is gone already is not an error.
     func remove(_ memberID: String) async throws {
         guard let groupId = group?.id else { throw GroupError.unexpected }
-        switch try await api.removeGroupMember(.init(path: .init(groupId: groupId, userId: memberID))) {
+        let gen = loadGeneration
+        let output = try await api.removeGroupMember(.init(path: .init(groupId: groupId, userId: memberID)))
+        guard group?.id == groupId, loadGeneration == gen else { return }
+        switch output {
         case .noContent, .notFound:
             switch try? await fetchMembers(groupId) {
             case let .ok(members):
+                guard group?.id == groupId, loadGeneration == gen else { return }
                 self.members = members
             case .forbidden:
+                guard group?.id == groupId, loadGeneration == gen else { return }
                 try? await dropGroup()
             case nil:
                 break
@@ -89,7 +100,9 @@ final class Membership {
 
     func leave() async throws {
         guard let groupId = group?.id, let userId = profile.me?.id else { throw GroupError.unexpected }
-        switch try await api.removeGroupMember(.init(path: .init(groupId: groupId, userId: userId))) {
+        let output = try await api.removeGroupMember(.init(path: .init(groupId: groupId, userId: userId)))
+        guard profile.me?.groupId == groupId else { return }
+        switch output {
         // The user is not a member after each of these answers.
         case .noContent, .notFound, .forbidden:
             try await dropGroup()
@@ -137,6 +150,7 @@ final class Membership {
     }
 
     private func clear() {
+        loadGeneration &+= 1
         group = nil
         members = []
     }

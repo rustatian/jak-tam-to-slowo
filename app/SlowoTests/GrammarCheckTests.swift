@@ -361,3 +361,35 @@ func grammarCheckSave(_ c: SaveCase) async throws {
     #expect(api.created == c.created)
     #expect(check.cards.map(\.id) == c.left)
 }
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func grammarCheckIgnoresResponseAfterGroupSwitch() async throws {
+    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
+    let (release, markRelease) = AsyncStream.makeStream(of: Void.self)
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(inG2)))],
+            createGrammarCheck: [checkOK([psyDraft])]
+        ),
+        holdCreateGrammarCheck: { _ in
+            markEntered.yield()
+            markEntered.finish()
+            for await _ in release { break }
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let check = GrammarCheck(api: api, profile: profile, collection: Cards(api: api, profile: profile))
+
+    let request = Task { try await check.request(text: "dwa piesy") }
+    for await _ in entered { break }
+
+    try await profile.load()
+    markRelease.yield()
+    markRelease.finish()
+    try await request.value
+
+    #expect(check.cards.isEmpty)
+    #expect(check.waiting == false)
+}

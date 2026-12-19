@@ -926,6 +926,7 @@ struct DroppedAnswerCase: Sendable, CustomTestStringConvertible {
     DroppedAnswerCase(name: "another group", first: "", between: { try await $0.load() }, second: "", inputs: ["listCards g1 - limit=50", "listCards g2 - limit=50"]),
 ])
 func anOlderAnswerIsDropped(_ c: DroppedAnswerCase) async throws {
+    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
     let (signal, release) = AsyncStream<Void>.makeStream()
     let api = FakeAPI(
         .init(
@@ -934,6 +935,8 @@ func anOlderAnswerIsDropped(_ c: DroppedAnswerCase) async throws {
         ),
         holdListCards: { call in
             guard call == 1 else { return }
+            markEntered.yield()
+            markEntered.finish()
             for await _ in signal {}
         }
     )
@@ -942,9 +945,7 @@ func anOlderAnswerIsDropped(_ c: DroppedAnswerCase) async throws {
     let cards = Cards(api: api, profile: profile)
 
     let first = Task { try await cards.load(query: c.first) }
-    while !api.calls.contains("listCards") {
-        await Task.yield()
-    }
+    for await _ in entered { break }
     try await c.between(profile)
     try await cards.load(query: c.second)
     release.finish()
@@ -993,11 +994,14 @@ let droppedPageCases: [DroppedPageCase] = [
 @MainActor
 @Test(.timeLimit(.minutes(1)), arguments: droppedPageCases)
 func anOlderPageIsDropped(_ c: DroppedPageCase) async throws {
+    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
     let (signal, release) = AsyncStream<Void>.makeStream()
     let api = FakeAPI(
         .init(getMe: [.ok(.init(body: .json(grouped)))], listCards: c.listCards),
         holdListCards: { call in
             guard call == 2 else { return }
+            markEntered.yield()
+            markEntered.finish()
             for await _ in signal {}
         }
     )
@@ -1007,9 +1011,7 @@ func anOlderPageIsDropped(_ c: DroppedPageCase) async throws {
 
     try await cards.load(query: "")
     let more = Task { try await cards.loadMore() }
-    while api.calls.count(where: { $0 == "listCards" }) < 2 {
-        await Task.yield()
-    }
+    for await _ in entered { break }
     try await cards.load(query: c.second)
     release.finish()
     try await more.value
@@ -1023,6 +1025,7 @@ func anOlderPageIsDropped(_ c: DroppedPageCase) async throws {
 @MainActor
 @Test(.timeLimit(.minutes(1)))
 func aSearchOfSimilarCardsKeepsTheAnswerOfARunningLoad() async throws {
+    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
     let (signal, release) = AsyncStream<Void>.makeStream()
     let api = FakeAPI(
         .init(
@@ -1031,6 +1034,8 @@ func aSearchOfSimilarCardsKeepsTheAnswerOfARunningLoad() async throws {
         ),
         holdListCards: { call in
             guard call == 1 else { return }
+            markEntered.yield()
+            markEntered.finish()
             for await _ in signal {}
         }
     )
@@ -1039,9 +1044,7 @@ func aSearchOfSimilarCardsKeepsTheAnswerOfARunningLoad() async throws {
     let cards = Cards(api: api, profile: profile)
 
     let first = Task { try await cards.load(query: "ceb") }
-    while !api.calls.contains("listCards") {
-        await Task.yield()
-    }
+    for await _ in entered { break }
     let result = try await cards.similar(to: "dom")
     release.finish()
     try await first.value

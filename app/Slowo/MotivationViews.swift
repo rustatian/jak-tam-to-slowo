@@ -3,6 +3,7 @@ import SwiftUI
 /// Compact gamified dashboard shown above the study queue: daily goal ring, level XP bar, streak flame, and live combo.
 struct MotivationHeaderCard: View {
     let progress: LearningProgress
+    @ScaledMetric(relativeTo: .caption2) private var ringSize: CGFloat = 44
 
     var body: some View {
         let info = progress.levelInfo
@@ -91,14 +92,14 @@ struct MotivationHeaderCard: View {
                     .foregroundStyle(Theme.good)
             } else {
                 Text(verbatim: "\(progress.todayCount)/\(progress.dailyGoal)")
-                    .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
+                    .font(.caption2.bold().monospacedDigit())
                     .contentTransition(.numericText())
-                    .minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.65)
                     .lineLimit(1)
                     .padding(.horizontal, 3)
             }
         }
-        .frame(width: 44, height: 44)
+        .frame(width: ringSize, height: ringSize)
     }
 
     private var streakPill: some View {
@@ -139,6 +140,7 @@ struct MotivationHeaderCard: View {
 /// Celebratory banner shown right after reaching the daily goal or leveling up.
 struct RewardToastView: View {
     let reward: ReviewReward
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let isLevelUp = reward.didLevelUp
@@ -166,7 +168,7 @@ struct RewardToastView: View {
             shape.fill(edgeColor.mix(with: .black, by: 0.3)).offset(y: 3)
         }
         .padding(.bottom, 3)
-        .transition(.move(edge: .top).combined(with: .opacity))
+        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
     }
 }
 
@@ -338,6 +340,7 @@ struct AllDoneCelebrationView: View {
 /// Compact learner progress overview used in SettingsView.
 struct ProgressSummaryCard: View {
     let progress: LearningProgress
+    @ScaledMetric(relativeTo: .headline) private var levelCircleSize: CGFloat = 44
 
     var body: some View {
         let info = progress.levelInfo
@@ -345,11 +348,12 @@ struct ProgressSummaryCard: View {
             HStack(spacing: 12) {
                 Circle()
                     .fill(Theme.heroGradient)
-                    .frame(width: 44, height: 44)
+                    .frame(width: levelCircleSize, height: levelCircleSize)
                     .overlay {
                         Text(verbatim: "\(info.level)")
                             .font(.headline.bold().monospacedDigit())
                             .foregroundStyle(.white)
+                            .minimumScaleFactor(0.7)
                     }
                     .accessibilityHidden(true)
 
@@ -384,6 +388,7 @@ struct ProgressSummaryCard: View {
 struct BadgesShelfView: View {
     let progress: LearningProgress
     var compact: Bool = false
+    @ScaledMetric(relativeTo: .caption) private var tileMinWidth: CGFloat = 112
 
     var body: some View {
         let content = VStack(alignment: .leading, spacing: 10) {
@@ -440,7 +445,7 @@ struct BadgesShelfView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 10)
-        .frame(width: 112)
+        .frame(minWidth: tileMinWidth)
         .background(badge.unlocked ? Theme.ground.opacity(0.55) : Theme.ground.opacity(0.28), in: shape)
         .overlay {
             shape.strokeBorder(badge.unlocked ? Theme.line : Theme.line.opacity(0.55), lineWidth: 1)

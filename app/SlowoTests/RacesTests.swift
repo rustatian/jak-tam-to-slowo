@@ -822,3 +822,43 @@ func dismissingEndedRaceWhileRefreshPastInFlightUpdatesPastWithoutReopeningBanne
     #expect(races.endedRace == nil)
     #expect(races.past == [finishedRace])
 }
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func raceSubmitAnswerIgnoresResponseAfterGroupSwitch() async throws {
+    let (entered, markEntered) = AsyncStream.makeStream(of: Void.self)
+    let (release, markRelease) = AsyncStream.makeStream(of: Void.self)
+    let score1 = Components.Schemas.RaceScore(raceId: "r1", delta: 1, scoreAfter: 1, version: 1, status: .open)
+    let api = FakeAPI(
+        .init(
+            getMe: [.ok(.init(body: .json(grouped))), .ok(.init(body: .json(inG2)))],
+            createReview: [.created(.init(body: .json(raceReview(.correct, "Cebula", score: score1))))],
+            listRaces: [pastPage([]), pastPage([])],
+            getCurrentRace: [.ok(.init(body: .json(activeRace))), .noContent(.init())],
+            getRaceStudyQueue: [raceStudy([cebula0])]
+        ),
+        holdCreateReview: { _ in
+            markEntered.yield()
+            markEntered.finish()
+            for await _ in release { break }
+        }
+    )
+    let profile = Profile(api: api)
+    try await profile.load()
+    let notifications = FakeNotifications(status: .authorized)
+    let races = Races(api: api, profile: profile, reminder: Reminder(center: notifications, profile: profile), notifications: notifications)
+
+    try await races.load()
+    try await races.loadStudy()
+    let submit = Task { try await races.submitAnswer("Cebula") }
+    for await _ in entered { break }
+
+    try await profile.load()
+    try await races.load()
+    markRelease.yield()
+    markRelease.finish()
+    try await submit.value
+
+    #expect(races.current == nil)
+    #expect(races.review == nil)
+}

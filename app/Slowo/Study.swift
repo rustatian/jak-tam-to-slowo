@@ -95,7 +95,10 @@ final class Study {
             body.attemptId = UUID().uuidString
         }
         attempt = body
-        switch try await api.createReview(.init(path: .init(groupId: groupId), body: .json(body))) {
+        let cardId = card.card.id
+        let output = try await api.createReview(.init(path: .init(groupId: groupId), body: .json(body)))
+        guard self.groupId == groupId, self.card?.card.id == cardId else { return }
+        switch output {
         case let .created(created):
             review = try created.body.json
         case let .ok(ok):
@@ -105,6 +108,7 @@ final class Study {
             // Another member archived the card, or another device of the learner answered it first.
             attempt = nil
             try? await load()
+            guard self.groupId == groupId, self.card?.card.id == cardId else { throw StudyError.changed }
             next()
             throw StudyError.changed
         case .forbidden:

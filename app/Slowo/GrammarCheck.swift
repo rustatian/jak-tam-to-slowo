@@ -24,6 +24,7 @@ final class GrammarCheck {
     private let api: any APIProtocol
     private let profile: Profile
     private let collection: Cards
+    private var requestGeneration = 0
 
     init(api: any APIProtocol, profile: Profile, collection: Cards) {
         self.api = api
@@ -36,11 +37,20 @@ final class GrammarCheck {
         guard let groupId = profile.me?.groupId else { return }
         // The server accepts the text on one line.
         let text = trimmed(text.split(whereSeparator: \.isNewline).joined(separator: " "))
+        requestGeneration &+= 1
+        let gen = requestGeneration
         waiting = true
         clean = false
-        defer { waiting = false }
+        defer {
+            if requestGeneration == gen {
+                waiting = false
+            }
+        }
 
-        switch try await api.createGrammarCheck(.init(path: .init(groupId: groupId), body: .json(.init(text: text)))) {
+        let output = try await api.createGrammarCheck(.init(path: .init(groupId: groupId), body: .json(.init(text: text))))
+        guard profile.me?.groupId == groupId, requestGeneration == gen else { return }
+
+        switch output {
         case let .ok(ok):
             let check = try ok.body.json
             cards = try check.cards.enumerated().map { position, card in
@@ -53,6 +63,10 @@ final class GrammarCheck {
         case .forbidden:
             // The user lost the AI consent or the group. The profile loads again to show the current state.
             try await profile.load()
+            guard requestGeneration == gen else { return }
+            if profile.me?.groupId != groupId {
+                cards = []
+            }
         case let .unprocessableContent(unprocessable):
             switch try unprocessable.body.json.error {
             case .refused:
@@ -74,9 +88,12 @@ final class GrammarCheck {
     /// Returns false when the user is not a member of the group any more. An error stops the save and keeps the cards that are left.
     @discardableResult
     func save() async throws -> Bool {
+        let gen = requestGeneration
         while let first = cards.first {
             // Without a result the user is not a member of the group any more, so no card can be saved.
-            guard try await collection.create(first.create) != nil else {
+            let saved = try await collection.create(first.create)
+            guard requestGeneration == gen else { return false }
+            guard saved != nil else {
                 cards = []
                 return false
             }
@@ -87,6 +104,8 @@ final class GrammarCheck {
 
     /// Removes the cards and the result of a check with no mistake.
     func reset() {
+        requestGeneration &+= 1
+        waiting = false
         cards = []
         clean = false
     }

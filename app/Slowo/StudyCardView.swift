@@ -48,6 +48,8 @@ struct StudyCardView: View {
 
     /// The horizontal offset of the card during a swipe.
     @State private var offset: CGFloat = 0
+    @State private var cardWidth: CGFloat = 360
+    @State private var dismissOpacity: Double = 1
     @State private var dismissed = false
     @State private var shakeTrigger: CGFloat = 0
     @State private var popScale: CGFloat = 1
@@ -89,8 +91,10 @@ struct StudyCardView: View {
         .cardStyle(border: border)
         .scaleEffect(popScale)
         .modifier(ShakeEffect(shakes: shakeTrigger))
-        .offset(x: offset)
-        .rotationEffect(.degrees(offset / 20))
+        .offset(x: reduceMotion ? 0 : offset)
+        .rotationEffect(reduceMotion ? .zero : .degrees(offset / 20))
+        .opacity(dismissOpacity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { cardWidth = $0 }
         .simultaneousGesture(swipe, isEnabled: canSwipe && !dismissed)
         .onChange(of: review?.grade) { _, grade in
             guard !reduceMotion, let grade else { return }
@@ -145,10 +149,18 @@ struct StudyCardView: View {
                 let thrown = offset * drag.predictedEndTranslation.width > 0 && abs(drag.predictedEndTranslation.width) > 300
                 if abs(offset) > 100 || thrown {
                     dismissed = true
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        offset = offset > 0 ? 1000 : -1000
-                    } completion: {
-                        next()
+                    if reduceMotion {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            dismissOpacity = 0
+                        } completion: {
+                            next()
+                        }
+                    } else {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            offset = offset > 0 ? cardWidth + 100 : -(cardWidth + 100)
+                        } completion: {
+                            next()
+                        }
                     }
                 } else {
                     withAnimation(.spring) { offset = 0 }

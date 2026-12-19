@@ -165,7 +165,10 @@ final class Races {
     func start(direction: Components.Schemas.Direction, target: Int) async throws {
         guard let groupId = profile.me?.groupId else { throw RaceError.unexpected }
         self.groupId = groupId
-        switch try await api.startRace(.init(path: .init(groupId: groupId), body: .json(.init(direction: direction, target: target)))) {
+        let gen = stateGeneration
+        let output = try await api.startRace(.init(path: .init(groupId: groupId), body: .json(.init(direction: direction, target: target))))
+        guard self.groupId == groupId, stateGeneration == gen else { return }
+        switch output {
         case let .created(created):
             stateGeneration &+= 1
             current = try created.body.json
@@ -187,7 +190,10 @@ final class Races {
     /// Joins the open race of the current group.
     func join() async throws {
         guard let groupId = profile.me?.groupId, let raceId = current?.id else { throw RaceError.unexpected }
-        switch try await api.joinRace(.init(path: .init(groupId: groupId, raceId: raceId))) {
+        let gen = stateGeneration
+        let output = try await api.joinRace(.init(path: .init(groupId: groupId, raceId: raceId)))
+        guard self.groupId == groupId, stateGeneration == gen else { return }
+        switch output {
         case let .ok(ok):
             stateGeneration &+= 1
             current = try ok.body.json
@@ -209,7 +215,10 @@ final class Races {
     /// Cancels the open race of the current group.
     func cancel() async throws {
         guard let groupId = profile.me?.groupId, let raceId = current?.id else { throw RaceError.unexpected }
-        switch try await api.cancelRace(.init(path: .init(groupId: groupId, raceId: raceId))) {
+        let gen = stateGeneration
+        let output = try await api.cancelRace(.init(path: .init(groupId: groupId, raceId: raceId)))
+        guard self.groupId == groupId, stateGeneration == gen else { return }
+        switch output {
         case .noContent:
             stateGeneration &+= 1
             current = nil
@@ -280,8 +289,11 @@ final class Races {
             body.attemptId = UUID().uuidString
         }
         attempt = body
+        let cardId = card.card.id
+        let output = try await api.createReview(.init(path: .init(groupId: groupId), body: .json(body)))
+        guard self.groupId == groupId, current?.id == race.id, self.card?.card.id == cardId else { return }
         let scored: Components.Schemas.Review
-        switch try await api.createReview(.init(path: .init(groupId: groupId), body: .json(body))) {
+        switch output {
         case let .created(created):
             scored = try created.body.json
         case let .ok(ok):
@@ -293,6 +305,7 @@ final class Races {
                 throw RaceError.ended
             }
             try? await loadStudy()
+            guard self.groupId == groupId else { throw RaceError.changed }
             if current?.id != race.id {
                 throw RaceError.ended
             }
@@ -438,7 +451,9 @@ final class Races {
     /// Distinguishes removal from the group from not being a participant of the race.
     private func handleForbidden(_ groupId: String) async throws {
         stateGeneration &+= 1
+        let gen = stateGeneration
         try await profile.load()
+        guard stateGeneration == gen else { return }
         if profile.me?.groupId != groupId {
             clear()
             return

@@ -27,6 +27,7 @@ final class Cards {
     private let profile: Profile
     /// The group ID, trimmed search text, and card kind filter of the last call.
     private var last: (groupId: String, query: String, kinds: [Components.Schemas.CardKind]?)?
+    private var loadGeneration = 0
 
     init(api: any APIProtocol, profile: Profile) {
         self.api = api
@@ -40,12 +41,14 @@ final class Cards {
         }
         guard let groupId = profile.me?.groupId else { return }
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        loadGeneration &+= 1
+        let gen = loadGeneration
         last = (groupId, query, kinds)
         // A reload keeps the length of the list, and a new search text or kind filter starts with one page.
         let limit = (query == self.query && kinds == self.kinds) ? max(Self.pageSize, cards?.count ?? 0) : Self.pageSize
         let output = try await api.listCards(.init(path: .init(groupId: groupId), query: .init(q: query.isEmpty ? nil : query, kind: kinds, limit: limit)))
-        // A later call for another group, search text, or kind filter started, so this answer is old.
-        guard last?.groupId == groupId, last?.query == query, last?.kinds == kinds else { return }
+        // A later call superseded this response, so this answer is old.
+        guard loadGeneration == gen, last?.groupId == groupId, last?.query == query, last?.kinds == kinds else { return }
         switch output {
         case let .ok(ok):
             let page = try ok.body.json
@@ -130,7 +133,9 @@ final class Cards {
                     candidates.append(card)
                 }
             case .forbidden:
-                try await dropGroup()
+                if profile.me?.groupId == groupId {
+                    try await dropGroup()
+                }
                 return []
             default:
                 throw CardError.unexpected
@@ -212,6 +217,7 @@ final class Cards {
     }
 
     private func clear() {
+        loadGeneration &+= 1
         cards = nil
         next = nil
         query = ""

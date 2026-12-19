@@ -54,10 +54,32 @@ struct SignInView: View {
         .scrollDismissesKeyboard(.interactively)
         .background { backdrop }
         .onAppear {
-            guard !reduceMotion else { return }
+            updateFloat(for: reduceMotion)
+        }
+        .onDisappear {
+            stopFloat()
+        }
+        .onChange(of: reduceMotion) { _, reduced in
+            updateFloat(for: reduced)
+        }
+    }
+
+    private func updateFloat(for reduced: Bool) {
+        if reduced {
+            stopFloat()
+        } else {
+            guard !floatPhase else { return }
             withAnimation(.easeInOut(duration: 3.4).repeatForever(autoreverses: true)) {
                 floatPhase = true
             }
+        }
+    }
+
+    private func stopFloat() {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            floatPhase = false
         }
     }
 

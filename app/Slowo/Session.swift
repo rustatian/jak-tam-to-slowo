@@ -75,22 +75,30 @@ final class Session {
         return try await refresh.value.accessToken
     }
 
-    /// Changes the signed-in user's password and signs out locally if the server rejects the access token.
+    /// Changes the signed-in user's password and signs out locally if the server rejects the current access token.
     func changePassword(currentPassword: String, newPassword: String) async throws {
         let token = try await validAccessToken()
         do {
             try await auth.changePassword(accessToken: token, currentPassword: currentPassword, newPassword: newPassword)
         } catch AuthError.unauthorized {
-            signOut()
+            signOutIfCurrent(accessToken: token)
             throw AuthError.unauthorized
         }
     }
 
-    /// Revokes the refresh token on the server, then signs out. Without network the user is still out.
+    /// Revokes the refresh token on the server, then signs out if no newer sign-in happened in the meantime.
     func logOut() async {
+        let id = refreshID
         if let refreshToken = tokens?.refreshToken {
             try? await auth.logout(refreshToken)
         }
+        guard refreshID == id else { return }
+        signOut()
+    }
+
+    /// Signs out only if `accessToken` is still the active session token, preventing stale 401 responses from dropping a newer session.
+    func signOutIfCurrent(accessToken: String) {
+        guard tokens?.accessToken == accessToken else { return }
         signOut()
     }
 

@@ -22,19 +22,6 @@ struct StudyView: View {
     /// The condition of "Sprawdź" and of the Return key. An empty answer counts as a miss, so only "Pokaż odpowiedź" sends it.
     private var canCheck: Bool { fits(text, 500) && !working }
 
-    /// The text of the field. An edit of the learner removes the error.
-    /// The field also calls the setter when it gets the focus, with the same text.
-    private var fieldText: Binding<String> {
-        Binding {
-            text
-        } set: {
-            if $0 != text {
-                error = nil
-            }
-            text = $0
-        }
-    }
-
     var body: some View {
         // The ZStack keeps one identity for all states, so a change of the state does not start the task again,
         // and the modifiers on it also see the changes that occur while a branch does not show.
@@ -68,11 +55,16 @@ struct StudyView: View {
                 Task { await load() }
             }
         }
-        // This write does not use the binding of the field, so the error of a 404 or a 409 stays with the next card.
+        // Resetting `text` to "" on card change preserves a 404/409 error until the learner types again.
         .onChange(of: study.card) {
             text = ""
             reviewDirection = nil
             cardReward = nil
+        }
+        .onChange(of: text) { _, new in
+            if !new.isEmpty {
+                error = nil
+            }
         }
         .sensoryFeedback(.success, trigger: study.review) { _, new in new?.grade == .correct }
         .sensoryFeedback(.warning, trigger: study.review) { _, new in new?.grade == .almost }
@@ -170,7 +162,7 @@ struct StudyView: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text(header).font(.footnote.bold()).foregroundStyle(.secondary)
-                    TextField(header, text: fieldText)
+                    TextField(header, text: $text)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .disabled(working || study.review != nil)

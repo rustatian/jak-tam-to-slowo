@@ -180,10 +180,11 @@ struct PlayfulDecorOverlay: View {
                     let accent = palette[index % palette.count]
                     floatingTile(glyph: glyph, size: spec.size, accent: accent, isDark: isDark)
                         .rotationEffect(.degrees(spec.angle + (floatPhase ? 3 : -3)))
-                        .position(
-                            x: w * spec.x + (floatPhase ? spec.driftX : -spec.driftX),
-                            y: h * spec.y + (floatPhase ? spec.driftY : -spec.driftY)
+                        .offset(
+                            x: floatPhase ? spec.driftX : -spec.driftX,
+                            y: floatPhase ? spec.driftY : -spec.driftY
                         )
+                        .position(x: w * spec.x, y: h * spec.y)
                 }
 
                 ForEach(Self.confettiSpecs.enumerated(), id: \.offset) { index, spec in
@@ -201,10 +202,8 @@ struct PlayfulDecorOverlay: View {
                     }
                     .rotationEffect(.degrees(spec.angle + (floatPhase ? 8 : -8)))
                     .scaleEffect(floatPhase ? 1.08 : 0.92)
-                    .position(
-                        x: w * spec.x,
-                        y: h * spec.y + (floatPhase ? (index.isMultiple(of: 2) ? -4 : 4) : 0)
-                    )
+                    .offset(y: floatPhase ? (index.isMultiple(of: 2) ? -4 : 4) : 0)
+                    .position(x: w * spec.x, y: h * spec.y)
                 }
             }
         }
@@ -214,6 +213,9 @@ struct PlayfulDecorOverlay: View {
         .onAppear {
             updateDrift(for: reduceMotion)
         }
+        .onDisappear {
+            stopDrift()
+        }
         .onChange(of: reduceMotion) { _, reduced in
             updateDrift(for: reduced)
         }
@@ -221,14 +223,20 @@ struct PlayfulDecorOverlay: View {
 
     private func updateDrift(for reduced: Bool) {
         if reduced {
-            withAnimation(nil) {
-                floatPhase = false
-            }
+            stopDrift()
         } else {
             guard !floatPhase else { return }
             withAnimation(.easeInOut(duration: 6.5).repeatForever(autoreverses: true)) {
                 floatPhase = true
             }
+        }
+    }
+
+    private func stopDrift() {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            floatPhase = false
         }
     }
 
@@ -555,7 +563,7 @@ struct TactilePillButtonStyle: ButtonStyle {
                 .shadow(color: isSelected && isLight ? .black.opacity(0.14) : .clear, radius: 1, y: 1)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
-                .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 40)
+                .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 44)
                 .background(faceFill(isLight: isLight), in: shape)
                 .overlay {
                     if isSelected {
@@ -574,6 +582,7 @@ struct TactilePillButtonStyle: ButtonStyle {
                     hapticIntensity: 0.55
                 )
                 .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isSelected)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
         }
 
         private func faceFill(isLight: Bool) -> LinearGradient {
@@ -816,10 +825,32 @@ struct LiveDotView: View {
         .frame(width: 14, height: 14)
         .accessibilityHidden(true)
         .onAppear {
-            guard !reduceMotion else { return }
+            updatePulse(for: reduceMotion)
+        }
+        .onDisappear {
+            stopPulse()
+        }
+        .onChange(of: reduceMotion) { _, reduced in
+            updatePulse(for: reduced)
+        }
+    }
+
+    private func updatePulse(for reduced: Bool) {
+        if reduced {
+            stopPulse()
+        } else {
+            guard !pulse else { return }
             withAnimation(.easeOut(duration: 1.25).repeatForever(autoreverses: false)) {
                 pulse = true
             }
+        }
+    }
+
+    private func stopPulse() {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            pulse = false
         }
     }
 }
@@ -827,6 +858,7 @@ struct LiveDotView: View {
 /// Gold, silver, or bronze rank medal for race podium positions (1...3).
 struct MedalBadge: View {
     let rank: Int
+    @ScaledMetric(relativeTo: .caption2) private var diameter: CGFloat = 22
 
     var body: some View {
         let color = medalColor
@@ -840,10 +872,11 @@ struct MedalBadge: View {
                     )
                 )
             Text(verbatim: "\(rank)")
-                .font(.system(size: 11, weight: .heavy, design: .rounded).monospacedDigit())
+                .font(.caption2.bold().monospacedDigit())
                 .foregroundStyle(.white)
+                .minimumScaleFactor(0.75)
         }
-        .frame(width: 22, height: 22)
+        .frame(width: diameter, height: diameter)
         .accessibilityLabel("Miejsce \(rank)")
     }
 

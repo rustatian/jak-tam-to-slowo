@@ -117,7 +117,20 @@ final class LearningProgress {
     private let calendar: Calendar
     private let now: () -> Date
     private var userId: String?
-    private var snapshot = Snapshot()
+    @ObservationIgnored private var snapshot = Snapshot()
+
+    private(set) var totalXP = 0
+    private var dailyGoalValue = LearningProgress.defaultDailyGoal
+    private var storedStreak = 0
+    private var bestStreakValue = 0
+    private var lastActiveDay: String?
+    private var todayDay: String?
+    private var todayCountValue = 0
+    private var todayCorrectValue = 0
+    private(set) var totalReviews = 0
+    private var goalsMetCount = 0
+    private var allTimeBestComboValue = 0
+    private(set) var raceWinsCount = 0
 
     private(set) var sessionCount = 0
     private(set) var sessionCorrect = 0
@@ -145,6 +158,7 @@ final class LearningProgress {
         resetSession()
         guard let userId else {
             snapshot = Snapshot()
+            syncObservedFields()
             return
         }
         if let data = defaults.data(forKey: storageKey(for: userId)),
@@ -154,11 +168,13 @@ final class LearningProgress {
             snapshot = Snapshot()
         }
         refreshDay()
+        syncObservedFields()
     }
 
     /// Updates date-sensitive counters when a new calendar day starts.
     func refreshDay() {
         if rolloverDayIfNeeded(today: dayKey(for: now())) {
+            syncObservedFields()
             save()
         }
     }
@@ -171,34 +187,29 @@ final class LearningProgress {
         bestCombo = 0
     }
 
-    var totalXP: Int { snapshot.totalXP }
+    var bestStreak: Int { max(bestStreakValue, streakDays) }
 
-    var totalReviews: Int { snapshot.totalReviews }
+    var allTimeBestCombo: Int { max(allTimeBestComboValue, bestCombo) }
 
-    var bestStreak: Int { max(snapshot.bestStreak, streakDays) }
-
-    var allTimeBestCombo: Int { max(snapshot.allTimeBestCombo, bestCombo) }
-
-    var raceWinsCount: Int { snapshot.rewardedRaceIDs.count }
-
-    var levelInfo: LevelInfo { LevelInfo.forXP(snapshot.totalXP) }
+    var levelInfo: LevelInfo { LevelInfo.forXP(totalXP) }
 
     var dailyGoal: Int {
-        get { snapshot.dailyGoal }
+        get { dailyGoalValue }
         set {
             let clamped = min(100, max(5, newValue))
             guard snapshot.dailyGoal != clamped else { return }
             snapshot.dailyGoal = clamped
+            syncObservedFields()
             save()
         }
     }
 
     var todayCount: Int {
-        snapshot.todayDay == dayKey(for: now()) ? snapshot.todayCount : 0
+        todayDay == dayKey(for: now()) ? todayCountValue : 0
     }
 
     var todayCorrect: Int {
-        snapshot.todayDay == dayKey(for: now()) ? snapshot.todayCorrect : 0
+        todayDay == dayKey(for: now()) ? todayCorrectValue : 0
     }
 
     var goalProgress: Double {
@@ -208,14 +219,14 @@ final class LearningProgress {
 
     var isGoalMet: Bool { todayCount >= dailyGoal }
 
-    var isActiveToday: Bool { snapshot.lastActiveDay == dayKey(for: now()) }
+    var isActiveToday: Bool { lastActiveDay == dayKey(for: now()) }
 
     /// Active streak in days. Stays alive through today if the learner practiced yesterday, otherwise resets to 0.
     var streakDays: Int {
-        guard let last = snapshot.lastActiveDay, snapshot.storedStreak > 0 else { return 0 }
+        guard let last = lastActiveDay, storedStreak > 0 else { return 0 }
         let today = dayKey(for: now())
         if last == today || last == yesterdayKey() {
-            return snapshot.storedStreak
+            return storedStreak
         }
         return 0
     }
@@ -246,7 +257,7 @@ final class LearningProgress {
                 title: "Cel dnia",
                 subtitle: "Ukończony cel dzienny",
                 systemImage: "checkmark.seal.fill",
-                unlocked: snapshot.goalsMetCount >= 1 || isGoalMet
+                unlocked: goalsMetCount >= 1 || isGoalMet
             ),
             AchievementBadge(
                 id: "streak_3",
@@ -280,7 +291,7 @@ final class LearningProgress {
     }
 
     var unlockedBadgeCount: Int {
-        badges.filter(\.unlocked).count
+        badges.count(where: \.unlocked)
     }
 
     /// Records one graded card answer and returns the earned XP and milestone flags.
@@ -336,6 +347,7 @@ final class LearningProgress {
             snapshot.goalsMetCount += 1
         }
 
+        syncObservedFields()
         let newLevelInfo = levelInfo
         let reward = ReviewReward(
             xp: earnedXP,
@@ -358,8 +370,25 @@ final class LearningProgress {
         snapshot.totalXP += Self.raceWinBonusXP
         sessionXP += Self.raceWinBonusXP
         snapshot.rewardedRaceIDs.append(raceId)
+        syncObservedFields()
         save()
         return Self.raceWinBonusXP
+    }
+
+    private func syncObservedFields() {
+        if totalXP != snapshot.totalXP { totalXP = snapshot.totalXP }
+        if dailyGoalValue != snapshot.dailyGoal { dailyGoalValue = snapshot.dailyGoal }
+        if storedStreak != snapshot.storedStreak { storedStreak = snapshot.storedStreak }
+        if bestStreakValue != snapshot.bestStreak { bestStreakValue = snapshot.bestStreak }
+        if lastActiveDay != snapshot.lastActiveDay { lastActiveDay = snapshot.lastActiveDay }
+        if todayDay != snapshot.todayDay { todayDay = snapshot.todayDay }
+        if todayCountValue != snapshot.todayCount { todayCountValue = snapshot.todayCount }
+        if todayCorrectValue != snapshot.todayCorrect { todayCorrectValue = snapshot.todayCorrect }
+        if totalReviews != snapshot.totalReviews { totalReviews = snapshot.totalReviews }
+        if goalsMetCount != snapshot.goalsMetCount { goalsMetCount = snapshot.goalsMetCount }
+        if allTimeBestComboValue != snapshot.allTimeBestCombo { allTimeBestComboValue = snapshot.allTimeBestCombo }
+        let wins = snapshot.rewardedRaceIDs.count
+        if raceWinsCount != wins { raceWinsCount = wins }
     }
 
     @discardableResult

@@ -1,5 +1,8 @@
 import Foundation
+import os
 import Security
+
+private let keychainLogger = Logger(subsystem: "me.rustatian.slowo", category: "Keychain")
 
 struct KeychainError: Error, Equatable {
     let status: OSStatus
@@ -31,6 +34,7 @@ struct TokenStore: Sendable {
             return nil
         }
         guard status == errSecSuccess, let data = item as? Data else {
+            keychainLogger.error("Keychain load failed with OSStatus \(status)")
             throw KeychainError(status: status)
         }
         return try JSONDecoder().decode(Tokens.self, from: data)
@@ -48,6 +52,7 @@ struct TokenStore: Sendable {
             status = SecItemAdd(query.merging(attributes) { $1 } as CFDictionary, nil)
         }
         guard status == errSecSuccess else {
+            keychainLogger.error("Keychain save failed with OSStatus \(status)")
             throw KeychainError(status: status)
         }
     }
@@ -55,6 +60,7 @@ struct TokenStore: Sendable {
     func delete() throws {
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
+            keychainLogger.error("Keychain delete failed with OSStatus \(status)")
             throw KeychainError(status: status)
         }
     }

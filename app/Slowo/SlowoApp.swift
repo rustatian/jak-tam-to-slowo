@@ -1,8 +1,45 @@
 import Foundation
+import HTTPTypes
+import OpenAPIRuntime
 import OpenAPIURLSession
 import SwiftUI
 import UIKit
 import UserNotifications
+
+/// Routes long-running AI operations to a 300s URLSession while keeping normal API calls on shorter timeouts.
+private struct TimeoutRoutingTransport: ClientTransport {
+    let standard: URLSessionTransport
+    let ai: URLSessionTransport
+
+    private static let aiOperations: Set<String> = ["createDraft", "createGrammarCheck", "createReview"]
+
+    func send(
+        _ request: HTTPRequest,
+        body: HTTPBody?,
+        baseURL: URL,
+        operationID: String
+    ) async throws -> (HTTPResponse, HTTPBody?) {
+        if Self.aiOperations.contains(operationID) {
+            return try await ai.send(request, body: body, baseURL: baseURL, operationID: operationID)
+        }
+        return try await standard.send(request, body: body, baseURL: baseURL, operationID: operationID)
+    }
+}
+
+/// Observes `scenePhase` outside `SlowoApp.body` so foreground transitions do not recreate `SignedInView`.
+private struct ScenePhasePushModifier: ViewModifier {
+    let session: Session
+    let push: PushRegistration
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        content.onChange(of: scenePhase) { _, phase in
+            if phase == .active, session.isSignedIn {
+                Task { await push.registerIfAuthorized() }
+            }
+        }
+    }
+}
 
 /// Receives APNs device tokens from iOS and presents race push notifications while the app is open.
 @MainActor
@@ -49,29 +86,37 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 @main
 struct SlowoApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @Environment(\.scenePhase) private var scenePhase
     @State private var session: Session
     @State private var push: PushRegistration
     private let api: Client
 
     init() {
         let stage = Stage.current
-        let httpConfig = URLSessionConfiguration.default
-        httpConfig.timeoutIntervalForRequest = 300
-        httpConfig.timeoutIntervalForResource = 300
-        let httpSession = URLSession(configuration: httpConfig)
+        let standardConfig = URLSessionConfiguration.default
+        standardConfig.timeoutIntervalForRequest = 30
+        standardConfig.timeoutIntervalForResource = 60
+        let standardSession = URLSession(configuration: standardConfig)
+
+        let aiConfig = URLSessionConfiguration.default
+        aiConfig.timeoutIntervalForRequest = 300
+        aiConfig.timeoutIntervalForResource = 300
+        let aiSession = URLSession(configuration: aiConfig)
+
         let session = Session(
-            auth: AuthClient(baseURL: stage.apiURL, send: { try await httpSession.data(for: $0) }),
+            auth: AuthClient(baseURL: stage.apiURL, send: { try await standardSession.data(for: $0) }),
             store: TokenStore()
         )
-        _session = State(initialValue: session)
         let api = Client(
             serverURL: stage.apiURL,
             configuration: .backend,
-            transport: URLSessionTransport(configuration: .init(session: httpSession)),
+            transport: TimeoutRoutingTransport(
+                standard: URLSessionTransport(configuration: .init(session: standardSession)),
+                ai: URLSessionTransport(configuration: .init(session: aiSession))
+            ),
             middlewares: [AuthMiddleware(session: session)]
         )
         self.api = api
+        _session = State(initialValue: session)
         _push = State(initialValue: PushRegistration(api: api))
     }
 
@@ -88,18 +133,15 @@ struct SlowoApp: App {
                 }
             }
             .onAppear { appDelegate.connect(push) }
-            // Every sign-out path ends in `Session.signOut()`, so this removes the notification for all of them.
+            // Every sign-out path ends in `Session.signOut()`, so this clears cached state for all of them.
             .onChange(of: session.isSignedIn) { _, signedIn in
                 if !signedIn {
+                    Profile.clearCache()
                     push.didSignOut()
                     UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Reminder.id])
                 }
             }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active, session.isSignedIn {
-                    Task { await push.registerIfAuthorized() }
-                }
-            }
+            .modifier(ScenePhasePushModifier(session: session, push: push))
         }
     }
 }
@@ -130,7 +172,7 @@ struct SignedInView: View {
     init(api: Client, session: Session, push: PushRegistration) {
         self.session = session
         self.push = push
-        let profile = Profile(api: api)
+        let profile = Profile(api: api, defaults: .standard)
         _profile = State(initialValue: profile)
         _membership = State(initialValue: Membership(api: api, profile: profile))
         // The grammar check creates its cards through the object of the Słówka tab, so the list shows them with no pull.
@@ -148,81 +190,91 @@ struct SignedInView: View {
             notifications: UNUserNotificationCenter.current(),
             onNotificationsAuthorized: { await push.registerIfAuthorized() }
         ))
+        let progress = LearningProgress()
+        if let userId = profile.me?.id {
+            progress.bind(userId: userId)
+        }
+        _progress = State(initialValue: progress)
     }
 
     var body: some View {
-        if profile.me != nil {
-            TabView(selection: $tab) {
-                Tab("Nauka", systemImage: "graduationcap", value: .study) {
-                    NavigationStack {
-                        StudyView(
-                            profile: profile,
-                            study: study,
-                            progress: progress,
-                            openRaces: { tab = .contests },
-                            openAdd: { tab = .add }
-                        )
+        ZStack {
+            if profile.me != nil {
+                TabView(selection: $tab) {
+                    Tab("Nauka", systemImage: "graduationcap", value: .study) {
+                        NavigationStack {
+                            StudyView(
+                                profile: profile,
+                                study: study,
+                                progress: progress,
+                                openRaces: { tab = .contests },
+                                openAdd: { tab = .add }
+                            )
+                        }
                     }
-                }
-                Tab("Słówka", systemImage: "books.vertical", value: .words) {
-                    NavigationStack {
-                        WordsView(profile: profile, cards: cards)
+                    Tab("Słówka", systemImage: "books.vertical", value: .words) {
+                        NavigationStack {
+                            WordsView(profile: profile, cards: cards)
+                        }
                     }
-                }
-                Tab("Dodaj", systemImage: "plus.circle", value: .add) {
-                    NavigationStack {
-                        AddView(profile: profile, cards: cards, draft: draft, check: check) { offeringConsent = true }
+                    Tab("Dodaj", systemImage: "plus.circle", value: .add) {
+                        NavigationStack {
+                            AddView(profile: profile, cards: cards, draft: draft, check: check) { offeringConsent = true }
+                        }
                     }
-                }
-                Tab("Zawody", systemImage: "flag.checkered", value: .contests) {
-                    NavigationStack {
-                        RacesView(profile: profile, races: races, progress: progress)
+                    Tab("Zawody", systemImage: "flag.checkered", value: .contests) {
+                        NavigationStack {
+                            RacesView(profile: profile, races: races, progress: progress)
+                        }
                     }
-                }
-                Tab("Grupa", systemImage: "person.3", value: .group) {
-                    NavigationStack {
-                        GroupView(profile: profile, membership: membership)
-                            .toolbar {
-                                ToolbarItem(placement: .topBarTrailing) {
-                                    NavigationLink {
-                                        SettingsView(
-                                            profile: profile,
-                                            session: session,
-                                            reminder: reminder,
-                                            push: push,
-                                            progress: progress
-                                        )
-                                    } label: {
-                                        Label("Ustawienia", systemImage: "gearshape")
+                    Tab("Grupa", systemImage: "person.3", value: .group) {
+                        NavigationStack {
+                            GroupView(profile: profile, membership: membership)
+                                .toolbar {
+                                    ToolbarItem(placement: .topBarTrailing) {
+                                        NavigationLink {
+                                            SettingsView(
+                                                profile: profile,
+                                                session: session,
+                                                reminder: reminder,
+                                                push: push,
+                                                progress: progress
+                                            )
+                                        } label: {
+                                            Label("Ustawienia", systemImage: "gearshape")
+                                        }
                                     }
                                 }
-                            }
+                        }
                     }
                 }
-            }
-            // The keyboard covers the tab bar, so a drag on a screen hides the keyboard.
-            .scrollDismissesKeyboard(.immediately)
-            // A new group has its own due time. The next queue answer schedules the notification again.
-            .onChange(of: profile.me?.groupId) { reminder.clear() }
-            .onChange(of: profile.me?.id) { _, id in progress.bind(userId: id) }
-            .sheet(isPresented: $offeringConsent) {
-                ConsentView(profile: profile)
-            }
-        } else if failed {
-            ContentUnavailableView {
-                Label("Nie udało się połączyć z serwerem.", systemImage: "wifi.exclamationmark")
-            } actions: {
-                Button { failed = false } label: {
-                    Label("Spróbuj ponownie", systemImage: "arrow.clockwise")
+                // The keyboard covers the tab bar, so a drag on a screen hides the keyboard.
+                .scrollDismissesKeyboard(.immediately)
+                // A new group has its own due time. The next queue answer schedules the notification again.
+                .onChange(of: profile.me?.groupId) { reminder.clear() }
+                .onChange(of: profile.me?.id) { _, id in progress.bind(userId: id) }
+                .sheet(isPresented: $offeringConsent) {
+                    ConsentView(profile: profile)
                 }
-                .buttonStyle(SecondaryButtonStyle(tint: Theme.accent, fullWidth: false))
-            }
-            .groundBackground(mood: .neutral)
-        } else {
-            ProgressView()
-                .task { await load() }
+            } else if failed {
+                ContentUnavailableView {
+                    Label("Nie udało się połączyć z serwerem.", systemImage: "wifi.exclamationmark")
+                } actions: {
+                    Button {
+                        failed = false
+                        Task { await load() }
+                    } label: {
+                        Label("Spróbuj ponownie", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(SecondaryButtonStyle(tint: Theme.accent, fullWidth: false))
+                }
                 .groundBackground(mood: .neutral)
+            } else {
+                ProgressView()
+                    .groundBackground(mood: .neutral)
+            }
         }
+        .task { await load() }
     }
 
     private func load() async {
@@ -230,10 +282,14 @@ struct SignedInView: View {
             try await profile.load()
             progress.bind(userId: profile.me?.id)
             offeringConsent = session.signedInThisRun && profile.me?.aiConsentAt == nil
-            Task { await push.didSignIn() }
+            if session.isSignedIn {
+                Task { await push.didSignIn() }
+            }
         } catch {
             // After a 401 AuthMiddleware has signed out, and the sign-in screen replaces this view.
-            failed = true
+            if profile.me == nil {
+                failed = true
+            }
         }
     }
 }
